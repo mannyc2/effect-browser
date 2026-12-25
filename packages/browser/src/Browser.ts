@@ -79,14 +79,16 @@ export const layer: Layer.Layer<Browser | Page, BrowserLost, Socket.Socket> = /*
 export const layerUrl = (
   url: string | Redacted.Redacted
 ): Layer.Layer<Browser | Page, BrowserLost, HttpClient.HttpClient> =>
-  connected(({ newPage }) => newPage).pipe(
-    Layer.provide(
-      String.startsWith(Redacted.isRedacted(url) ? Redacted.value(url) : url, "ws")
-        ? Cdp.layerWebSocket(url)
-        : Cdp.layerHttp(url)
-    ),
-    Layer.provide(WebSockets.layer),
-    Layer.catchTag("SessionEnded", failed)
+  Layer.fresh( // or the same layer, given again inside a program that is on it, would be that program's tab
+    connected(({ newPage }) => newPage).pipe(
+      Layer.provide(
+        String.startsWith(Redacted.isRedacted(url) ? Redacted.value(url) : url, "ws")
+          ? Cdp.layerWebSocket(url)
+          : Cdp.layerHttp(url)
+      ),
+      Layer.provide(WebSockets.layer),
+      Layer.catchTag("SessionEnded", failed)
+    )
   )
 
 const onBrowser = <A, E, R>(f: (browser: Browser["Service"]) => Effect.Effect<A, E, R>) => Effect.flatMap(Browser, f)

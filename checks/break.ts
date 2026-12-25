@@ -53,6 +53,12 @@ const inBrowser: ReadonlyArray<Break> = [
     "true"
   ],
   [
+    "guards that read each other's pages wait for ever",
+    "internal/page/turns.ts",
+    "(isGuards ? turn.isBeingDone : isLet(turn, now))",
+    "isLet(turn, now)"
+  ],
+  [
     "what a guard does overlaps",
     "internal/page/turns.ts",
     "other !== turn && other.page",

@@ -53,7 +53,10 @@ export interface Turns {
    * guard may have paused, and others may act since.
    */
   readonly act: <A, E, R>(whole: (doing: Doing) => Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
-  /** Waits until the acts asked so far are over, but for those that someone keeps from beginning. */
+  /**
+   * Waits until the acts asked so far are over, but for those that someone keeps from beginning. A guard waits only for what
+   * is being done there already: another guard may be reading the page that this one is for.
+   */
   readonly acted: Effect.Effect<void>
 }
 /** The turns of a whole browser. */
@@ -126,10 +129,15 @@ export const makeGate: Effect.Effect<Gate> = /*#__PURE__*/ Effect.sync(() => {
       }),
       acted: Effect.gen(function*() {
         const own = yield* Own
-        if (isHere(yield* TxRef.get(state), own)) return
+        const now = yield* TxRef.get(state)
+        if (isHere(now, own)) return
+        const isGuards = isAmong(now.asked, own)
         const before = last
         yield* once((now) =>
-          !Array.some(now.asked, (turn) => turn.page === page && turn.nth < before && isLet(turn, now))
+          !Array.some(
+            now.asked,
+            (turn) => turn.page === page && turn.nth < before && (isGuards ? turn.isBeingDone : isLet(turn, now))
+          )
         )
       })
     }

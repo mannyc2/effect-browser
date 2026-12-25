@@ -62,6 +62,8 @@ export interface Document extends Leaving.Leaving {
   /** The ref of the innermost element at a point, or of the one with the cursor. */
   readonly at: (point: Point) => Effect.Effect<string | undefined, Failure>
   readonly focused: Effect.Effect<string | undefined, Failure>
+  /** Where the page is, as it says itself. */
+  readonly place: Effect.Effect<string, Failure | ScriptThrew>
   readonly settled: Effect.Effect<void, Failure>
   /**
    * Gives what says, each time that it is asked, whether the tab still shows the document that it shows now. Once the page
@@ -206,13 +208,17 @@ export const follow: (
       if (exceptionDetails === undefined) return trusted<unknown>(result.value)
       return yield* new ScriptThrew({ message: exceptionDetails.exception?.description ?? exceptionDetails.text })
     })
+    /** A page on its way elsewhere is asked again in the next document. */
+    const between = {
+      while: (error: Failure | ScriptThrew) =>
+        error._tag === "CommandFailed" && /context|navigated/i.test(error.message),
+      schedule: Schedule.spaced("20 millis")
+    }
+    const place = evaluate({ expression: "location.href" }).pipe(Effect.retry(between), Effect.map(trusted<string>))
     const ask: Document["ask"] = (method, ...args) =>
       until(({ world }) => world).pipe(
         Effect.flatMap((world) => evaluate({ expression: Script.ask(method, ...args), uniqueContextId: world })),
-        Effect.retry({
-          while: (error) => error._tag === "CommandFailed" && /context|navigated/i.test(error.message),
-          schedule: Schedule.spaced("20 millis")
-        }),
+        Effect.retry(between),
         Effect.catchTag("ScriptThrew", Effect.die),
         Effect.map(trusted<Awaited<ReturnType<World[typeof method]>>>)
       )
@@ -222,7 +228,7 @@ export const follow: (
     })
 
     const leaving = Leaving.make({
-      asked: Effect.map(evaluate({ expression: "location.href" }), trusted<string>),
+      asked: place,
       known: until(({ asks, url }) => asks ? undefined : url),
       stop,
       tell
@@ -247,6 +253,7 @@ export const follow: (
     return {
       ask,
       read,
+      place,
       settled,
       ...leaving,
       asking: (answer) =>
@@ -280,7 +287,7 @@ export const follow: (
       ),
       begun: Effect.flatMap(
         SubscriptionRef.get(state),
-        ({ navigations }) => Effect.asVoid(until((now) => now.navigations > navigations ? true : undefined))
+        ({ documents }) => Effect.asVoid(until((now) => now.documents > documents ? true : undefined))
       ),
       left: Effect.fnUntraced(function*(go) {
         const before = yield* SubscriptionRef.get(state)

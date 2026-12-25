@@ -354,7 +354,10 @@ await runAll({
     const { layer, port } = yield* attached
     return yield* Effect.gen(function*() {
       const hosted = Browser.layerUrl(address(yield* service(port))).pipe(Layer.provide(FetchHttpClient.layer))
-      return is(yield* Page.evaluate(Any, () => 1 + 1).pipe(Effect.provide(hosted)), 2)
+      const tab = Effect.map(Page.Page, ({ id }) => id)
+      const two = Effect.all([tab, Effect.provide(tab, hosted), Page.evaluate(Any, () => 1 + 1)], { concurrency: 1 })
+      const [outer, inner, sum] = yield* Effect.provide(two, hosted)
+      return is([outer === inner, sum], [false, 2]) // the same layer inside itself is a tab of its own
     }).pipe(Effect.scoped, Effect.provide(layer))
   }),
   "nothing runs there": Effect.gen(function*() {

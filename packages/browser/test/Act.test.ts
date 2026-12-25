@@ -245,6 +245,34 @@ describe("what a guard does itself", () => {
       }))
       assert.sameMembers(yield* clicks, [`click "One"`, `click "One"`, `click "Two"`, `click "Two"`])
     })).pipe(Effect.provide(site)))
+
+  it.live("may be done in a tab whose own guard reads this one", () =>
+    inTab(Effect.gen(function*() {
+      const first = yield* Page.Page
+      yield* inTab(Effect.gen(function*() {
+        const second = yield* Page.Page
+        const both = yield* Deferred.make<void>()
+        const { log, note } = notes()
+        /** Reads both tabs once both guards are asked. */
+        const reading = Act.guard(() =>
+          Effect.gen(function*() {
+            yield* note("asked")
+            if (log.length === 2) yield* Deferred.succeed(both, undefined)
+            yield* Deferred.await(both)
+            const titles = yield* Effect.forEach(
+              [first, second],
+              (tab) => Effect.provideService(Page.title, Page.Page, tab),
+              { concurrency: 1 }
+            )
+            return titles.join("") === "AA"
+          })
+        )
+        yield* Effect.forEach([first, second], (tab) => one.pipe(reading, Effect.provideService(Page.Page, tab)), {
+          concurrency: 2
+        }).pipe(Effect.timeout("2 seconds"))
+      }))
+      assert.deepStrictEqual(yield* clicks, [`click "One"`, `click "One"`])
+    })).pipe(Effect.provide(site)))
 })
 
 describe("guards", () => {
