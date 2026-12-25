@@ -2,6 +2,9 @@
  * The browser as tools for a model, for `effect/ai`'s own loop, another one, or an MCP client. After each act the model
  * reads what the act changed, so it needn't look at the whole page again. Calls made together run one after the other, and
  * a failure goes back to the model in words.
+ *
+ * A page's own text reaches the model as it is, so it may look like a control or like something that a tool says. Where
+ * strangers write on a page, guard what the model does: a guard is told of the element itself.
  */
 import type * as Tool from "effect/ai/Tool"
 import * as Effect from "effect/Effect"
