@@ -321,11 +321,15 @@ export const layerOpenedBy = <A, E, R>(
         startImmediately: true
       })
       yield* open
-      const page = yield* Effect.timeoutOrElse(Fiber.join(opened), {
-        duration: yield* Patience,
-        orElse: () => couldnt("follow it to a new tab")(new NotFound({ target: "a new tab", closest: [] }))
-      })
-      yield* Effect.addFinalizer(() => Effect.ignore(page.close))
+      const failed = couldnt("follow it to a new tab")
+      const page = yield* Fiber.join(opened).pipe(
+        Effect.raceFirst(Effect.flatMap(browser.lost, failed)),
+        Effect.timeoutOrElse({
+          duration: yield* Patience,
+          orElse: () => failed(new NotFound({ target: "a new tab", closest: [] }))
+        })
+      )
+      yield* Effect.addFinalizer(() => ending(page.close))
       yield* Effect.provideService(ready, Page, page)
       return page
     })

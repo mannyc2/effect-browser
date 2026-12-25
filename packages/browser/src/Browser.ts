@@ -19,10 +19,11 @@ import * as Predicate from "effect/Predicate"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
-import * as Socket from "effect/socket/Socket"
+import type * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
 import * as Chrome from "./internal/chrome/chrome.ts"
+import * as WebSocket from "./internal/chrome/webSocket.ts"
 import { withoutSecrets } from "./internal/page/addresses.ts"
 import {
   Browser,
@@ -72,7 +73,8 @@ export const layer: Layer.Layer<Browser | Page, BrowserLost, Socket.Socket> = /*
 
 /**
  * A Chrome that runs already, and a new tab in it. Its address is `"http://127.0.0.1:9222"` if it was started with
- * `--remote-debugging-port=9222`, or the `wss://` one that a service gives. The layer closes its tab, not the browser.
+ * `--remote-debugging-port=9222`, or the `wss://` or `https://` one that a service gives, with its key. The layer closes its
+ * tab, not the browser.
  */
 export const layerUrl = (
   url: string | Redacted.Redacted
@@ -83,7 +85,7 @@ export const layerUrl = (
         ? Cdp.layerWebSocket(url)
         : Cdp.layerHttp(url)
     ),
-    Layer.provide(Socket.layerWebSocketConstructorGlobal),
+    Layer.provide(WebSocket.layer),
     Layer.catchTag("SessionEnded", failed)
   )
 

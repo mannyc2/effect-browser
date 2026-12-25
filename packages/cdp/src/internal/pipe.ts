@@ -24,7 +24,10 @@ const messages = <E>(bytes: Stream.Stream<Uint8Array, E>) =>
     })
   )
 
-/** Starts Chrome, which ends when the scope closes, and gives the socket to speak to it. */
+/**
+ * Starts Chrome, which ends when the scope closes, or when this program is gone, however that ends. Gives its process, and the
+ * socket to speak to it. The command needs a `--user-data-dir` of its own.
+ */
 export const socketPipe = /*#__PURE__*/ Effect.fnUntraced(function*(command: ChildProcess.StandardCommand) {
   const outbox = yield* Queue.unbounded<Uint8Array, Cause.Done>()
   const chrome = yield* ChildProcess.make(command.command, [...command.args, "--remote-debugging-pipe"], {
@@ -39,7 +42,7 @@ export const socketPipe = /*#__PURE__*/ Effect.fnUntraced(function*(command: Chi
       fd4: { type: "output" }
     }
   })
-  return Socket.make({
+  const socket = Socket.make({
     reader: Effect.map(
       Stream.toPull(messages(chrome.getOutputFd(4))),
       (pull) => ({
@@ -53,4 +56,5 @@ export const socketPipe = /*#__PURE__*/ Effect.fnUntraced(function*(command: Chi
       writeAll: (chunks) => Effect.asVoid(Queue.offerAll(outbox, Array.map(chunks, framed)))
     })
   })
+  return { chrome, socket }
 })

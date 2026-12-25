@@ -36,7 +36,9 @@ export const connect = /*#__PURE__*/ Effect.gen(function*() {
     Effect.ignoreCause,
     Effect.forkScoped
   )
-  // What finalizers sent goes out before the connection closes, if there still is one.
-  yield* Effect.addFinalizer(() => Effect.raceFirst(outbox.end, Fiber.await(reading)))
+  // What finalizers sent goes out before the connection closes, if there still is one. A silent one may take nothing any more.
+  yield* Effect.addFinalizer(() =>
+    Effect.timeoutOption(Effect.raceFirst(outbox.end, Fiber.await(reading)), "5 seconds")
+  )
   return speaking(sessions, sessions.root, yield* Effect.scope)
 })

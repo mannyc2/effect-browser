@@ -1,6 +1,6 @@
 /** The title of a page in a browser that somebody else runs, which wants a key in a header. */
 import { Cdp } from "@effect-browser/cdp"
-import { NodeRuntime, NodeSocket } from "@effect/platform-node"
+import { NodeRuntime, NodeWS } from "@effect/platform-node"
 import { Config, Console, Effect, Layer } from "effect"
 import { title } from "./title.ts"
 
@@ -12,6 +12,6 @@ const hosted = Layer.unwrap(Effect.gen(function*() {
 
 title("https://example.com").pipe(
   Effect.flatMap(Console.log),
-  Effect.provide(Cdp.layerTab.pipe(Layer.provide(hosted), Layer.provide(NodeSocket.layerWebSocketConstructor))),
+  Effect.provide(Cdp.layerTab.pipe(Layer.provide(hosted), Layer.provide(NodeWS.layerWebSocketConstructor))),
   NodeRuntime.runMain
 )

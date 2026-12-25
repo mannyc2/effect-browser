@@ -64,6 +64,9 @@
     "packages/chromium": {
       "name": "@effect-browser/chromium",
       "version": "0.4.0-alpha.0",
+      "dependencies": {
+        "@effect-browser/cdp": "workspace:*",
+      },
       "devDependencies": {
         "effect-browser": "workspace:*",
       },

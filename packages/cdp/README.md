@@ -59,12 +59,12 @@ What they need comes from the platform. For Node:
 
 ```ts
 import { Cdp } from "@effect-browser/cdp"
-import { NodeServices, NodeSocket } from "@effect/platform-node"
+import { NodeServices, NodeWS } from "@effect/platform-node"
 import { Config, Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess } from "effect/process"
 
-const clients = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+const clients = Layer.merge(FetchHttpClient.layer, NodeWS.layerWebSocketConstructor)
 
 export const started = Cdp.layerPipe(
   ChildProcess.make("google-chrome", ["--headless", "--no-first-run", "--user-data-dir=/tmp/my-profile"])
@@ -79,8 +79,15 @@ export const hosted = Layer.unwrap(Effect.gen(function*() {
 })).pipe(Layer.provide(clients))
 ```
 
-`Cdp.layerPipe` adds what Chrome needs for the pipe to the command. With Bun, take `BunServices`, `BunSocket` and `BunRuntime`
-from `@effect/platform-bun`.
+`Cdp.layerPipe` adds what Chrome needs for the pipe to the command. Chrome ends once the pipe closes, so none is left behind
+where the program is killed. `Cdp.socketPipe(command)` gives the `Socket` alone, with Chrome's process.
+
+`NodeSocket` has a `WebSocketConstructor` too, Node's own. That one ends the connection at a compressed message that holds more
+than 4 MB, such as a large screenshot from a remote Chrome. With Bun, take `BunServices`, `BunSocket` and `BunRuntime` from
+`@effect/platform-bun`.
+
+An address may have a path, a key, or a user and a password, as in `https://user:password@browsers.example/1?token=…`. The
+WebSocket gets them too. Errors name only the host.
 
 At the other end of these is the **browser**, not a page. For a new tab, which closes with the layer, put `Cdp.layerTab` on top:
 `Cdp.layerTab.pipe(Layer.provide(started))`. With a Node program the session is the program's own, so there is no tab to open.
