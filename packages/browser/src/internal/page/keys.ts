@@ -4,6 +4,7 @@ import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Record from "effect/Record"
+import * as Redacted from "effect/Redacted"
 import * as String from "effect/String"
 import { NotFound } from "../../PageError.ts"
 import { ending } from "./ending.ts"
@@ -118,9 +119,15 @@ const near = (key: string): ReadonlyArray<string> => {
   return Array.take(Array.isArrayNonEmpty(alike) ? alike : names, 5)
 }
 
+type Pressed = string | Redacted.Redacted
+export const open = (keys: Pressed): string => Redacted.isRedacted(keys) ? Redacted.value(keys) : keys
+export const inWords = (keys: Pressed): string => Redacted.isRedacted(keys) ? "<redacted>" : keys
+/** Keys that write a letter, as those of a field for a secret: what is written there is one, however it gets there. */
+export const concealed = (keys: Pressed): Pressed => /^(Shift\+)?.$/su.test(open(keys)) ? Redacted.make(open(keys)) : keys
+
 /** `Control+Shift+K` as its keys. A `+` at the end is the key itself. */
-export const chord = Effect.fnUntraced(function*(keys: string) {
-  const parts = String.split(String.replace(keys, /\+$/, "Plus"), "+")
+export const chord = Effect.fnUntraced(function*(keys: Pressed) {
+  const parts = String.split(String.replace(open(keys), /\+$/, "Plus"), "+")
   const all = Array.map(parts, (key) => key === "Plus" ? "+" : key)
   const unknown = Array.findFirst(all, (key) => !isKnown(key))
   if (Option.isNone(unknown)) return all

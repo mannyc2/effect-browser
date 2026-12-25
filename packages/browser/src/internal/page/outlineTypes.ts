@@ -66,8 +66,10 @@ export class Element
     ref: Ref,
     role: Schema.String,
     name: Schema.String,
-    /** What it sits in, such as `row "Bitcoin"` or `dialog "Cookies" in region "Shop"`. */
+    /** What it sits in, such as `row "Bitcoin"` or `dialog "Cookies" in region "Shop"`. What a heading stands over is a `section`. */
     within: Schema.String,
+    /** Where its name or `within` is cut, a mark of all that they say: of two that are cut alike, it tells one from the other. */
+    whole: Schema.optional(Schema.String),
     /** Where a link leads, or where a form is sent: by a press on a button, or by Enter in a field. */
     leadsTo: Schema.optional(Address),
     /** Whether it is a field for a password, a card or a code. What is written there is a `Redacted`, whoever writes it. */

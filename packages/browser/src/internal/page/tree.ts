@@ -1,6 +1,7 @@
 /** The outline of what a page mirrors, and its elements in words. */
 import * as Array from "effect/Array"
 import * as Brand from "effect/Brand"
+import * as Hash from "effect/Hash"
 import * as Number from "effect/Number"
 import * as Option from "effect/Option"
 import * as Order from "effect/Order"
@@ -9,7 +10,7 @@ import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator"
 import * as Locators from "effect/ui/testing/Locator"
 import { Element, type Node, type Outline, type Point, type Ref, type Text } from "./outlineTypes.ts"
 import { cut, tidy, titled } from "./text.ts"
-import { controls } from "./words.ts"
+import { controls, level } from "./words.ts"
 
 /** An element as the page's mirror gives it: all of a `Node` but what only the whole tree tells. */
 export interface Mirrored extends Locators.Node {
@@ -115,11 +116,11 @@ export const pathTo = (root: Node, ref: Ref): Option.Option<Path> =>
   Array.head(pathsTo(root, (node) => node.ref === ref))
 
 /** What an element is called: its name, else what it shows, else its label for the machine. */
-export const nameOf = (node: Node): string => {
+const called = (node: Node): string => {
   const { attrs, name } = node
-  const called = name || tidy(Locators.textOf(node)) || attrs["placeholder"] || attrs["title"] || attrs["data-testid"]
-  return cut(called ?? "", 60)
+  return name || tidy(Locators.textOf(node)) || (attrs["placeholder"] || attrs["title"] || attrs["data-testid"] || "")
 }
+export const nameOf = (node: Node): string => cut(called(node), 60)
 export const describe = (node: Node): string => titled(node.role || node.tag, nameOf(node))
 
 const surroundings = new Set([
@@ -135,6 +136,69 @@ const surroundings = new Set([
   "menu",
   "search"
 ])
+/** What holds many things. Where it has no name, what all of them say is none: that changes with each field and each link. */
+const holders = new Set(["form", "search", "navigation", "menu"])
+const saidBy = (node: Node): string => node.name || (holders.has(node.role) ? "" : tidy(Locators.textOf(node)))
+
+/** Parts of a page that stand by themselves: a heading outside says nothing of what is in one, nor one inside of the rest. */
+const apart = new Set([
+  "row",
+  "listitem",
+  "article",
+  "dialog",
+  "alertdialog",
+  "region",
+  "navigation",
+  "complementary",
+  "contentinfo",
+  "main",
+  "list",
+  "table"
+])
+const isHeading = (node: Node | Text): node is Node => node.tag !== undefined && node.role === "heading"
+/** The headings in each element that was looked through, as those beside it ask for the same. */
+const headings = /*#__PURE__*/ new WeakMap<Node, ReadonlyArray<Node>>()
+const headingsIn = (node: Node | Text): ReadonlyArray<Node> => {
+  if (node.tag === undefined || apart.has(node.role)) return []
+  if (isHeading(node)) return [node]
+  const found = headings.get(node) ?? Array.flatMap(node.children, headingsIn)
+  headings.set(node, found)
+  return found
+}
+/**
+ * The heading that an element stands under, and the part of the page that both are in: the last one right before it, or the one
+ * that heads the smallest part with any. The heading of the whole page counts for nothing, as that names what the page is about
+ * this time.
+ */
+const headed = (path: Path): readonly [heading: Node, part: Node] | undefined => {
+  const [inner, ...around] = path
+  if (isHeading(inner) || !Array.isReadonlyArrayNonEmpty(around)) return undefined
+  const [part] = around
+  const others = Array.flatMap(part.children, (child) => child === inner ? [] : headingsIn(child))
+  const highest = Number.ReducerMin.combineAll(Array.map(others, level))
+  const top = Array.filter(others, (heading) => level(heading) === highest)
+  const before = Array.findLast(Array.takeWhile(part.children, (child) => child !== inner), isHeading)
+  const heading = Option.getOrElse(before, () => top.length === 1 ? top[0] : undefined)
+  if (heading !== undefined) return level(heading) === 1 && top.length === 1 ? undefined : [heading, part]
+  return apart.has(part.role) || surroundings.has(part.role) && part.name !== "" ? undefined : headed(around)
+}
+/** A short mark of a text. Another text has another one, as good as surely. */
+const markOf = (text: string): string => Math.abs(Hash.string(text)).toString(36)
+/** What an element sits in, by role and words, the innermost first. */
+const partsAround = (path: Path): ReadonlyArray<readonly [role: string, words: string]> => {
+  const [heading, part] = headed(path) ?? []
+  const parts = Array.flatMap(Array.drop(path, 1), (outer) => [
+    ...(heading !== undefined && outer === part ? [heading] : []),
+    ...(surroundings.has(outer.role) ? [outer] : [])
+  ])
+  const all = Array.map(
+    Array.take(parts, 3),
+    (outer) => [isHeading(outer) ? "section" : outer.role, saidBy(outer)] as const
+  )
+  // A row or a dialog that begins with the heading says it already.
+  const isSaid = (words: string, i: number) => String.startsWith(all[i + 1]?.[1] ?? "", words)
+  return Array.take(Array.filter(all, ([role, words], i) => role !== "section" || !isSaid(words, i)), 2)
+}
 /** Where a press on an element leads, or on the link or button that it is in. */
 const leadsTo = (path: Path): string | undefined =>
   Option.getOrUndefined(Array.findFirst(path, ({ props }) => Option.fromUndefinedOr(props.leadsTo)))
@@ -150,18 +214,18 @@ interface Naming {
 export const elementAt = (path: Path, { isEnter = false, name, point, ref }: Naming = {}): Element => {
   const [node, ...around] = path
   const isPage = around.length === 0
-  const within = Array.take(Array.filter(around, ({ role }) => surroundings.has(role)), 2)
+  const own = name ?? (isPage ? "" : called(node))
+  const parts = partsAround(path)
+  const isCut = own.length > 60 || Array.some(parts, ([, words]) => words.length > 40)
   const leads = isEnter && node.props.enterLeadsTo || leadsTo(path)
   const at = point && placeOn(node, point)
   const isTicked = node.props.checked
   return new Element({
     ref: ref ?? node.ref,
     role: node.role || (isPage ? "page" : node.tag),
-    name: name ?? (isPage ? "" : nameOf(node)),
-    within: Array.join(
-      Array.map(within, (outer) => titled(outer.role, cut(outer.name || tidy(Locators.textOf(outer)), 40))),
-      " in "
-    ),
+    name: name ?? cut(own, 60),
+    within: Array.join(Array.map(parts, ([role, words]) => titled(role, cut(words, 40))), " in "),
+    ...(isCut && { whole: markOf(Array.join([own, ...Array.map(parts, ([, words]) => words)], "\n")) }),
     ...(leads !== undefined && { leadsTo: leads }),
     ...(node.props.isSecret === true && { isSecret: true }),
     ...(isTicked !== undefined && { isTicked }),

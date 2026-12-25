@@ -62,7 +62,7 @@ const control = (node: Node): string => {
   const now = Array.isArrayNonEmpty(on) ? ` (${Array.join(Array.map(on, stateOf), ", ")})` : ""
   return `[${ref} ${titled(role, tidy(shown ?? ""))}${held(node)}${now}]`
 }
-const level = ({ attrs, tag }: Node): number => {
+export const level = ({ attrs, tag }: Node): number => {
   const [, digit = attrs["aria-level"] ?? "2"] = /^h(\d)$/.exec(tag) ?? []
   return globalThis.Number(digit)
 }

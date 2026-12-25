@@ -14,6 +14,7 @@ import { Act, type Request, type Target } from "./internal/page/actTypes.ts"
 import { withoutSecrets } from "./internal/page/addresses.ts"
 import { why } from "./internal/page/causes.ts"
 import { couldnt } from "./internal/page/couldnt.ts"
+import { inWords } from "./internal/page/keys.ts"
 import type { Element } from "./internal/page/outlineTypes.ts"
 import { Page } from "./internal/page/pageTypes.ts"
 import { quoted } from "./internal/page/text.ts"
@@ -122,7 +123,7 @@ export const format = (act: Act): string => {
     Drag: ({ element, to }) => `drag ${called(element)} to ${called(to)}`,
     Fill: ({ element, text }) => `fill ${called(element)} with ${said(text)}`,
     Type: ({ text }) => `type ${said(text)}`,
-    Press: ({ keys }) => `press ${keys}`,
+    Press: ({ keys }) => `press ${inWords(keys)}`,
     Scroll: ({ by, over }) => `scroll ${over === undefined ? "" : `${called(over)} `}by ${by.x}, ${by.y}`,
     Select: ({ element, options }) => `select ${Array.join(Array.map(options, quoted), ", ")} in ${called(element)}`
   })
