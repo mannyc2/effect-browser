@@ -7,9 +7,9 @@ const program = (body: string, ...imports: ReadonlyArray<string>) => `${imports.
 const bundle = async (text: string, external: Array<string> = []) => {
   const path = join(here, "checks/bundled.generated.ts")
   await Bun.write(path, text)
-  const { outputs } = await Bun.build({ entrypoints: [path], minify: true, target: "browser", external }).finally(() =>
-    Bun.file(path).delete()
-  )
+  // Of the package's exports, its source: `dist` is there only once it has been built.
+  const options = { minify: true, target: "browser", conditions: "bun", external } as const
+  const { outputs } = await Bun.build({ entrypoints: [path], ...options }).finally(() => Bun.file(path).delete())
   return (await outputs[0]?.text()) ?? ""
 }
 const [cdp, own] = ["@effect-browser/cdp", ["effect", "effect/*"]]
