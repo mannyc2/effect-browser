@@ -102,6 +102,15 @@ export default [
     fails: ["tabs.cancel-new"]
   },
   {
+    name: "a page that didn't come wasn't asked for",
+    edits: [{
+      file: "browser/src/internal/page/navigation.ts",
+      from: "reason: new NavigationFailed({ url, detail: error.reason.detail }),\n                  dispatched: true,",
+      to: "reason: new NavigationFailed({ url, detail: error.reason.detail }),\n                  dispatched: false,"
+    }],
+    fails: ["tabs.goto-answer-lost"]
+  },
+  {
     name: "a lost connection goes unnoticed",
     edits: [{
       file: browser,

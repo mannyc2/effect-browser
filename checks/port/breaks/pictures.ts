@@ -58,6 +58,15 @@ export default [
     fails: ["pictures.after-navigation", "pictures.after-the-last-move"]
   },
   {
+    name: "the window has its usual size",
+    edits: [{
+      file: "browser/src/Browser.ts",
+      from: "const viewport = options.viewport;",
+      to: "const viewport = options.viewport && { width: 1280, height: 720 };"
+    }],
+    fails: ["pictures.long-window"]
+  },
+  {
     name: "a part lies elsewhere",
     edits: [
       {

@@ -607,6 +607,28 @@ export default [
     }
   ),
   behaviour(
+    "pictures.long-window",
+    "Takes a picture of a window as long as a long page full of photos, and goes on afterwards",
+    ["D1"],
+    ["Page.test.ts:919"],
+    async (t) => {
+      const noise = `const g = document.querySelector("canvas").getContext("2d"), all = g.createImageData(1200, 8000)
+        let n = 1
+        for (let i = 0; i < all.data.length; i++) all.data[i] = i % 4 === 3 ? 255 : (n = n * 16807 % 2147483647) & 255
+        g.putImageData(all, 0, 0)`
+      await t.on(
+        html(`<canvas width="1200" height="8000" style="display:block"></canvas><script>${noise}</script>`),
+        async (page) => {
+          const { data } = await page.screenshot()
+          t.ok(data.length > 3_500_000, `it shows all of it, in ${data.length} bytes`)
+          t.is(await page.evaluate(() => innerHeight), 8000, "the window's height, afterwards")
+        },
+        { viewport: { width: 1200, height: 8000 } }
+      )
+    },
+    { limit: 90_000 }
+  ),
+  behaviour(
     "pictures.tall-part-unnoticed",
     "A picture of something taller than the window is refused, or taken without the page noticing: a menu stays open",
     ["D1"],

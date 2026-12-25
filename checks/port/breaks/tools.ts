@@ -44,7 +44,8 @@ export default [
     "choices",
     "wrong-ref",
     "failed-page",
-    "page-hangs"
+    "page-hangs",
+    "silent-server"
   ),
   one(
     "failures without a reason",

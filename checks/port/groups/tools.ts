@@ -708,6 +708,27 @@ export default [
     },
     { limit: 60_000 }
   ),
+  behaviour(
+    "tools.silent-server",
+    "A model that goes to a page whose server never answers is told so in time",
+    ["G1"],
+    ["PageControl.test.ts:212"],
+    async (t) => {
+      const site = await t.site({ "/": html("<h1>Start</h1>"), "/silent": () => {} })
+      await t.open({}, async (browser) => {
+        await browser.page.goto(`${site.origin}/`)
+        const model = await modelOn(t, browser)
+        const told = await Promise.race([
+          model.goto(`${site.origin}/silent`),
+          t.sleep(65_000).then(() => undefined)
+        ])
+        t.ok(site.seen.includes("GET /silent"), "the server has the request")
+        t.ok(told !== undefined, "it heard nothing for 65 seconds")
+        t.ok(told!.failed, `told: ${told!.said}`)
+      })
+    },
+    { limit: 90_000 }
+  ),
   left(
     "tools.pictures-each-turn",
     "Shows the model the screen before each turn, only when it asks, only where words don't do, or never",

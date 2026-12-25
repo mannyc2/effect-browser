@@ -15,6 +15,7 @@ export default [
     `functionsOf(page).find({ role: "nothing" })`,
     "outline-controls",
     "long-page",
+    "huge-page",
     "hover-and-scroll",
     "structure"
   ),
@@ -312,15 +313,15 @@ export default [
     "const destination = sends ? formDestination : activation ? metadata.href : undefined;",
     "const destination = form !== null ? form.action : activation ? metadata.href : undefined;",
     "guard-leads",
-    "guard-leads-odd",
-    "guard-leads-back"
+    "guard-leads-odd"
   ),
   one(
     "nowhere to send a form",
     "browser/src/internal/input/guard.inpage.ts",
     "const destination = sends ? formDestination : activation ? metadata.href : undefined;",
     "const destination = activation ? metadata.href : undefined;",
-    "guard-enter"
+    "guard-enter",
+    "guard-leads-back"
   ),
   one(
     "ready without content",

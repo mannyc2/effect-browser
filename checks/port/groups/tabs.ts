@@ -667,6 +667,20 @@ const losing = [
     }
   ),
   behaviour(
+    "tabs.goto-answer-lost",
+    "When a site takes the request for a page and drops the line without an answer, the failure says that this may have had its effect",
+    ["A7"],
+    ["Failures.test.ts:139", "Browser.test.ts:330"],
+    async (t) => {
+      const site = await t.site({ "/order": (_, response) => void response.destroy() })
+      await t.open({}, async ({ page }) => {
+        const failure = await t.fails(page.goto(`${site.origin}/order`))
+        t.ok(site.seen.includes("GET /order"), "the site has the request")
+        t.ok(failure.sent, "it says that something may have noticed")
+      })
+    }
+  ),
+  behaviour(
     "tabs.drop-in-click",
     "When the connection drops while a page handles a click, the failure says that the page may have noticed",
     ["A8", "A9"],

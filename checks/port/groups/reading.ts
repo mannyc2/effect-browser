@@ -871,6 +871,21 @@ export default [
     }, { guard: noting(asked) })
   }),
   behaviour(
+    "reading.huge-page",
+    "Reads a page with tens of thousands of elements, and goes on with it afterwards",
+    ["C1", "C2"],
+    ["Find.test.ts:473"],
+    async (t) => {
+      const rows = `const list = document.querySelector("ul")
+        for (let i = 0; i < 30000; i++) list.insertAdjacentHTML("beforeend", "<li>Entry number " + i + "</li>")`
+      await t.on(html(`<h1>Log</h1><button>The end</button><ul></ul><script>${rows}</script>`), async (page) => {
+        t.is((await page.find({ role: "button", name: "The end" })).length, 1, "the buttons")
+        t.is(await page.evaluate(() => document.querySelectorAll("li").length), 30_000, "the rows, afterwards")
+      })
+    },
+    { limit: 90_000 }
+  ),
+  behaviour(
     "reading.long-page",
     "Finds every one of two thousand rows' buttons",
     ["C2"],
