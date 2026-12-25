@@ -406,6 +406,65 @@ const checks: Record<string, Check> = {
     <script>heard = []; onchange = (e) => { if (e.target.name && e.target.name !== "c") heard.push(e.target.name) }</script>`
     )
   ),
+  "a box counts as ticked once it is": Effect.gen(function*() {
+    yield* Page.check(Locator.label("Later"))
+    yield* Page.check(Locator.label("Done"))
+    const errors = yield* Effect.forEach(
+      [Page.check(Locator.label("Kept")), Page.check(Locator.label("Post"), false)],
+      Effect.flip,
+      { concurrency: 1 }
+    ).pipe(Effect.provideService(Page.Patience, "300 millis"))
+    return is(errors.map(({ message, reachedPage }) => [message, reachedPage]), [
+      [`Couldn't tick it: checkbox "Kept" is as it was, though it was pressed.`, true],
+      [`Couldn't clear it: radio "Post" is another kind of element.`, false]
+    ])
+  }).pipe(on(
+    "Boxes",
+    `<label><input type="checkbox" onclick="return false"> Kept</label><label><input type="radio" checked> Post</label>
+    <div role="switch" aria-checked="false" aria-label="Later"
+      onclick="setTimeout(() => this.ariaChecked = 'true', 400)">Off</div>
+    <label><input type="checkbox" onclick="this.closest('label').remove()"> Done</label>`
+  )),
+  "a field in a row, by the head of its column": Effect.gen(function*() {
+    const row = Locator.role("row").pipe(Locator.showing("Widget"))
+    yield* Page.fill(Locator.label("Quantity Widget").pipe(Locator.inside(row)), "3")
+    yield* Page.fill(Locator.role("textbox", { name: /^Price/ }).pipe(Locator.inside(row)), "4")
+    return is(yield* evaluate(() => Array.from(document.querySelectorAll("input"), ({ value }) => value)), ["3", "4"])
+  }).pipe(on(
+    "Stock",
+    `<table><tr><th>Name</th><th id="q">Quantity</th><th id="p">Price</th></tr>
+    <tr><td id="w">Widget</td><td><input aria-labelledby="q w"></td><td><input aria-labelledby="p w"></td></tr></table>`
+  )),
+  "a page is read once all of it has come": Effect.gen(function*() {
+    yield* Page.goto(start)
+    yield* Page.click(Locator.text("Go"))
+    return is(yield* Page.text, "All of it")
+  }).pipe(
+    Browser.onRequest("*/slow.js", Effect.delay(Effect.succeed(HttpServerResponse.empty()), "1500 millis")),
+    pages({
+      "start.example/": html("Start", `<a href="/next">Go</a>`),
+      "start.example/next": HttpServerResponse.html(`<!doctype html><script src="/slow.js"></script><p>All of it</p>`)
+    })
+  ),
+  "what a page shows again after it loaded itself anew isn't gone": Effect.suspend(() => {
+    let times = 0
+    return Effect.gen(function*() {
+      yield* Page.goto(start)
+      yield* Page.waitFor(Locator.text("Processing"))
+      yield* Page.waitForGone(Locator.text("Processing"))
+      return is([yield* Page.text, times], ["Paid", 3])
+    }).pipe(
+      Effect.provideService(Page.Ready, Effect.void),
+      Browser.onRequest("*/slow.js", Effect.delay(Effect.succeed(HttpServerResponse.empty()), "300 millis")),
+      Browser.onRequest(start, () =>
+        Effect.sync(() => {
+          const body = ++times < 3
+            ? "<p>Processing</p><script>setTimeout(() => location.reload(), 700)</script>"
+            : "<p>Paid</p>"
+          return HttpServerResponse.html(`<!doctype html><script src="/slow.js"></script>${body}`)
+        }))
+    )
+  }),
   "secrets, written and saved": Effect.gen(function*() {
     const said: Array<string> = []
     yield* Effect.gen(function*() {

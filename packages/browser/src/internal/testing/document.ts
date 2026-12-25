@@ -13,13 +13,16 @@ import { call } from "../page/source.ts"
 import { trusted } from "../page/trusted.ts"
 
 const pretending = "effectBrowserPretend"
-/** Where a link leads the tab goes itself. happy-dom would go there too, and even ask the network. */
-const settings = {
-  navigation: { disableMainFrameNavigation: true, disableChildPageNavigation: true, disableFallbackToSetURL: true }
-}
+/** Answers what a script in a page asks for. */
+export type Fetching = (request: HappyDom.Request, window: HappyDom.BrowserWindow) => Promise<HappyDom.Response>
 
-/** Opens documents, each with the scripts that there are by then. */
-export const opening = (Window: typeof HappyDom.Window, scripts: ReadonlyArray<string>) => {
+/** Opens documents, each with the scripts that there are by then. By itself, happy-dom would ask the network. */
+export const opening = (Window: typeof HappyDom.Window, scripts: ReadonlyArray<string>, fetching: Fetching) => {
+  const settings: HappyDom.IOptionalBrowserSettings = {
+    // Where a link leads the tab goes itself.
+    navigation: { disableMainFrameNavigation: true, disableChildPageNavigation: true, disableFallbackToSetURL: true },
+    fetch: { interceptor: { beforeAsyncRequest: ({ request, window }) => fetching(request, window) } }
+  }
   const pretended = call(pretend, pretending, Script.name, parts, facts, keyboard)
   return (url: string, html: string): HappyDom.Window => {
     const window = new Window({ url, settings })

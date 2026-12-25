@@ -56,6 +56,16 @@ describe("onRequest", () => {
       assert.strictEqual(yield* titleOf("https://a.example"), "A")
     }).pipe(Effect.scoped, Effect.provide(site)))
 
+  it.effect("knows a site without its slash, and a path at any site", () =>
+    Effect.gen(function*() {
+      const titleOf = (url: string) => Effect.andThen(Page.goto(url), Page.title)
+      const html = (title: string) => HttpServerResponse.html(`<title>${title}</title>`)
+      const titles = yield* Effect.all([titleOf("https://a.example"), titleOf("https://b.example/api/1?a")], {
+        concurrency: 1
+      }).pipe(Browser.onRequest("https://a.example", html("Site")), Browser.onRequest("/api/*", html("Path")))
+      assert.deepStrictEqual(titles, ["Site", "Path"])
+    }).pipe(Effect.provide(site)))
+
   it.effect("asks the innermost rule first, and the next one where it passes", () =>
     Effect.gen(function*() {
       const html = (title: string) => HttpServerResponse.html(`<title>${title}</title>`)

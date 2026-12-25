@@ -5,6 +5,9 @@
  * Acts on a page happen one at a time, in the order asked, each together with its guards. A read waits for the acts asked
  * before it, and not for other reads. Screenshots, changes and events don't wait: they show the page as it is now.
  * Everything fails with `PageError`.
+ *
+ * So one page is no place for several visits at once: each would read what the last of them shows. Give each a tab of
+ * its own, with `Effect.provide(Page.layer)`.
  */
 import * as Array from "effect/Array"
 import * as Context from "effect/Context"
@@ -26,7 +29,7 @@ import { withoutSecrets } from "./internal/page/addresses.ts"
 import type { Change } from "./internal/page/changeTypes.ts"
 import { couldnt } from "./internal/page/couldnt.ts"
 import { ending } from "./internal/page/ending.ts"
-import { isLocator, one } from "./internal/page/find.ts"
+import { firstOf, isLocator, matches, one } from "./internal/page/find.ts"
 import { chord, hold } from "./internal/page/keys.ts"
 import type { Box, Node, Outline } from "./internal/page/outlineTypes.ts"
 import {
@@ -43,10 +46,10 @@ import {
 import { call } from "./internal/page/source.ts"
 import { next } from "./internal/page/streams.ts"
 import { tidy } from "./internal/page/text.ts"
-import { closest, describe } from "./internal/page/tree.ts"
+import { closest, describe, isBlank } from "./internal/page/tree.ts"
 import { Held } from "./internal/page/turns.ts"
 import { text as textIn } from "./Outline.ts"
-import { NotFound, NotUsable, type PageError, PageGone } from "./PageError.ts"
+import { NotFound, NotUsable, PageError, PageGone } from "./PageError.ts"
 
 export { Id, Page, Screenshot } from "./internal/page/pageTypes.ts"
 export type { Tab } from "./internal/page/pageTypes.ts"
@@ -91,7 +94,7 @@ const located = Effect.fnUntraced(function*(target: Target, tried: string) {
   return node
 })
 const waitUntil = Effect.fnUntraced(
-  function*<A>(locator: Locator, what: string, pick: (found: ReadonlyArray<Node>) => A | undefined) {
+  function*<A>(locator: Locator, what: string, pick: (found: ReadonlyArray<Node>, outline: Outline) => A | undefined) {
     const page = yield* Page
     let latest = Option.none<Outline>()
     const words = Effect.suspend(() => {
@@ -111,7 +114,7 @@ const waitUntil = Effect.fnUntraced(
     return yield* page.outlines.pipe(
       Stream.map((outline) => {
         latest = Option.some(outline)
-        return pick(locator.all(outline.root))
+        return pick(locator.all(outline.root), outline)
       }),
       Stream.filter(Predicate.isNotUndefined),
       next
@@ -150,7 +153,8 @@ export const resize = /*#__PURE__*/ Effect.fn("effect-browser/Page/resize")(
 )
 
 // Input. Each waits up to `Patience` for its target to be there and able to take it, and scrolls it into view. A locator
-// has to mean one element: if several match, nothing is done and the error lists them.
+// has to mean one element: if several match, nothing is done and the error lists them. What leads to another page ends
+// once all of that has come. What the page then fills in itself, `waitFor` and `settled` wait for.
 
 /**
  * Clicks. `count: 2` double-clicks. Where that leads to another page, this ends once that has begun: `Page.settled` waits until
@@ -214,14 +218,24 @@ export const scroll = /*#__PURE__*/ Effect.fn("effect-browser/Page/scroll")((
 export const select = /*#__PURE__*/ Effect.fn("effect-browser/Page/select")(
   (field: Target, ...options: ReadonlyArray<string>) => perform({ _tag: "Select", on: field, options })
 )
-/** Ticks a checkbox, a radio button or a switch, or clears it with `false`. Does nothing where it is so already. */
+/**
+ * Ticks a checkbox, a radio button or a switch, or clears it with `false`, which no radio button can be. Does nothing
+ * where it is so already. Fails where a click leaves it as it was for as long as `Patience`, as where the page asks
+ * first whether you are sure: then `click` it, and answer that.
+ */
 export const check = /*#__PURE__*/ Effect.fn("effect-browser/Page/check")(function*(field: Target, on = true) {
+  const page = yield* Page
   const node = yield* located(field, "find")
   const now = node.props.checked
-  if (now === undefined) {
-    return yield* couldnt("tick it")(new NotUsable({ target: describe(node), because: "wrong kind" }))
-  }
-  if (now !== on) yield* click(node)
+  if (now === on) return
+  const tried = on ? "tick it" : "clear it"
+  const unfit = (because: "wrong kind" | "unchanged") => new NotUsable({ target: describe(node), because })
+  if (now === undefined || node.role === "radio" && !on) return yield* couldnt(tried)(unfit("wrong kind"))
+  yield* click(field)
+  // One that is gone by now did its part, as a task does that leaves the list once it is done.
+  const isTurned = (outline: Outline) => !Array.some(matches(field, outline), ({ props }) => props.checked === !on)
+  const turned = yield* firstOf(page.outlines, isTurned, Duration.toMillis(yield* Patience))
+  if (Option.isNone(turned)) return yield* new PageError({ tried, reason: unfit("unchanged"), reachedPage: true })
 })
 
 // Reading
@@ -251,7 +265,12 @@ export const waitFor = /*#__PURE__*/ Effect.fn("effect-browser/Page/waitFor")((l
 )
 /** Waits until no element matches, as for a "Loading…" to go. */
 export const waitForGone = /*#__PURE__*/ Effect.fn("effect-browser/Page/waitForGone")(function*(locator: Locator) {
-  yield* waitUntil(locator, `${locator.description} to go`, (found) => found.length === 0 ? true : undefined)
+  const isGone = (found: ReadonlyArray<Node>, outline: Outline) => found.length === 0 ? outline : undefined
+  // Between two pages nothing shows for a moment. The next one may show it again, as one that loads itself anew does.
+  while (isBlank(yield* waitUntil(locator, `${locator.description} to go`, isGone))) {
+    yield* settled
+    if (isBlank(yield* outline)) return
+  }
 })
 /**
  * Runs a function in the page, and checks what it returns with a schema. The function is sent as source, so it sees only
@@ -281,9 +300,10 @@ export const title: Effect.Effect<string, PageError, Page> = /*#__PURE__*/ Effec
   Effect.die
 )
 /**
- * What a read gives now, and again each time that changes: `Page.follow(Page.textOf(price))`. It reads again when the page
- * changes, and a slow reader skips to the newest. It never ends by itself: `Stream.filter` and `Stream.runHead` take what you
- * wait for.
+ * What a read gives now, and again each time that changes: `Page.follow(Page.textOf(price))`. It reads again when what
+ * the page shows changes, and a slow reader skips to the newest. What doesn't show, such as a variable of the page's
+ * own script, may change unnoticed: for that use `Effect.repeat`, with `until` and a `schedule`. It never ends by itself:
+ * `Stream.filter` and `Stream.runHead` take what you wait for.
  */
 export const follow = <A, E, R>(read: Effect.Effect<A, E, R>): Stream.Stream<A, E | PageError, R | Page> =>
   following((page) => page.outlines).pipe(Stream.mapEffect(() => read), Stream.changes)

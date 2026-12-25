@@ -231,9 +231,50 @@ it.effect("says at once that an element is gone", () =>
     })
     const read = yield* Effect.flip(Page.textOf(first))
     const pictured = yield* Effect.flip(Page.screenshotOf(first.ref))
-    assert.match(read.message, /^Couldn't read it: nothing matches e\d+\.$/)
+    assert.match(read.message, /^Couldn't read it: nothing matches listitem "One" \(e\d+\)\.$/)
     assert.match(pictured.message, /^Couldn't picture it: nothing matches e\d+\.$/)
   }).pipe(Effect.provide(news)))
+
+it.effect("ticks a box only if it is ticked in the end, and clears no radio button", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://boxes.example")
+    yield* Page.evaluate(Schema.Void, () => {
+      const [kept, done] = globalThis.Array.from(document.querySelectorAll("input"))
+      kept?.addEventListener("click", (event) => event.preventDefault())
+      done?.addEventListener("click", () => done.closest("label")?.remove())
+    })
+    yield* Page.check(Locator.label("Done"))
+    const kept = yield* Effect.flip(Page.check(Locator.label("Kept")))
+    const radio = yield* Effect.flip(Page.check(Locator.label("Post"), false))
+    yield* Page.check(Locator.label("Pick up"), false)
+    assert.deepStrictEqual([kept.message, kept.reachedPage, radio.message, radio.reachedPage], [
+      `Couldn't tick it: checkbox "Kept" is as it was, though it was pressed.`,
+      true,
+      `Couldn't clear it: radio "Post" is another kind of element.`,
+      false
+    ])
+    assert.deepStrictEqual(yield* TestBrowser.acts, [
+      "go to https://boxes.example",
+      `click "Done"`,
+      `click "Kept"`
+    ])
+  }).pipe(Effect.provide(TestBrowser.layer({
+    "https://boxes.example": `<label><input type="checkbox"> Kept</label><label><input type="checkbox"> Done</label>
+      <label><input type="radio" name="how" checked> Post</label><label><input type="radio" name="how"> Pick up</label>`
+  }))))
+
+it.effect("finds a field in a row by a label from outside of that", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://stock.example")
+    const row = Locator.role("row").pipe(Locator.showing("Widget"))
+    yield* Page.fill(Locator.label("Quantity Widget").pipe(Locator.inside(row)), "3")
+    yield* Page.fill(Locator.role("textbox", { name: /^Price/ }).pipe(Locator.inside(row)), "4")
+    assert.deepStrictEqual(yield* values, ["3", "4"])
+  }).pipe(Effect.provide(TestBrowser.layer({
+    "https://stock.example": `<table><tr><th>Name</th><th id="q">Quantity</th><th id="p">Price</th></tr>
+      <tr><td id="w">Widget</td><td><input aria-labelledby="q w"></td><td><input aria-labelledby="p w"></td></tr>
+      </table>`
+  }))))
 
 it.effect("takes no picture of a part that is nowhere", () =>
   Effect.gen(function*() {

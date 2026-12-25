@@ -1,4 +1,4 @@
-/** Where one tab of a test's browser goes, and the way back. The documents come from the rules or from the test's site. */
+/** Where one tab of a test's browser goes, and the way back. */
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
 import * as Base64 from "effect/encoding/Base64"
@@ -8,14 +8,12 @@ import * as Option from "effect/Option"
 import * as String from "effect/String"
 import type { Window } from "happy-dom"
 import { NotLoaded, type Reason } from "../../PageError.ts"
-import { withoutSecrets } from "../page/addresses.ts"
-import { type Asked, block, pass, type Rules } from "../page/requests.ts"
+import type { Asked } from "../page/requests.ts"
+import { type Answering, notLoaded, withoutFragment } from "./network.ts"
 
 /** What the tab has, and does with a window that it comes to. */
 export interface Tab {
-  readonly rules: Rules
-  /** The HTML of each address. */
-  readonly site: ReadonlyMap<string, string>
+  readonly answering: Answering
   readonly blank: Window
   readonly open: (url: string, html: string) => Window
   /** Fails once the tab is closed. */
@@ -37,23 +35,19 @@ export interface Visits {
   readonly reload: Effect.Effect<void, Reason>
 }
 
-const withoutFragment = /*#__PURE__*/ String.replace(/#.*/s, "")
-const notLoaded = (url: string, why: string) => new NotLoaded({ url: withoutSecrets(url), why })
-
-export const make = ({ arrived, blank, open, rules, running, site }: Tab): Visits => {
+export const make = ({ answering, arrived, blank, open, running }: Tab): Visits => {
   const visited: Array<Visit> = []
   let window = blank
 
   const load = Effect.fnUntraced(
     function*({ request, url }: Pick<Visit, "request" | "url">): Effect.fn.Return<Window, Reason> {
-      const asked = { request, resourceType: "Document" } as const
-      const read = (answer = pass): Effect.Effect<string | undefined, NotLoaded> => {
-        if (answer === block) return Effect.fail(notLoaded(url, "a rule blocks it"))
-        if (answer === pass) return Effect.succeed(site.get(String.replace(url, /[?#].*/s, "")))
-        return Effect.promise(() => HttpServerResponse.toWeb(answer).text())
-      }
-      const html = yield* Effect.scoped(Effect.flatMap(rules.answerTo(asked), read))
-      if (html === undefined) return yield* notLoaded(url, "the test has no page there")
+      // In Chrome this takes a while, and of several visits at once on one page, all then read what the last one shows.
+      yield* Effect.yieldNow
+      const read = (answer: HttpServerResponse.HttpServerResponse) =>
+        answer.status >= 300 && answer.status < 400
+          ? Effect.fail(notLoaded(url, "a test browser can't follow a redirect"))
+          : Effect.promise(() => HttpServerResponse.toWeb(answer).text())
+      const html = yield* Effect.scoped(Effect.flatMap(answering({ request, resourceType: "Document" }), read))
       // The tab may have been closed while a rule thought about it.
       yield* running
       return open(url, html)

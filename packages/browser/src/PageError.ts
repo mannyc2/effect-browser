@@ -38,20 +38,31 @@ export class Ambiguous
  * The element is on the page but can't take the input. `because` says why: it is `moving` where the page moved or replaced it
  * each time that the input was on its way. `by` names what covers it, or what it has become since a guard judged it. It was
  * `replaced` where the page did so once it had some of the input: between a press and its release, or while a text was
- * written. Then the page has noticed that, but not a click, or not all of the text.
+ * written. Then the page has noticed that, but not a click, or not all of the text. A box is `unchanged` that a click
+ * didn't tick or clear.
  */
 export class NotUsable
   extends Schema.TaggedError<NotUsable, { readonly brand: unique symbol }>("effect-browser/PageError/NotUsable")(
     "NotUsable",
     {
       target: Schema.String,
-      because: Schema.Literals(["hidden", "disabled", "covered", "moving", "changed", "replaced", "wrong kind"]),
+      because: Schema.Literals([
+        "hidden",
+        "disabled",
+        "covered",
+        "moving",
+        "changed",
+        "unchanged",
+        "replaced",
+        "wrong kind"
+      ]),
       by: Schema.optional(Schema.String)
     }
   )
 {
   override get message(): string {
     if (this.because === "wrong kind") return `${this.target} is another kind of element.`
+    if (this.because === "unchanged") return `${this.target} is as it was, though it was pressed.`
     if (this.because === "changed") return `${this.target} changed after a guard judged it, to ${this.by}.`
     if (this.because === "replaced") {
       return `the page put another in place of ${this.target} meanwhile, so this may have done nothing.`
@@ -117,7 +128,7 @@ export class BrowserLost
   )
 {
   override get message(): string {
-    return `the browser is gone (${why(Cause.fail(this.cause))}).`
+    return `the browser is gone, or can't be reached (${why(Cause.fail(this.cause))}).`
   }
 }
 
@@ -147,7 +158,10 @@ export class PageError
     }
   )
 {
-  /** Whether trying again is safe, and may work: the page hasn't noticed the first try, and the reason may pass. */
+  /**
+   * Whether trying again is safe, and may work: the page hasn't noticed the first try, and the reason may pass. It
+   * speaks of the act that failed, not of those before it, which a retry around them all does again.
+   */
   get isRetryable(): boolean {
     return !this.reachedPage && Array.contains(["NotFound", "NotUsable", "NotLoaded"], this.reason._tag)
   }
