@@ -36,7 +36,7 @@ export const make = (
 
   const hold = (keys: ReadonlyArray<string>, held: ReadonlyArray<string>) =>
     Keys.hold((event) => session.input(Input.dispatchKeyEvent(event)), keys, held)
-  const chord = Effect.fnUntraced(function*(keys: string, reached: Effect.Effect<void, Reason>) {
+  const chord = Effect.fnUntraced(function*(keys: string | Redacted.Redacted, reached: Effect.Effect<void, Reason>) {
     const all = yield* Keys.chord(keys)
     yield* reached
     yield* hold(all, yield* Held)(Effect.void)

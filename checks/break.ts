@@ -85,6 +85,13 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   ["a password shows", "internal/document/facts.ts", "isSecret(e) ?", "e.id ?"],
   ["what is written in a secret editor shows", "internal/document/mirror.ts", " || isEditor(e) && isSecret(e)", ""],
+  [
+    "a letter pressed in a field for a secret shows",
+    "internal/page/performing.ts",
+    "element.isSecret === true ? Keys.concealed(keys) : keys",
+    "keys"
+  ],
+  ["a password goes from an address without a word", "internal/page/addresses.ts", `"//<redacted>@"`, `"//"`],
   ["a code's name isn't known", "internal/page/addresses.ts", "/^otp|[^a-z]otp|O[Tt][Pp]/.test(name)", "false"],
   // Outlines
   ["transparent words show", "internal/document/mirror.ts", ` || style.opacity === "0" && !isAhead(node))`, ")"],
@@ -437,23 +444,52 @@ const inBrowser: ReadonlyArray<Break> = [
     "was.name === now.name && was.within === now.within",
     "was.name === now.name"
   ],
-  ["a walk types wherever the cursor is", "Walk.ts", "isThere && isMeant ?", "isThere ?"],
-  ["a walk goes on at another site", "Walk.ts", "siteOf(was.url) === siteOf(now.url)", "was.url !== \"\""],
+  ["a walk takes what differs only where it is cut", "Walk.ts", " && was.whole === now.whole }", " }"],
+  [
+    "a walk takes what stands under another heading",
+    "internal/page/tree.ts",
+    "    ...(heading !== undefined && outer === part ? [heading] : []),\n",
+    ""
+  ],
+  [
+    "a walk wants the page to have the same heading",
+    "internal/page/tree.ts",
+    "level(heading) === 1 && top.length === 1 ? undefined : [heading, part]",
+    "[heading, part]"
+  ],
+  ["a form's name is all that it says", "internal/page/tree.ts", `holders.has(node.role) ? "" : `, ""],
+  ["a walk types wherever the cursor is", "Walk.ts", "!isElsewhere && isMeant", "!isElsewhere"],
+  ["a walk goes on at another site", "Walk.ts", "siteOf(was.url) !== siteOf(now.url)", "was.url === \"\""],
+  ["a walk ends at another site", "Walk.ts", "Effect.andThen(yield* Ready, landed(step))", "yield* Ready"],
   [
     "a walk gives a secret to any field",
     "Walk.ts",
     "was.isSecret !== true || now.isSecret === true",
     "was.role !== \"\""
   ],
-  ["a walk turns a box that is so already", "Walk.ts", "if (isDone(was, now)) return Effect.void", ""],
-  ["a walk leaves what it has done", "Walk.ts", "      done++\n", ""],
-  ["a walk writes the word for a secret", "Walk.ts", "return text === cut", `return text === ""`],
+  ["a walk turns a box that is so already", "Walk.ts", "if (!isElsewhere && isDone(was, now)) return Effect.void", ""],
+  ["a walk leaves what it has done", "Walk.ts", "      left = rest\n", ""],
+  ["a walk doesn't say what may be done", "Walk.ts", "if (reachedPage) left =", "if (page === undefined) left ="],
+  ["a walk does again what may be done", "Walk.ts", "if (mayBeDone === true)", "if (act === undefined)"],
+  [
+    "an act seems not done where what stands around it fails",
+    "internal/page/performing.ts",
+    "error.reachedPage || !reachedPage",
+    "error.tried !== \"\""
+  ],
+  ["a walk writes the word for a secret", "Walk.ts", "if (text === cut)", `if (text === "")`],
+  ["a walk presses the word for a secret", "Walk.ts", "act.keys === cut", `act.keys === ""`],
+  ["a walk forgets the fields it has written in", "Walk.ts", "knownOf.get(act)?.names ?? []", "[]"],
+  ["a walk writes one text for several", "Walk.ts", "if (Option.isSome(unclear))", "if (walk === undefined)"],
+  ["a walk leaves a password in clear", "Walk.ts", "isSecret === true && Predicate.isString(text)", "text === \"\""],
   [
     "a walk stays in its first tab",
     "Walk.ts",
-    "walk.push({ tab: tabs.indexOf(id), act })",
-    "walk.push({ tab: 0, act })"
+    "walk.push({ tab: numberOf(page), act, opens: [] })",
+    "walk.push({ tab: 0, act, opens: [] })"
   ],
+  ["a walk goes on in a tab that another page opened", "Walk.ts", "page.opener === id && ", ""],
+  ["a walk leaves its tabs open", "Walk.ts", "    yield* end(page)\n", ""],
   ["an act doesn't tell the keys that are held", "internal/page/performing.ts", "&& { holding: held }", "&& {}"],
   [
     "perform overrides one's own part",

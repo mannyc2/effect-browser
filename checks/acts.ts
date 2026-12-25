@@ -695,6 +695,30 @@ const checks: Record<string, Check> = {
     `<p>Step 1</p><button>Next</button><script>got = []; let step = 1; const [p] = document.getElementsByTagName("p"), [b] = document.getElementsByTagName("button")
     b.onclick = () => { got.push("" + step); setTimeout(() => { p.textContent = "Step " + ++step; p.after(document.createElement("hr"), "Now " + step) }, 200) }</script>`
   )),
+  "a walk waits for a page that is on its way, though this one has the same button": Effect.gen(function*() {
+    const next = Page.click(Locator.role("button", { name: "Continue" }))
+    const [, walk] = yield* Walk.record(Effect.gen(function*() {
+      yield* Page.goto(start)
+      yield* next
+      yield* Page.waitFor(Locator.text("At the other site"))
+      yield* next
+    }))
+    // A page that is ready at once stands for one that takes longer than most to go on.
+    const replay = (walk: Walk.Walk) => Walk.replay(walk).pipe(Effect.provideService(Page.Ready, Effect.void))
+    yield* replay(walk)
+    const done = yield* Page.title
+    yield* replay(walk.slice(0, 2))
+    return is([done, yield* Page.title], ["Done", "Other"])
+  }).pipe(on(
+    "First",
+    `<button onclick="setTimeout(() => { location.href = 'https://other.example/' }, 500)">Continue</button>`,
+    {
+      "other.example/": html(
+        "Other",
+        `<p>At the other site</p><button onclick="document.title = 'Done'">Continue</button>`
+      )
+    }
+  )),
   "a walk through a window that closes itself": Effect.gen(function*() {
     const button = (name: string) => Page.click(Locator.role("button", { name }))
     const signIn = Effect.gen(function*() {

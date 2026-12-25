@@ -41,7 +41,8 @@ export const Act = /*#__PURE__*/ Schema.TaggedUnion({
   Drag: { ...on, element: Element, to: Element },
   Fill: { ...on, element: Element, text: Text },
   Type: { ...on, element: Element, text: Text },
-  Press: { ...on, element: Element, keys: Schema.String },
+  /** A letter that is pressed in a field for a secret is one itself. */
+  Press: { ...on, element: Element, keys: Text },
   /** `over` is what the pointer is over, so what scrolls. Without it, the page does. */
   Scroll: { ...on, by: Point, over: /*#__PURE__*/ Schema.optional(Element) },
   Select: { ...on, element: Element, options: /*#__PURE__*/ Schema.Array(Schema.String) }
@@ -66,6 +67,6 @@ export type Request =
   | { readonly _tag: "Drag"; readonly on: Target; readonly to: Target }
   | { readonly _tag: "Fill"; readonly on: Target; readonly text: Written }
   | { readonly _tag: "Type"; readonly text: Written }
-  | { readonly _tag: "Press"; readonly keys: string }
+  | { readonly _tag: "Press"; readonly keys: Written }
   | { readonly _tag: "Scroll"; readonly by: Point; readonly over: Target | undefined }
   | { readonly _tag: "Select"; readonly on: Target; readonly options: ReadonlyArray<string> }

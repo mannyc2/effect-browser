@@ -1,7 +1,7 @@
 /** Walk: a task recorded once and done again, on a page that may have changed. */
 import { assert, describe, it } from "@effect/vitest"
 import * as Act from "effect-browser/Act"
-import type * as Browser from "effect-browser/Browser"
+import * as Browser from "effect-browser/Browser"
 import * as BrowserTools from "effect-browser/BrowserTools"
 import * as Locator from "effect-browser/Locator"
 import * as Page from "effect-browser/Page"
@@ -227,6 +227,229 @@ describe("a walk", () => {
         const never = Effect.asVoid(Effect.provideService(Page.click(button("None")), Page.Patience, 0))
         const stopped = yield* Walk.replay(walk).pipe(Effect.provideService(Page.Ready, never), Effect.flip)
         assert.deepStrictEqual(stopped.left, Array.drop(walk, 1))
+      }).pipe(Effect.provide(TestBrowser.layer(site)))
+    }))
+})
+
+/** Clicks the first button of this name, whatever it is in. */
+const clickFirst = (name: string) =>
+  Effect.flatMap(Page.find(button(name)), ([first]) => first === undefined ? Effect.void : Page.click(first))
+const link = (name: string) => Page.click(Locator.role("link", { name }))
+const isDone = (acts: ReadonlyArray<string>) => assert.strictEqual(Array.takeRight(acts, 1)[0], "done")
+
+describe("what a walk takes for the same", () => {
+  it.effect("is under the same heading, but for that of the page", () =>
+    Effect.gen(function*() {
+      const shop = (title: string, ...names: ReadonlyArray<string>) => ({
+        "https://shop.example": `<h1>${title}</h1><div>${
+          Array.join(Array.map(names, (name) => `<div><h2>${name}</h2><p>Fine</p><button>Add</button></div>`), "")
+        }</div><button>Pay</button>`
+      })
+      const adding = Effect.all([Page.goto("https://shop.example"), clickFirst("Add"), clickFirst("Pay")], {
+        concurrency: 1
+      })
+      const [, other] = yield* again(shop("Today", "Tea", "Coffee"), adding, shop("Today", "Coffee"))
+      assert.include(other, `Couldn't click button "Add" in section "Tea": nothing matches`)
+      isDone(yield* again(shop("Today", "Tea", "Coffee"), adding, shop("Tomorrow", "Milk", "Tea", "Coffee")))
+      // The same where the headings are beside the buttons.
+      const flat = (...names: ReadonlyArray<string>) => ({
+        "https://shop.example": Array.join(Array.map(names, (name) => `<h3>${name}</h3><button>Add</button>`), "")
+      })
+      const addingFlat = Effect.andThen(Page.goto("https://shop.example"), clickFirst("Add"))
+      const [, beside] = yield* again(flat("Tea", "Coffee"), addingFlat, flat("Coffee"))
+      assert.include(beside, `button "Add" in section "Tea": nothing matches`)
+      isDone(yield* again(flat("Tea", "Coffee"), addingFlat, flat("Coffee", "Tea")))
+    }))
+
+  it.effect("is the same in what is cut, too", () =>
+    Effect.gen(function*() {
+      const long = "Somebody with a long name, who lives in Bergen:"
+      const remove = Effect.andThen(Page.goto("https://team.example"), clickFirst("Remove"))
+      const [, other] = yield* again(team(`${long} Ada`, `${long} Bob`), remove, team(`${long} Bob`))
+      assert.include(other, "nothing matches")
+      isDone(yield* again(team(`${long} Ada`), remove, team(`${long} Bob`, `${long} Ada`)))
+    }))
+
+  it.effect("is in a form without a name, whatever else that says", () =>
+    Effect.gen(function*() {
+      const form = (more: string) => ({
+        "https://a.example": `<form><label>Email <input></label>${more}<button>Send</button></form>`
+      })
+      const sending = Effect.andThen(Page.goto("https://a.example"), Page.fill(Locator.label("Email"), "ada@a.example"))
+      isDone(yield* again(form(""), sending, form("<label>Phone <input></label><button>Save</button>")))
+    }))
+})
+
+describe("a walk that stops", () => {
+  const order = {
+    "https://shop.example": `<form action="/ordered"><button>Order</button></form>`,
+    "https://shop.example/ordered": "Thanks"
+  }
+  const ordering = Effect.andThen(Page.goto("https://shop.example"), Page.click(button("Order")))
+  const orders = Effect.map(TestBrowser.acts, (acts) => Array.filter(acts, (act) => act === `click "Order"`).length)
+
+  it.effect("doesn't do an act again that may be done, unless told to", () =>
+    Effect.gen(function*() {
+      const [, walk] = yield* Walk.record(ordering).pipe(Effect.provide(TestBrowser.layer(order)))
+      yield* Effect.gen(function*() {
+        const { left, message } = yield* Effect.flip(Walk.replay(walk))
+        assert.include(message, "The walk stopped with 1 to go.")
+        assert.include(message, "It may have been done all the same.")
+        const kept = yield* Effect.flatMap(encode(left), decode)
+        for (const rest of [left, kept]) {
+          const stopped = yield* Effect.flip(Walk.replay(rest))
+          assert.include(stopped.message, `Couldn't click "Order": a walk stopped in it, so it may be done already.`)
+          assert.strictEqual(yield* orders, 1)
+        }
+        yield* Effect.flip(Walk.replay(Array.map(left, ({ act, tab }) => ({ act, tab }))))
+        assert.strictEqual(yield* orders, 2)
+      }).pipe(Effect.provide(TestBrowser.layer({ "https://shop.example": order["https://shop.example"] })))
+      yield* Effect.gen(function*() {
+        const { left } = yield* Walk.replay(walk).pipe(
+          Act.transform((perform, act) =>
+            act._tag === "Click" ? Effect.andThen(perform, Act.refuse("Too late.")) : perform
+          ),
+          Effect.flip
+        )
+        assert.deepStrictEqual(Array.map(left, ({ mayBeDone }) => mayBeDone), [true])
+      }).pipe(Effect.provide(TestBrowser.layer(order)))
+    }))
+
+  it.effect("does so where the last act leads to another site", () =>
+    Effect.gen(function*() {
+      const shop = (to: string) => ({
+        "https://shop.example": `<a href="${to}">Pay</a>`,
+        "https://pay.example": "Pay here",
+        "https://other.example": "Pay here"
+      })
+      const paying = Effect.andThen(Page.goto("https://shop.example"), link("Pay"))
+      const [, , end] = yield* again(shop("https://pay.example"), paying, shop("https://other.example"))
+      const why = "it led to https://other.example/, and to https://pay.example/ when it was recorded."
+      assert.strictEqual(end, `The walk stopped with 0 to go. Couldn't go on after click "Pay": ${why}`)
+      isDone(yield* again(shop("https://pay.example/?order=1"), paying, shop("https://pay.example/?order=2")))
+    }))
+
+  it.effect("leaves the texts of this time, and takes the same ones again", () =>
+    Effect.gen(function*() {
+      const site = {
+        "https://a.example":
+          `<label>City <input></label><label>Guests <input></label><label>Pin <input type="password"></label>`
+      }
+      const booking = Effect.gen(function*() {
+        yield* Page.goto("https://a.example")
+        yield* Page.fill(Locator.label("City"), "Bergen")
+        yield* Page.fill(Locator.label("Guests"), "2")
+        yield* Page.fill(Locator.label("Pin"), "1234")
+      })
+      const [, walk] = yield* Walk.record(booking).pipe(Effect.provide(TestBrowser.layer(site)))
+      const texts = { City: "Oslo", Guests: "5", Pin: "5678" }
+      yield* Effect.gen(function*() {
+        const isRefusing = Act.guard((act) => Effect.succeed(act._tag !== "Fill" || act.element.name !== "Guests"))
+        const { left } = yield* Effect.flip(isRefusing(Walk.replay(walk, texts)))
+        assert.notInclude(yield* encode(left), "5678")
+        yield* Walk.replay(left, texts)
+        yield* Walk.replay(left)
+        assert.deepStrictEqual(Array.takeRight(yield* TestBrowser.acts, 4), [
+          `fill "Guests" with "5"`,
+          `fill "Pin" with <redacted>`,
+          `fill "Guests" with "5"`,
+          `fill "Pin" with <redacted>`
+        ])
+        const { message } = yield* Effect.flip(Walk.replay(left, { Town: "Oslo" }))
+        assert.include(message, `the walk writes in "Guests", "Pin", "City".`)
+      }).pipe(Effect.provide(TestBrowser.layer(site)))
+    }))
+
+  it.effect("does so before it begins where one text can't be placed, or a secret isn't there", () =>
+    Effect.gen(function*() {
+      const address = (name: string) => `<fieldset><legend>${name}</legend><label>Name <input></label></fieldset>`
+      const site = {
+        "https://a.example": `${address("Invoice")}${address("Delivery")}<label>Pin <input type="password"></label>`,
+        "https://ada:hunter2@a.example": ""
+      }
+      const nameIn = (group: string, name: string) =>
+        Page.fill(Locator.label("Name").pipe(Locator.inside(Locator.role("group", { name: group }))), name)
+      const naming = (invoice: string, delivery: string) =>
+        Effect.all([Page.goto("https://a.example"), nameIn("Invoice", invoice), nameIn("Delivery", delivery)], {
+          concurrency: 1
+        })
+      const eve = (walk: Walk.Walk) => Walk.replay(walk, { Name: "Eve" })
+      const [several] = yield* again(site, naming("Ada", "Bob"), site, eve)
+      assert.include(several, `Couldn't write in "Name": the walk writes several texts under this name.`)
+      isDone(yield* again(site, naming("Ada", "Ada"), site, eve))
+
+      const fromFile = (walk: Walk.Walk) =>
+        Effect.flatMap(Effect.orDie(Effect.flatMap(encode(walk), decode)), (walk) => Walk.replay(walk))
+      const [address1] = yield* again(site, Page.goto("https://ada:hunter2@a.example"), site, fromFile)
+      assert.include(address1, "a secret in this address wasn't kept")
+      const pressing = Effect.all([
+        Page.goto("https://a.example"),
+        Page.click(Locator.label("Pin")),
+        Page.press("7")
+      ], { concurrency: 1 })
+      const [key] = yield* again(site, pressing, site, fromFile)
+      assert.include(key, "Couldn't press <redacted>: a secret isn't kept.")
+      isDone(yield* again(site, pressing))
+    }))
+})
+
+describe("the tabs of a walk", () => {
+  it.effect("are the ones that the same acts open, and are closed in the end", () =>
+    Effect.gen(function*() {
+      const product = (name: string) => `<form action="/cart/${name}"><button>Add</button></form>`
+      const site = {
+        "https://shop.example":
+          `<a href="/lamp" target="_blank">Lamp</a><a href="/desk" target="_blank">Desk</a><button>Go on</button>`,
+        "https://shop.example/lamp": product("lamp"),
+        "https://shop.example/desk": product("desk"),
+        "https://shop.example/cart/lamp": "",
+        "https://shop.example/cart/desk": ""
+      }
+      const comparing = Effect.gen(function*() {
+        yield* Page.goto("https://shop.example")
+        const list = yield* Page.Page
+        // Nothing is done in the first tab, which stays open meanwhile.
+        yield* Page.click(button("Add")).pipe(
+          Effect.provide(Page.layerOpenedBy(link("Desk"))),
+          Effect.provideService(Page.Page, list),
+          Effect.provide(Page.layerOpenedBy(link("Lamp")))
+        )
+      })
+      const [, walk] = yield* Walk.record(comparing).pipe(Effect.provide(TestBrowser.layer(site)))
+      yield* Effect.gen(function*() {
+        const end = yield* Walk.replay(walk)
+        assert.strictEqual(yield* Effect.provideService(Page.url, Page.Page, end), "https://shop.example/cart/desk")
+        const { id } = yield* Page.Page
+        assert.deepStrictEqual(Array.map(yield* Browser.pages, (page) => page.id), [id, end.id])
+      }).pipe(Effect.provide(TestBrowser.layer(site)))
+    }))
+
+  it.effect("are none that another page opens at the same time", () =>
+    Effect.gen(function*() {
+      const site = {
+        "https://a.example": `<a href="/window" target="_blank">Sign in</a>`,
+        "https://a.example/window": `<label>Name <input></label>`
+      }
+      const signingIn = Effect.gen(function*() {
+        yield* Page.goto("https://a.example")
+        yield* Page.fill(Locator.label("Name"), "Ada").pipe(Effect.provide(Page.layerOpenedBy(link("Sign in"))))
+      })
+      const [, walk] = yield* Walk.record(signingIn).pipe(Effect.provide(TestBrowser.layer(site)))
+      yield* Effect.gen(function*() {
+        yield* Page.goto("https://a.example")
+        const other = yield* Page.Page
+        const opensToo = Effect.provideService(link("Sign in"), Page.Page, other)
+        const end = yield* Walk.replay(walk, { Name: "Bob" }).pipe(
+          Act.transform((perform, act) => act._tag === "Click" ? Effect.andThen(opensToo, perform) : perform),
+          Effect.provide(Page.layer)
+        )
+        const name = Page.textOf(Locator.label("Name"))
+        assert.strictEqual(yield* Effect.provideService(name, Page.Page, end), "Bob")
+        const opened = Array.filter(yield* Browser.pages, ({ opener }) => opener === other.id)
+        const theirs = yield* Effect.forEach(opened, (page) => Effect.provideService(name, Page.Page, page), {
+          concurrency: 1
+        })
+        assert.deepStrictEqual(theirs, [""])
       }).pipe(Effect.provide(TestBrowser.layer(site)))
     }))
 })

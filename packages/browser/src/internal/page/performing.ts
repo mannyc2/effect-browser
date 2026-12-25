@@ -78,7 +78,7 @@ const tried = (request: Request): string => {
     Drag: ({ on, to }) => `drag ${inWords(on)} to ${inWords(to)}`,
     Fill: act,
     Type: () => "type",
-    Press: ({ keys }) => `press ${keys}`,
+    Press: ({ keys }) => `press ${Keys.inWords(keys)}`,
     Scroll: ({ over }) => over === undefined ? "scroll" : `scroll ${inWords(over)}`,
     Select: ({ on }) => `select in ${inWords(on)}`
   })
@@ -119,8 +119,8 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url, urlToL
       Press: ({ keys }) =>
         Effect.andThen(
           Keys.chord(keys),
-          Effect.zipWith(aim(/Enter$/.test(keys) ? "enter" : "cursor"), place, (element, place) =>
-            Act.cases.Press.make({ ...place, element, keys }))
+          Effect.zipWith(aim(/Enter$/.test(Keys.open(keys)) ? "enter" : "cursor"), place, (element, place) =>
+            Act.cases.Press.make({ ...place, element, keys: element.isSecret === true ? Keys.concealed(keys) : keys }))
         ),
       Scroll: ({ by, over }) =>
         over === undefined
@@ -176,7 +176,11 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url, urlToL
       happen,
       (perform, hook, i) => Effect.provideService(hook(perform, act, page()), Hooks, Array.drop(hooks, i + 1))
     )
-    const result = yield* Effect.result(guarded)
+    // What stands around an act may fail once it is done. Then doing it again would do it twice.
+    const result = Result.mapError(yield* Effect.result(guarded), (error) =>
+      error.reachedPage || !reachedPage
+        ? error
+        : new PageError({ tried: error.tried, reason: error.reason, reachedPage }))
     // What shows from now on is this act's doing too.
     if (reachedPage) yield* reached
     return { act, reachedPage, result, another: reachedPage || Result.isSuccess(result) ? undefined : another }

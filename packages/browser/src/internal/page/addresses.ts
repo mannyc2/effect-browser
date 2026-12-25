@@ -33,7 +33,7 @@ const withhold = (address: string, between: RegExp, parameter: RegExp): string =
 /** An address without what is secret in it, for words and for data that leaves the program. */
 export const withoutSecrets = (address: string): string => {
   if (!/^[a-z][a-z\d+.-]*:\/\//i.test(address)) return address
-  const own = withhold(String.replace(address, /\/\/[^/?#]*@/, "//"), /([?&#;])/, /^(([^=/]*)=)(.*)$/s)
+  const own = withhold(String.replace(address, /\/\/[^/?#]*@/, "//<redacted>@"), /([?&#;])/, /^(([^=/]*)=)(.*)$/s)
   // An address may hold another, such as where to go on to after signing in.
   return withhold(own, /([?&#;]|%(?:3f|26|23))/i, /^((.*?)%3d)(.*)$/is)
 }

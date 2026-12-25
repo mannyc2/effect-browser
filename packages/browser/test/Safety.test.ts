@@ -54,6 +54,23 @@ describe("a field for a secret", () => {
       assert.include(said, `"isSecret":true`)
     }).pipe(Effect.provide(site)))
 
+  it.effect("tells of no letter that is pressed there", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://pay.example")
+      const kept: Array<string> = []
+      yield* Effect.forEach(["Password", "Name"], (name) =>
+        Page.click(Locator.label(name)).pipe(
+          Effect.andThen(Effect.forEach(["7", "Shift+Q", "Tab"], (keys) => Page.press(keys), { concurrency: 1 }))
+        ), { concurrency: 1 }).pipe(keeping(kept))
+      const held = yield* Page.evaluate(Schema.String, () => document.querySelector("input")?.value)
+      assert.strictEqual(String.slice(held, 0, 1), "7")
+      const pressed = Array.filter(yield* TestBrowser.acts, String.startsWith("press"))
+      const own = ["press <redacted>", "press <redacted>", "press Tab"]
+      assert.deepStrictEqual(pressed, [...own, "press 7", "press Shift+Q", "press Tab"])
+      const inJson = Array.filter(kept, String.includes(`"keys":"<redacted>"`))
+      assert.strictEqual(inJson.length, 2)
+    }).pipe(Effect.provide(site)))
+
   it.effect("stays one when the page shows what it holds", () =>
     Effect.gen(function*() {
       yield* Page.goto("https://pay.example/saved")
@@ -69,7 +86,7 @@ describe("a field for a secret", () => {
 
 describe("an address", () => {
   const cases = [
-    ["https://ada:pw@a.example/x?q=1", "https://a.example/x?q=1"],
+    ["https://ada:pw@a.example/x?q=1", "https://<redacted>@a.example/x?q=1"],
     [
       "https://a.example/?access_token=abc&chain=eth#id_token=def",
       "?access_token=<redacted>&chain=eth#id_token=<redacted>"
