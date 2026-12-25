@@ -25,10 +25,13 @@ import { type Failure, here } from "./session.ts"
 interface State {
   /** Where our script runs in the document of the moment, once there is one. */
   readonly world: string | undefined
-  /** The page has asked for a new document, which hasn't begun yet. */
-  readonly leaving: boolean
+  /** Which new document the page has asked for that hasn't begun yet, counted from 1. */
+  readonly leaving: number | undefined
   /** A new document is on its way, or still coming in. */
   readonly loading: boolean
+  /** How often the tab, and not only a frame in it, set out for another document or another place in this one. */
+  readonly departures: number
+  /** How often it got there. */
   readonly navigations: number
   readonly changed: number
 }
@@ -58,8 +61,13 @@ export interface Document {
    * what became of the input. One that closed the tab came.
    */
   readonly shown: Effect.Effect<Arrival, Failure>
-  /** Goes to another document, and waits until that has begun. */
-  readonly begun: (go: Effect.Effect<unknown, Failure>) => Effect.Effect<void, Failure>
+  /** Waits until another document begins. */
+  readonly begun: Effect.Effect<void, Failure>
+  /**
+   * Goes back or loads anew, and waits until the other document has begun, unless only a frame went elsewhere. Says whether
+   * the tab left: a page may refuse to be left.
+   */
+  readonly left: (go: Effect.Effect<unknown, Failure>) => Effect.Effect<boolean, Failure>
 }
 
 /** The function of the page that our script calls after each change. */
@@ -67,6 +75,11 @@ const notice = "effectBrowserChanged"
 /** What a page's content may still be waiting for, and for how long at most that keeps it from being settled. */
 const awaited = new Set(["Document", "XHR", "Fetch", "Script", "Stylesheet"])
 const patience = 2000
+/**
+ * How long the page has to get to where a link or a script of its own leads. Until then Chrome asks the page that still shows
+ * nothing, so a server that never answers would keep it from being read for ever.
+ */
+const patienceToLeave = "30 seconds"
 
 /** Follows the document of a tab. A new tab may answer nothing yet, so this doesn't wait for answers. */
 export const follow: (
@@ -74,15 +87,17 @@ export const follow: (
   last: Last
 ) => Effect.Effect<Document, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
   function*(targetId, last) {
-    const { ended, send } = yield* here
+    const { ended, send, tell } = yield* here
     const state = yield* SubscriptionRef.make<State>({
       world: undefined,
-      leaving: false,
+      leaving: undefined,
       loading: false,
+      departures: 0,
       navigations: 0,
       changed: 0
     })
     const underWay = new Map<string, number>()
+    let asked = 0
 
     const update = (change: (now: State) => Partial<State>) =>
       SubscriptionRef.update(state, (now) => ({ ...now, ...change(now) }))
@@ -96,7 +111,13 @@ export const follow: (
         Effect.raceFirst(ended)
       )
     const moved = ({ changed }: State) => ({ changed: changed + 1 })
-    const navigated = (now: State) => ({ ...moved(now), leaving: false, navigations: now.navigations + 1 })
+    const navigated = (now: State) => ({
+      ...moved(now),
+      leaving: undefined,
+      navigations: now.navigations + 1
+    })
+    /** What Chrome does for a person who presses the browser's stop button: the page that shows stays, as it is. */
+    const stop = tell(Page.stopLoading())
 
     yield* Cdp.listen(
       Runtime.executionContextCreated,
@@ -112,13 +133,24 @@ export const follow: (
     )
     yield* Cdp.listen(
       Page.frameRequestedNavigation,
-      ({ disposition, frameId }) =>
-        disposition === "currentTab" ? updateFor(frameId, () => ({ leaving: true, loading: true })) : Effect.void
+      Effect.fnUntraced(function*({ disposition, frameId }) {
+        if (disposition !== "currentTab" || frameId !== targetId) return
+        const leaving = ++asked
+        yield* update(() => ({ leaving, loading: true }))
+        yield* until((now) => now.leaving === leaving ? undefined : true).pipe(
+          Effect.timeoutOrElse({ duration: patienceToLeave, orElse: () => stop }),
+          Effect.ignore
+        )
+      })
+    )
+    yield* Cdp.listen(
+      Page.frameStartedNavigating,
+      ({ frameId }) => updateFor(frameId, ({ departures }) => ({ departures: departures + 1 }))
     )
     yield* Cdp.listen(Page.frameStartedLoading, ({ frameId }) => updateFor(frameId, () => ({ loading: true })))
     yield* Cdp.listen(
       Page.frameStoppedLoading,
-      ({ frameId }) => updateFor(frameId, () => ({ leaving: false, loading: false }))
+      ({ frameId }) => updateFor(frameId, () => ({ leaving: undefined, loading: false }))
     )
     yield* Cdp.listen(Page.frameNavigated, ({ frame }) => update(frame.id === targetId ? navigated : moved))
     yield* Cdp.listen(
@@ -197,17 +229,31 @@ export const follow: (
       focused: Effect.suspend(() => ask("focused", last.ref)),
       shown: Effect.gen(function*() {
         const arrival = yield* ask("painted")
-        yield* until(({ leaving }) => leaving ? undefined : true)
+        yield* until(({ leaving }) => leaving === undefined ? true : undefined)
         return arrival
       }).pipe(
         Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed<Arrival>("came") }),
-        Effect.catchIf(isClosed, () => Effect.succeed<Arrival>("came"))
+        Effect.catchIf(isClosed, () => Effect.succeed<Arrival>("came")),
+        // One who gives up while the page is being left stays there. Where it isn't, this would stop what it loads itself.
+        Effect.onInterrupt(() =>
+          Effect.flatMap(SubscriptionRef.get(state), ({ leaving }) => leaving === undefined ? Effect.void : stop)
+        )
       ),
-      begun: Effect.fnUntraced(function*(go) {
-        const { navigations } = yield* SubscriptionRef.get(state)
+      begun: Effect.flatMap(
+        SubscriptionRef.get(state),
+        ({ navigations }) => Effect.asVoid(until((now) => now.navigations > navigations ? true : undefined))
+      ),
+      left: Effect.fnUntraced(function*(go) {
+        const before = yield* SubscriptionRef.get(state)
+        const isOver = (now: State) => now.navigations > before.navigations || now.departures === before.departures
         yield* go
-        yield* until((now) => now.navigations > navigations ? true : undefined)
-      })
+        const hasLeft = yield* until((now) => isOver(now) || (now.loading ? undefined : false))
+        if (hasLeft) return true
+        // A page that Chrome has kept shows again without loading, and may say so a little later.
+        return yield* until((now) => isOver(now) || undefined).pipe(
+          Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.succeed(false) })
+        )
+      }, Effect.onInterrupt(() => stop))
     }
   }
 )

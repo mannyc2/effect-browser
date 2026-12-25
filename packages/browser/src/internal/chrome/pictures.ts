@@ -46,7 +46,7 @@ export const make: (
     const { ended, send } = yield* here
     /** The whole window. Chrome never answers for a document that goes away meanwhile, so it is asked again in the next. */
     const taken = (quality: number): Effect.Effect<string, Failure> =>
-      document.begun(Effect.void).pipe(
+      document.begun.pipe(
         Effect.andThen(Effect.suspend(() => taken(quality))),
         Effect.raceFirst(
           send(Page.captureScreenshot({ ...jpeg, quality })).pipe(

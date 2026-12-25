@@ -18,7 +18,7 @@ import { quoted } from "../page/text.ts"
 import { Held } from "../page/turns.ts"
 import type { Document } from "./document.ts"
 import * as Mouse from "./mouse.ts"
-import type { Session } from "./session.ts"
+import type { Failure, Session } from "./session.ts"
 
 const isLoad = /*#__PURE__*/ Act.isAnyOf(["Goto", "Back", "Reload"])
 /** Acts that are nothing unless the page gets what is pressed. A field to fill gets the cursor without that. */
@@ -95,17 +95,26 @@ export const make = (
 
   const goto = Effect.fnUntraced(function*(url: string, reached: Effect.Effect<void, Reason>) {
     const { errorText = "" } = yield* session.send(Page.navigate({ url })).pipe(
-      Effect.catchTag("CommandFailed", ({ message }) => Effect.succeed({ errorText: message }))
+      Effect.catchTag("CommandFailed", ({ message }) => Effect.succeed({ errorText: message })),
+      // Without an answer from Chrome, the server may have got the request all the same.
+      Effect.tapError(() => reached),
+      // The tab would go there still, and until then Chrome asks the page that shows nothing.
+      Effect.onInterrupt(() => session.tell(Page.stopLoading()))
     )
     if (errorText !== "") return yield* new NotLoaded({ url: withoutSecrets(url), why: errorText })
     yield* reached
+  })
+  /** Leaves the page for another one that Chrome knows. The page may ask whether to, and a rule for dialogs refuse. */
+  const leave = Effect.fnUntraced(function*(url: string, go: Effect.Effect<void, Failure>) {
+    if (yield* document.left(go)) return
+    return yield* new NotLoaded({ url: withoutSecrets(url), why: "net::ERR_ABORTED" })
   })
   const back = Effect.fnUntraced(function*(reached: Effect.Effect<void, Reason>) {
     const { currentIndex, entries } = yield* session.send(Page.getNavigationHistory())
     const before = entries[currentIndex - 1]
     if (before === undefined) return yield* new NotLoaded({ url: "the page before this one", why: "there is none" })
     yield* reached
-    yield* document.begun(session.send(Page.navigateToHistoryEntry({ entryId: before.id })))
+    yield* leave(before.url, session.send(Page.navigateToHistoryEntry({ entryId: before.id })))
   })
   const select = Effect.fnUntraced(
     function*(field: Mouse.Aimed, options: ReadonlyArray<string>, reached: Effect.Effect<void, Reason>) {
@@ -123,7 +132,7 @@ export const make = (
     yield* Act.match(act, {
       Goto: ({ to }) => goto(to, reached),
       Back: () => back(reached),
-      Reload: () => Effect.andThen(reached, document.begun(session.send(Page.reload()))),
+      Reload: ({ url }) => Effect.andThen(reached, leave(url, session.send(Page.reload()))),
       Click: ({ button, count, element }) =>
         Effect.flatMap(
           goTo(aimed(element)),
