@@ -22,7 +22,7 @@ export class State {
   readonly telling = new Set<Fiber.Fiber<unknown>>()
   /** The targets that `attach` has asked for, and what Chrome tells of them until it is clear which session is whose. */
   attaching: ReadonlyArray<string> = []
-  undecided: ReadonlyArray<Told> = []
+  readonly undecided = new Map<Told, Deferred.Deferred<void>>()
   readonly id: string
   readonly parent: State | undefined
   /** Of a connection's first session Chrome tells nothing. */

@@ -102,6 +102,9 @@ export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): 
         fiber.addObserver(() => state.telling.delete(fiber))
       }),
     told: Effect.suspend(() => Fiber.awaitAll(Array.flatMap([...state.children], ({ telling }) => [...telling]))),
+    decided: Effect.suspend(() =>
+      Effect.forEach([...state.undecided.values()], Deferred.await, { concurrency: 1, discard: true })
+    ),
     send,
     keepOn: Effect.fnUntraced(function*(command, off, params) {
       const { method } = command
@@ -144,7 +147,7 @@ export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): 
       if (method !== newTarget.method) return
       // The targets that run already are new to this holder too, unless one may turn out to be the session of an `attach`.
       for (const { isOwn, over, told } of state.children) {
-        if (isOwn || over !== undefined || told === undefined || state.undecided.includes(told)) continue
+        if (isOwn || over !== undefined || told === undefined || state.undecided.has(told)) continue
         if (askedFor(state, newTarget, told) !== undefined) continue
         const key = keyOf(newTarget, told)
         holder.ask({ on: state.id, key, question: newTarget, params: told, holders: [holder], isAnswered: false })

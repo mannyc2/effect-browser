@@ -183,6 +183,7 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "Fiber.awaitAll([])"
   ],
   ["one's own session is told of as a new target", "internal/sessions.ts", "state.isOwn = true", ""],
+  ["the targets there seem set up while an attach is under way", "Cdp.ts", "    yield* decided\n", ""],
   // 4. Exactly one answer
   [
     "a question that nobody answers stays open",
@@ -239,7 +240,7 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "  Effect.suspend(() => whole(handler(params)))",
     "  whole(handler(params))"
   ],
-  ["frames of a screencast hide each other", "internal/sessions.ts", "if (!question.repeats) for", "for"],
+  ["frames of a screencast hide each other", "internal/sessions.ts", "if (!question.repeats) {", "{"],
   [
     "a tab that crashed waits for ever when it is loaded again",
     "internal/sessions.ts",
@@ -249,8 +250,8 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   [
     "a session that only looks on answers for all",
     "internal/sessions.ts",
-    "Array.flatMap([state, ...others], (",
-    "Array.flatMap([state], ("
+    "      [state, ...others],\n",
+    "      [state],\n"
   ],
   [
     "two sessions ask the same question twice",
