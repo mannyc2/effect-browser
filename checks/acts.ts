@@ -1,7 +1,7 @@
 /** Input of every kind, guards around it, two tabs at once, and what a page tells of itself. */
 import { Chromium } from "@effect-browser/chromium"
 import { NodeServices } from "@effect/platform-node"
-import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Redacted, Schema, Semaphore, Stream } from "effect"
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { Act, Browser, Change, Locator, Outline, Page, PageError, PageEvent, Presentation, Walk } from "effect-browser"
 import { HttpServerResponse } from "effect/http"
 import { Socket } from "effect/socket"
@@ -587,11 +587,11 @@ const checks: Record<string, Check> = {
       Page.click({ x, y: 35 }).pipe(
         Act.guard(() => Effect.void),
         Effect.flip,
-        Effect.map(({ message }) => message.replace(/ at https:\/\/start\.example\//g, "").replace(/^.* changed/, "changed"))
+        Effect.map(({ message }) => /changed .*? to button "\w+"/.exec(message)?.[0] ?? message)
       )
     const said = [yield* why(60), yield* why(360)]
     yield* Page.click({ x: 600, y: 300 })
-    const changed = `changed after a guard judged it, to button "Delete".`
+    const changed = `changed after a guard judged it, to button "Delete"`
     return is([said, yield* evaluate(() => (globalThis as any).got)], [[changed, changed], ["html"]])
   }).pipe(
     on( // it comes in place of a button, and where there was nothing

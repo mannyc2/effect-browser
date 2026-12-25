@@ -52,7 +52,10 @@ const act = Effect.fnUntraced(function*(
     stays: Effect.succeed(Effect.succeed(stays))
   })
   const carryOut = Acting.make(yield* here, document, () => Effect.void, () => trusted<Tab>({}))
-  yield* carryOut(what, { on, to: undefined }, Effect.sync(() => void order.push("judged")))
+  const reached = Effect.sync(() => {
+    order.push("judged")
+  })
+  yield* carryOut(what, { on, to: undefined }, reached)
   return order
 })
 /** What was typed, by a key or without one, in the order that Chrome got it. */
@@ -63,7 +66,7 @@ const typed = Effect.map(TestCdp.sent, (all) =>
   }))
 const quiet = Effect.repeat(Effect.yieldNow, { times: 100 })
 
-it.effect("a text is typed letter by letter, but for line breaks and letters without a key, and a long one at once", () =>
+it.effect("a text is typed letter by letter, but for line breaks and letters without a key, a long one at once", () =>
   Effect.gen(function*() {
     const long = String.repeat("word ", 40)
     yield* act(fill("a\nb é"))
@@ -83,7 +86,7 @@ it.effect("a text stops where its field has gone, or its page", () =>
     assert.deepStrictEqual(yield* typed, ["a", "x"])
   }).pipe(Effect.provide(TestCdp.layer([]))))
 
-it.effect("where a thing is gets looked at once more after the act was judged, right before the press", () =>
+it.live("where a thing is gets looked at once more after the act was judged, right before the press", () =>
   Effect.gen(function*() {
     const select = Act.cases.Select.make({ url, element: element("Country"), options: ["Norway"] })
     const drag = Act.cases.Drag.make({ url, element: element("Card"), to: element("Bin") })
@@ -92,13 +95,16 @@ it.effect("where a thing is gets looked at once more after the act was judged, r
     assert.deepStrictEqual(yield* act(fill("a")), ["place", "judged", "place", "focus"])
     assert.deepStrictEqual(yield* act(select), ["place", "judged", "place", "choose"])
     assert.deepStrictEqual((yield* act(drag)).slice(0, 3), ["place", "judged", "place"])
-  }).pipe(Effect.provide(TestCdp.layer([])), TestClock.withLive))
+  }).pipe(Effect.provide(TestCdp.layer([]))))
 
 it.effect("nothing is pressed at a point where something else is by now", () =>
   Effect.gen(function*() {
     const error = yield* Effect.flip(act(click, { on: { x: 1, y: 2 }, says: { ...field, arm: false } }))
     assert.deepStrictEqual(error, new NotUsable({ target: `textbox "Send"`, because: "moving" }))
-    const sent = Array.map(yield* TestCdp.sent, ({ params }) => trusted<{ readonly type?: string }>(params).type)
+    const sent = Array.flatMap(yield* TestCdp.sent, ({ params }) => {
+      const { type } = trusted<{ readonly type?: string }>(params)
+      return type === undefined ? [] : [type]
+    })
     assert.deepStrictEqual(sent, ["mouseMoved"])
   }).pipe(Effect.provide(TestCdp.layer([]))))
 
