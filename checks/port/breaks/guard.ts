@@ -30,6 +30,7 @@ export default [
     fails: [
       "guard.renamed-meanwhile",
       "guard.renamed-quickly",
+      "guard.point-covered-quickly",
       "guard.link-meanwhile",
       "guard.link-quickly",
       "guard.cursor-meanwhile",

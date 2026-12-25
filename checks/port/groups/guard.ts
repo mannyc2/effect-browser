@@ -307,6 +307,19 @@ export default [
     nothingPressed
   ),
   whileDeciding(
+    "guard.point-covered-quickly",
+    "Nor is what came to lie at a point where the guard let something else be clicked",
+    ["Page.test.ts:1190", "Scripts.test.ts:9"],
+    {
+      body: `<button id=b style="position:absolute;left:0;top:0;width:200px;height:60px">Keep</button>`,
+      change:
+        `document.body.insertAdjacentHTML("beforeend", "<button style='position:fixed;inset:0;z-index:9'>Delete</button>")`,
+      takes: 60,
+      act: (page) => page.click({ x: 50, y: 30 })
+    },
+    nothingPressed
+  ),
+  whileDeciding(
     "guard.link-meanwhile",
     "A link that leads elsewhere since the guard was asked isn't followed",
     ["Page.test.ts:1190", "Scripts.test.ts:9"],

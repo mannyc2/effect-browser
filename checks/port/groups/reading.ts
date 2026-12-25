@@ -1170,6 +1170,23 @@ export default [
     }
   ),
   behaviour(
+    "reading.guard-leads-back",
+    "A guard is told that a form without an address of its own is sent to the page's own",
+    ["C2"],
+    ["Corpus.test.ts:19"],
+    async (t) => {
+      const asked: Array<Asked> = []
+      await t.on(
+        html(`<form method="post"><label>Coupon <input></label><button>Place order</button></form>`),
+        async (page, _, site) => {
+          await t.fails(page.click("Place order"), "refused")
+          t.is(asked.at(-1)?.address, `${site.origin}/`)
+        },
+        { guard: refusing(asked) }
+      )
+    }
+  ),
+  behaviour(
     "reading.guard-enter",
     "A guard that sees Enter pressed in a field is told where the form would be sent",
     ["C2"],

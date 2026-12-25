@@ -213,6 +213,28 @@ export default [
         t.is(await valueOf(page, "second"), "")
       }, { presented: true, patience: 1000 })
   ),
+  behaviour(
+    "input.replaced-by-another-field-unseen",
+    "Nor does it where nobody watches",
+    ["B1"],
+    ["Presentation.test.ts:536", "Page.test.ts:351"],
+    (t) =>
+      t.on(typeahead({ focused: true, name: "Find" }), async (page) => {
+        await page.fill({ role: "searchbox", name: "Search" }, "proof of work").catch(() => {})
+        t.is(await valueOf(page, "second"), "")
+      }, { patience: 1000 })
+  ),
+  behaviour(
+    "input.replaced-secret-field-unseen",
+    "Nor does it type the password there where nobody watches",
+    ["B1"],
+    ["Presentation.test.ts:536", "Page.test.ts:351"],
+    (t) =>
+      t.on(typeahead({ focused: true, type: "password" }), async (page) => {
+        await page.fill({ label: "Search" }, "hunter2", { secret: true }).catch(() => {})
+        t.is(await valueOf(page, "second"), "")
+      }, { patience: 1000 })
+  ),
 
   // Typing
 

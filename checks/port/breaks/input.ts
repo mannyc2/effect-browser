@@ -41,7 +41,7 @@ export default [
   {
     name: "typing follows the cursor into any field",
     edits: [{ file: edit, from: "nameOf(active, roleOf(active)) === name", to: "true" }],
-    fails: ["input.replaced-by-another-field"]
+    fails: ["input.replaced-by-another-field", "input.replaced-by-another-field-unseen"]
   },
   {
     name: "a password follows into a plain field",
@@ -50,7 +50,7 @@ export default [
       from: "approval === undefined && !secret && target.name",
       to: "approval === undefined && target.name"
     }],
-    fails: ["input.replaced-secret-field"]
+    fails: ["input.replaced-secret-field", "input.replaced-secret-field-unseen"]
   },
   {
     name: "text is typed wherever the cursor is",
