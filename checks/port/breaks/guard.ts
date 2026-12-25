@@ -130,7 +130,7 @@ export default [
     enter`
       }
     ],
-    fails: ["guard.pause-all", "guard.pause-twice", "guard.pause-while-deciding"]
+    fails: ["guard.pause-all", "guard.pause-queue", "guard.pause-twice", "guard.pause-while-deciding"]
   },
   {
     name: "a person gets the browser in the middle of an act",

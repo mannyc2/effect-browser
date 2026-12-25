@@ -670,6 +670,62 @@ export default [
     }
   ),
   behaviour(
+    "reading.secret-typed",
+    "A secret that was typed where the cursor is, or put into the field at a point, shows nowhere in words",
+    ["B1", "C1", "C2"],
+    ["Page.test.ts:300", "Page.test.ts:351"],
+    async (t) => {
+      const page = html(
+        `<input id="n" aria-label="Note" style="position:absolute;left:0;top:40px;width:200px;height:30px"><h1>Notes</h1>`
+      )
+      const wrong: Array<string> = []
+      for (const how of ["typed", "filled at a point"]) {
+        await t.on(page, async (page) => {
+          await page.click({ label: "Note" })
+          await (how === "typed"
+            ? page.type("hunter2-secret", { secret: true })
+            : page.fill({ x: 50, y: 55 }, "hunter2-secret", { secret: true })).catch(() => {})
+          if ((await page.outline()).includes("hunter2-secret")) wrong.push(`${how}: outline`)
+          if ((await page.text()).includes("hunter2-secret")) wrong.push(`${how}: text`)
+          const [field] = await page.find({ label: "Note" })
+          if (`${field?.name}${field?.value}`.includes("hunter2-secret")) wrong.push(`${how}: find`)
+        }, { patience: 1000 })
+      }
+      t.is(wrong, [], "where the secret shows")
+    }
+  ),
+  behaviour(
+    "reading.name-by-same-id",
+    "Names each field by the label beside it where two parts of a page use the same id, as web components do",
+    ["C2"],
+    ["Page.test.ts:324"],
+    (t) =>
+      t.on(
+        html(`<div class="part"></div><div class="part"></div><script>
+          const names = ["Street", "City"]
+          document.querySelectorAll(".part").forEach((part, i) => {
+            part.attachShadow({ mode: "open" }).innerHTML =
+              '<label for="field">' + names[i] + '</label> <input id="field" value="' + names[i] + ' here">'
+          })</script>`),
+        async (page) => {
+          const got: Array<unknown> = []
+          for (const label of ["Street", "City"]) {
+            got.push((await page.find({ label })).map(({ value }) => value ?? "a field"))
+          }
+          t.is(got.map((all) => (all as ReadonlyArray<unknown>).length), [1, 1], "how many fields each label names")
+          await page.fill({ label: "City" }, "Oslo")
+          t.is(
+            await page.evaluate(() =>
+              [...document.querySelectorAll(".part")].map((part) => part.shadowRoot!.querySelector("input")!.value)
+            ),
+            ["Street here", "Oslo"],
+            "what the fields hold"
+          )
+        },
+        { patience: 1000 }
+      )
+  ),
+  behaviour(
     "reading.custom-select",
     "Names a field by its label alone where a script put a list of its own inside the label",
     ["C2"],

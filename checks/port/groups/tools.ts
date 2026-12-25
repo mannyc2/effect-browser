@@ -6,6 +6,7 @@ import { startChrome } from "../chrome.ts"
 import type { Asked, Browser, Options, Page, Point } from "../driver.ts"
 import type { Site, Test } from "../harness.ts"
 import { behaviour, html, left } from "../harness.ts"
+import { crasher, running } from "./tabs.ts"
 
 /** What a model has of one call. */
 interface Reply {
@@ -662,6 +663,55 @@ export default [
       t.ok(!/loading|error|undefined/i.test(closing.said), `of the click it was told: ${closing.said}`)
     })
   }),
+  behaviour(
+    "tools.crashed-tab",
+    "A model goes on with its other tabs, and gets a list of them, after one of them has crashed",
+    ["G1"],
+    ["Tabs.test.ts:15", "Browser.test.ts:411"],
+    async (t) => {
+      const site = await t.site({
+        "/": html("<h1>Start</h1><button>Go on</button>", "Start"),
+        "/doomed": html("<h1>Doomed</h1>", "Doomed")
+      })
+      const chrome = await running(t)
+      await t.open({ endpoint: chrome.endpoint }, async (browser) => {
+        await browser.page.goto(`${site.origin}/`)
+        const doomed = await browser.newPage(`${site.other}/doomed`)
+        const model = await modelOn(t, browser)
+        t.ok((await model.tabs()).said.includes("/doomed"), "both tabs are listed at first")
+        const crash = await crasher(t, chrome.endpoint, `${site.other}/doomed`)
+        crash()
+        await t.fails(doomed.waitFor({ name: "Never" }, { within: 10_000 }))
+        const listed = await model.tabs()
+        t.ok(!listed.failed && listed.said.includes(`${site.origin}/`), `the list: ${listed.said.slice(0, 300)}`)
+        const now = await model.look()
+        t.ok(!now.failed && now.said.includes("Go on"), `it reads: ${now.said.slice(0, 300)}`)
+        t.is((await model.click(refIn(now.said, `button "Go on"`))).failed, false, "and acts there")
+      })
+    }
+  ),
+  behaviour(
+    "tools.switch",
+    "A model that turns on a switch that the page made itself is told so, and not that nothing changed",
+    ["G1", "C1"],
+    ["PageControl.test.ts:212", "Corpus.test.ts:19"],
+    async (t) => {
+      await t.on(
+        html(`<h1>Settings</h1><div role="switch" aria-checked="false" aria-label="Wi-Fi" tabindex="0"
+          style="width:60px;height:30px;background:#ccc"
+          onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')"></div>`),
+        async (page, browser) => {
+          const model = await modelOn(t, browser)
+          const about = (said: string) => said.split("\n").filter((line) => line.includes("Wi-Fi")).join("\n")
+          const before = (await model.look()).said
+          const told = await model.click(refIn(before, `switch "Wi-Fi"`))
+          t.is(await page.evaluate(() => document.querySelector("[role=switch]")!.getAttribute("aria-checked")), "true")
+          t.ok(!/nothing changed/i.test(told.said), `it was told: ${told.said}`)
+          t.ok(about((await model.look()).said) !== about(before), `the switch reads as before: ${about(before)}`)
+        }
+      )
+    }
+  ),
   behaviour("tools.tab-names", "What names a tab goes on naming that tab when one before it closes", ["G1"], [
     "Tabs.test.ts:15"
   ], async (t) => {

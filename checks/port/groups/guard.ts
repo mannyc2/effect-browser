@@ -565,6 +565,35 @@ export default [
     { limit: 90_000 }
   ),
   behaviour(
+    "guard.pause-queue",
+    "Acts that still wait for their turn when a person takes over stay out until the person is done",
+    ["B2"],
+    ["Suspension.gate.test.ts:44", "Suspension.test.ts:197"],
+    async (t) => {
+      let isOn = false
+      await t.on(watching(`<button id=send>Send</button>`), async (page, browser) => {
+        const clicks = async () => (await logOf(page)).filter((one) => one.startsWith("click")).length
+        isOn = true
+        const all = Array.from({ length: 4 }, () => page.click("Send"))
+        await t.sleep(100)
+        const [before, after] = await browser.suspended(async () => {
+          const before = await clicks()
+          await t.sleep(2000)
+          return [before, await clicks()]
+        })
+        t.is(after, before, "how many were done when the person was done, and when they began")
+        t.ok(before <= 1, `the person waits for the act under way, and not for ${before} of 4`)
+        await Promise.all(all)
+        t.is(await clicks(), 4, "all are done in the end")
+      }, {
+        guard: async () => {
+          if (isOn) await t.sleep(400)
+          return true
+        }
+      })
+    }
+  ),
+  behaviour(
     "guard.pause-while-deciding",
     "An act that the guard lets pass only after a person took over stays out while they have the browser",
     ["B2"],

@@ -18,6 +18,8 @@ export default [
     "find",
     "taken-over",
     "tab-closes",
+    "crashed-tab",
+    "switch",
     "goto-and-back"
   ),
   one(
@@ -53,6 +55,13 @@ export default [
     "const error = failure === undefined ? null : told(failure);",
     `const error = failure === undefined ? null : "It failed.";`,
     "refused"
+  ),
+  one(
+    "no states",
+    "browser/src/internal/reading/controls.inpage.ts",
+    "value === true ? [name] : []",
+    `name === "none" && value === true ? [name] : []`,
+    "switch"
   ),
   one(
     "nothing covers anything",

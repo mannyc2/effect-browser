@@ -33,7 +33,8 @@ export default [
     `${read}names.inpage.ts`,
     `if (clean(labels) !== "") return clean(labels);`,
     "",
-    "name-by-hidden-label"
+    "name-by-hidden-label",
+    "name-by-same-id"
   ),
   one(
     "names keep the source's spacing",
@@ -92,6 +93,18 @@ export default [
     "disabled",
     "outline-ticks"
   ),
+  {
+    name: "a secret goes into any field, and is told",
+    edits: [
+      { file: "browser/src/internal/input/edit.inpage.ts", from: "(secret && !isSecret(element)", to: "(false" },
+      {
+        file: "browser/src/internal/input/actions.ts",
+        from: "if (!secret) yield* marks.reveal;",
+        to: "yield* marks.reveal;"
+      }
+    ],
+    fails: ["reading.secret-typed"]
+  },
   {
     name: "transparent shows",
     edits: [
