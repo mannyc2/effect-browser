@@ -5,6 +5,7 @@ import { Clock, Deferred, Effect, Exit, Fiber, FileSystem, Layer, Logger, Option
 import { Browser, Locator, Page } from "effect-browser"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess } from "effect/process"
+import { tmpdir } from "node:os"
 import { another as local, is, runAll } from "./harness.ts"
 import { run as keepGoing } from "./programs/11-keep-going.ts"
 import { tenTabs } from "./programs/swaps.ts"
@@ -243,7 +244,11 @@ await runAll({
       Effect.provide(Chromium.layer),
       Effect.provideService(FileSystem.FileSystem, there)
     )
-    return is([title, yield* fs.readDirectory(directory)], ["News", []])
+    // On Linux, Chrome then keeps to the usual folder, and leaves the one of its socket there.
+    const usual = tmpdir()
+    const left = (yield* fs.readDirectory(usual)).filter((name) => /chrom/i.test(name) && !name.startsWith("effect-"))
+    yield* Effect.forEach(left, (name) => fs.remove(`${usual}/${name}`, { recursive: true }), { concurrency: 1 })
+    return is([title, yield* fs.readDirectory(directory), left.length <= 1], ["News", [], true])
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   "another provider inside a program": Effect.gen(function*() {
     const other = Browser.layer.pipe(

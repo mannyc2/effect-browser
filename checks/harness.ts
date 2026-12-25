@@ -52,8 +52,8 @@ export const inWords = ({ data }: Page.Screenshot) =>
     Base64.encode(data)
   )
 
-/** Each browser is several processes, so half as many as there are cores. */
-const few = Math.max(2, Math.min(5, Math.floor(availableParallelism() / 2)))
+/** Each browser is several processes, so half as many as there are cores. `AT_ONCE=1` is for a computer with other work. */
+const few = Number(process.env["AT_ONCE"] ?? Math.max(2, Math.min(5, Math.floor(availableParallelism() / 2))))
 /** What a check waits for has a limit only so that a mistake ends: a slow machine takes ten times as long as a fast one. */
 export const runAll = async (
   checks: Record<string, Check>,
