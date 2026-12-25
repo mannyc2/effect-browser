@@ -9,6 +9,8 @@ export const mirror = (
   watch: (root: Node) => void
 ) => {
   type Child = Mirrored["children"][number]
+  /** The elements that showed something when the page was last read, or when one was looked at by itself since. */
+  let known = new WeakSet<Element>()
 
   /** What is inside an element as it is drawn: shadow roots, what fills their slots, and the documents of frames. */
   const inside = (e: Element): Iterable<Node> => {
@@ -52,21 +54,24 @@ export const mirror = (
     if (display === "table-cell" || !display && is(e, "td", "th")) return [self, { text: "\t" }]
     return /^(inline|contents|ruby|$)/.test(display) ? [self] : [{ text: "\n" }, self, { text: "\n" }]
   }
-  /** What the insides of an element take over from it: that it is transparent, or turned off. */
+  /** What the insides of an element take over from it: that it is transparent, turned off, or looked at by itself. */
   interface Around {
     readonly isClear: boolean
     readonly isOff: boolean
+    readonly isAlone: boolean
   }
   /** What fades in once it is scrolled to is there to be read before, as all else that is out of view. */
   const isAhead = (e: Element): boolean => {
     const { height, y } = boxOf(e)
     return y >= innerHeight || y + height < 0 && y + scrollY >= 0
   }
-  const self = (e: Element, isOff: boolean, children: ReadonlyArray<Child>): Mirrored => {
+  const self = (e: Element, { isAlone, isOff }: Around, children: ReadonlyArray<Child>): Mirrored => {
+    if (children.some((child) => child.tag !== undefined || child.text.trim() !== "")) known.add(e)
     const box = boxOf(drawnBy(e))
     const inView = box.width > 0 && box.height > 0 && box.x < innerWidth && box.y < innerHeight &&
       box.x + box.width > 0 && box.y + box.height > 0
-    return { tag: e.localName, ref: refOf(e), attrs: attrsOf(e, isOff), props: propsOf(e), box, inView, children }
+    const ref = isAlone ? "e0" : refOf(e)
+    return { tag: e.localName, ref, attrs: attrsOf(e, isOff), props: propsOf(e), box, inView, children }
   }
   const childrenOf = (e: Element, style: CSSStyleDeclaration, around: Around): ReadonlyArray<Child> => {
     if (style.contentVisibility === "hidden" || isEditor(e) && isSecret(e)) return []
@@ -83,20 +88,33 @@ export const mirror = (
     // Nobody sees what is transparent. But a control there takes a press, as one that shows only under the pointer.
     const isClear = !isControl(node) && (around.isClear || style.opacity === "0" && !isAhead(node))
     const isOff = around.isOff || node.hasAttribute("inert") || node.getAttribute("aria-disabled") === "true"
+    const within: Around = { isClear, isOff, isAlone: around.isAlone }
     // Of a closed list only the choice shows. The options are there by name, to be chosen.
-    if (is(node, "option") && isClosed(node.closest("select"))) return [self(node, isOff, [])]
-    const children = childrenOf(node, style, { isClear, isOff })
+    if (is(node, "option") && isClosed(node.closest("select"))) return [self(node, within, [])]
+    const children = childrenOf(node, style, within)
     if (style.visibility === "hidden" && !isDrawn || isClear && !is(node, "body")) {
       return children.filter(({ tag }) => tag !== undefined)
     }
     const chosen = isClosed(node) ? [{ text: [...node.selectedOptions].map(labelOf).join(", ") }] : []
-    return placed(node, self(node, isOff, [...chosen, ...children]))
+    return placed(node, self(node, within, [...chosen, ...children]))
   }
 
-  /** The document's body. */
-  return (): Mirrored | undefined => {
-    begin()
-    const all = document.body ? visit(document.body, { isClear: false, isOff: false }) : []
-    return all.find((child): child is Mirrored => child.tag !== undefined)
+  const first = (e: Element, isAlone: boolean) =>
+    visit(e, { isClear: false, isOff: false, isAlone }).find((child): child is Mirrored => child.tag !== undefined)
+  return {
+    /** The document's body. */
+    page: (): Mirrored | undefined => {
+      begin()
+      known = new WeakSet()
+      return document.body ? first(document.body, false) : undefined
+    },
+    /** One element, if a person sees it. It gets no ref, as only a reading knows which ones the other tabs have used. */
+    alone: (e: Element): Mirrored | undefined => {
+      if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return undefined
+      begin()
+      return first(e, true)
+    },
+    isKnown: (e: Element): boolean => known.has(e)
   }
 }
+export type Mirror = ReturnType<typeof mirror>

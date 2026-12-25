@@ -243,6 +243,53 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   ["live pictures are on Chrome's clock", "internal/chrome/pictures.ts", "shown + shortest", "shown"],
   [
+    "a page is still while nothing comes",
+    "internal/chrome/pictures.ts",
+    "const after = yield* asked",
+    "const after = before"
+  ],
+  ["what shows between two pictures is missed", "internal/chrome/pictures.ts", " && changedAt < before[0]", ""],
+  ["a picture that comes late is a change", "internal/chrome/pictures.ts", "changedAt < before[0]", "changedAt === 0"],
+  ["a part that is nowhere has a picture", "Page.ts", "width > 0 && height > 0 && isSomewhere", "true"],
+  ["the time goes back with the computer's clock", "internal/page/time.ts", "Math.max(0, last - now)", "0"],
+  // Going places
+  [
+    "a page that refuses to be left has been left",
+    "internal/chrome/document.ts",
+    "Effect.succeed(false)",
+    "Effect.succeed(true)"
+  ],
+  [
+    "what only a frame does is waited for",
+    "internal/chrome/document.ts",
+    " || now.departures === before.departures",
+    ""
+  ],
+  [
+    "a page goes on to where nobody waits for it",
+    "internal/chrome/document.ts",
+    "leaving === undefined ? Effect.void : stop",
+    "leaving === undefined ? Effect.void : Effect.void"
+  ],
+  [
+    "a page that hangs can't be left",
+    "internal/chrome/leaving.ts",
+    "tell(Runtime.terminateExecution())",
+    "Effect.void"
+  ],
+  [
+    "a page that waits for an answer hangs",
+    "internal/chrome/document.ts",
+    "asks ? undefined : url",
+    "asks ? url : url"
+  ],
+  [
+    "a page hangs for ever on its way elsewhere",
+    "internal/chrome/document.ts",
+    "orElse: () => stop",
+    "orElse: () => Effect.void"
+  ],
+  [
     "an input that closed its tab failed",
     "internal/chrome/session.ts",
     "error.unanswered !== undefined",
@@ -287,6 +334,13 @@ const inBrowser: ReadonlyArray<Break> = [
   ["a feed is an act's doing", "internal/page/changes.ts", "|| times > 1", ""],
   ["what a page filled in once is never an act's doing", "internal/page/changes.ts", "|| times > 1", "|| times > 0"],
   ["a feed stays one", "internal/page/changes.ts", "if (now - at >= 10_000) unrest.delete(what)", "unrest.has(what)"],
+  ["a notice too short to be read is missed", "internal/page/changes.ts", "    ...cameAndWent\n", ""],
+  [
+    "each drawing of a list is a notice",
+    "internal/page/changes.ts",
+    "if (isOnlyIn(old, there) && isOnlyIn(there, old)) return []",
+    ""
+  ],
   ["a moment without a picture ends them all", "Moment.ts", `"CommandFailed",`, `"NotFound",`],
   ["what a moment had no picture of is forgotten", "Moment.ts", "yield* make(untold)", "yield* make(untold.splice(0))"],
   // Walks

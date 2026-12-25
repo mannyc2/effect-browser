@@ -6,7 +6,7 @@ import { Browser, Locator, Page } from "effect-browser"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess } from "effect/process"
 import { tmpdir } from "node:os"
-import { another as local, is, runAll } from "./harness.ts"
+import { another as local, html, is, pages, runAll } from "./harness.ts"
 import { run as keepGoing } from "./programs/11-keep-going.ts"
 import { tenTabs } from "./programs/swaps.ts"
 import { station } from "./programs/t9-station.ts"
@@ -46,6 +46,37 @@ await runAll({
       true
     ])
   }),
+  "a page asked for when the browser goes": Effect.gen(function*() {
+    const asked = yield* Deferred.make<void>()
+    const going = yield* Page.goto("https://pay.example/once").pipe(
+      Browser.onRequest("https://pay.example/once", Effect.andThen(Deferred.succeed(asked, undefined), Effect.never)),
+      Effect.flip,
+      Effect.forkChild({ startImmediately: true })
+    )
+    yield* Deferred.await(asked)
+    yield* crash
+    const { reachedPage, reason } = yield* Fiber.join(going)
+    return is([reason._tag, reachedPage], ["BrowserLost", true])
+  }),
+  "a tab that goes isn't still": Effect.gen(function*() {
+    const other = yield* Layer.build(Page.layer)
+    return yield* Effect.gen(function*() {
+      yield* Page.goto("https://moves.example/")
+      const waiting = yield* Effect.forkChild(Effect.flip(Page.still), { startImmediately: true })
+      yield* Effect.sleep("300 millis")
+      yield* Page.close
+      const { reason } = yield* Fiber.join(waiting).pipe(Effect.timeout("20 seconds"))
+      return is(reason._tag === "PageGone" ? reason.because : reason._tag, "closed")
+    }).pipe(Effect.provideContext(other))
+  }).pipe(
+    Effect.scoped,
+    pages({
+      "moves.example/": html(
+        "Moves",
+        `<p id="p">0</p><script>const move = () => { p.textContent++; requestAnimationFrame(move) }; move()</script>`
+      )
+    })
+  ),
   "until it is lost": Effect.gen(function*() {
     const result = yield* Browser.untilLost(Effect.andThen(crash, Page.click(Locator.text("Home"))))
     const fine = yield* Browser.untilLost(Effect.succeed(3)).pipe(Effect.provide(local))

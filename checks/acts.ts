@@ -50,11 +50,30 @@ const stalling = Layer.effect(
     })
   })
 )
-const stalled = Browser.layer.pipe(
-  Layer.provide(stalling),
-  Layer.provide(Layer.unwrap(Effect.map(Chromium.headless, Chromium.socket))),
-  Layer.provide(NodeServices.layer)
+/** A connection that lets nothing of Chrome's through for 800 ms, once it has brought five live pictures. */
+const halting = Layer.effect(
+  Socket.Socket,
+  Effect.gen(function*() {
+    const { reader, writer } = yield* Socket.Socket
+    let pictures = 0
+    return Socket.make({
+      reader: Effect.map(reader, ({ pull, upgrade }) => ({
+        upgrade,
+        pull: Effect.tap(pull, (messages) => {
+          const isPicture = messages.some((message) => String(message).includes("\"Page.screencastFrame\""))
+          return isPicture && ++pictures === 5 ? Effect.sleep("800 millis") : Effect.void
+        })
+      })),
+      writer
+    })
+  })
 )
+const over = (connection: typeof stalling) =>
+  Browser.layer.pipe(
+    Layer.provide(connection),
+    Layer.provide(Layer.unwrap(Effect.map(Chromium.headless, Chromium.socket))),
+    Layer.provide(NodeServices.layer)
+  )
 
 const checks: Record<string, Check> = {
   "keys held, chords, two clicks": Effect.gen(function*() {
@@ -153,6 +172,88 @@ const checks: Record<string, Check> = {
     onkeydown = () => { const t0 = performance.now(); const draw = () => { const t = (performance.now() - t0) / 1000; g.clearRect(0, 0, 400, 300); g.fillRect(Math.min(t, 1) * 300, 100, 50, 50); if (t < 1) requestAnimationFrame(draw); else done = true }; draw() }</script>`
     )
   ),
+  "a move on a canvas, over a connection that stalls": Effect.gen(function*() {
+    yield* Page.press("a")
+    yield* Page.still
+    return is(yield* evaluate(() => (globalThis as any).done), true)
+  }).pipe(
+    on(
+      "Canvas",
+      `<canvas id="c" width="400" height="300"></canvas><script>const g = c.getContext("2d"); done = false
+    onkeydown = () => { const t0 = performance.now(); const draw = () => { const t = (performance.now() - t0) / 1500; g.clearRect(0, 0, 400, 300); g.fillRect(Math.min(t, 1) * 300, 100, 50, 50); if (t < 1) requestAnimationFrame(draw); else done = true }; draw() }</script>`
+    ),
+    Effect.provide(over(halting))
+  ),
+  "a page that was given up": Effect.gen(function*() {
+    let hangs = false
+    const givenUp = (going: Effect.Effect<void, PageError.PageError, Page.Page>) =>
+      Effect.gen(function*() {
+        const went = yield* Effect.timeoutOption(going, "700 millis")
+        const { data } = yield* Page.screenshot
+        yield* Page.click(Locator.text("Count"))
+        return [Option.isNone(went), yield* Page.textOf(Locator.label("Name")), data[0] === 0xff]
+      })
+    return yield* Effect.gen(function*() {
+      yield* Page.goto(start)
+      yield* Page.fill(Locator.label("Name"), "Ada")
+      hangs = true
+      const ways = [Page.goto(`${start}never`), Page.reload, Page.click(Locator.text("Never"))]
+      const stayed = yield* Effect.forEach(ways, givenUp, { concurrency: 1 })
+      const count = yield* Page.title
+      yield* Page.goto(`${start}next`)
+      return is([stayed, count, yield* Page.title], [ways.map(() => [true, "Ada", true]), "3", "Next"])
+    }).pipe(
+      Browser.onRequest(`${start}never`, Effect.never),
+      Browser.onRequest(start, Effect.suspend(() => hangs ? Effect.never : Browser.pass)),
+      pages({
+        "start.example/": html(
+          "0",
+          `<label>Name <input></label><button onclick="document.title++">Count</button><a href="/never">Never</a>`
+        ),
+        "start.example/next": html("Next", "")
+      }),
+      Effect.timeout("20 seconds")
+    )
+  }),
+  "away from a page that hangs": Effect.gen(function*() {
+    const hang = Effect.timeoutOption(Page.click(Locator.text("Count")), "1 second")
+    const first = yield* hang
+    yield* Page.goto(`${start}next`)
+    const title = yield* Page.title
+    const second = yield* hang
+    yield* Page.back
+    return is([first, second].map(Option.isNone), [true, true]) ?? is([title, yield* Page.title], ["Next", "Hangs"])
+  }).pipe(
+    on("Hangs", `<button onclick="for (;;);">Count</button>`, {
+      "start.example/next": html("Next", `<button onclick="for (;;);">Count</button>`)
+    }),
+    Effect.timeout("30 seconds")
+  ),
+  "back, where only a frame went elsewhere": Effect.gen(function*() {
+    yield* Page.click(Locator.text("Two"))
+    yield* Page.waitFor(Locator.text("the second"))
+    yield* Page.back
+    yield* Page.waitFor(Locator.text("the first"))
+    return is(yield* Page.title, "Frames")
+  }).pipe(
+    on("Frames", `<a href="/two" target="inner">Two</a><iframe name="inner" src="/one"></iframe>`, {
+      "start.example/one": html("One", "the first"),
+      "start.example/two": html("Two", "the second")
+    }),
+    Effect.timeout("20 seconds")
+  ),
+  "notices that are gone before the page is read": Effect.gen(function*() {
+    const changes = yield* Change.during(Page.click(Locator.text("Save")))
+    return is(changes.map(({ after, kind }) => `${after} ${kind}`).toSorted(), [
+      "Folded came and went",
+      "Saved came and went"
+    ])
+  }).pipe(on(
+    "Long",
+    `<button onclick="tell()">Save</button><div id="folded" hidden>Folded</div>${"<p>A row</p>".repeat(3000)}<script>
+    const tell = () => { const notice = Object.assign(document.createElement("div"), { textContent: "Saved" })
+      document.body.append(notice); folded.hidden = false; setTimeout(() => { notice.remove(); folded.hidden = true }, 5) }</script>`
+  )),
   "guards around acts": Effect.gen(function*() {
     const click = Page.click(Locator.text("Go"))
     const count = evaluate(() => Number(document.title))
@@ -550,7 +651,7 @@ const checks: Record<string, Check> = {
     const draw = () => { i.innerHTML = "<button onclick='got++'>Again</button>" }; draw(); port1.onmessage = draw; i.onpointerdown = () => port2.postMessage(0)
     const form = () => { p.innerHTML = "<button>Send</button>"; p.firstChild.onclick = () => { document.title = "Sent" } }; form(); field.onblur = form</script>`
     ),
-    Effect.provide(stalled)
+    Effect.provide(over(stalling))
   ),
   "a walk, by points of a picture that has another size": Effect.gen(function*() {
     const draw = Effect.gen(function*() {
@@ -1029,11 +1130,16 @@ const checks: Record<string, Check> = {
     const below = yield* of("three")
     const { x, y } = yield* Effect.orDie(evaluate(() => ({ x: scrollX, y: scrollY })))
     const flat = yield* Effect.flip(Page.screenshotOf({ x: 10, y: 20, width: -5, height: 5 }))
+    const endless = yield* Effect.flip(Page.screenshotOf({ x: -Infinity, y: 20, width: 50, height: 5 }))
     const words = yield* Effect.forEach([...parts, below], inWords, { concurrency: 1 })
-    return is([words, below.box.y + below.box.height + y - x, flat.message, yield* evaluate(() => document.title)], [
+    const refused = [flat.message, endless.message]
+    return is([words, below.box.y + below.box.height + y - x, refused, yield* evaluate(() => document.title)], [
       ["200x100 red", "300x150 blue", "200x100 red", "200x100 green"],
       3100,
-      "Couldn't take a screenshot: the part at 10, 20 is hidden.",
+      [
+        "Couldn't take a screenshot: the part at 10, 20 is hidden.",
+        "Couldn't take a screenshot: the part at -Infinity, 20 is hidden."
+      ],
       "Never resized"
     ]) ?? is([again, ...live], [whole, whole])
   }).pipe(

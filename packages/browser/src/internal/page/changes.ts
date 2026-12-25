@@ -10,6 +10,7 @@ import { Act } from "./actTypes.ts"
 import { Change } from "./changeTypes.ts"
 import { Element, type Node, type Outline, type Ref } from "./outlineTypes.ts"
 import { tidy } from "./text.ts"
+import * as Time from "./time.ts"
 import * as Tree from "./tree.ts"
 
 /** An act that reached the page, and when it last did. */
@@ -118,7 +119,39 @@ export const between = (
     })
   })
   const gone = Array.filter(went, ([node]) => shows(node) !== "")
-  return [...stayedOrCame, ...Array.map(gone, (path) => change("went", path, { before: shows(path[0]) }))]
+
+  // What came and went before the page was read again: told as if it had been read meanwhile. What it was in may be gone too.
+  const isBlank = (path: Tree.Path | undefined) => path === undefined || shows(path[0]) === ""
+  const brief = Array.filter(
+    Tree.glimpsed(before, after),
+    ({ node }) => shows(node) !== "" && isBlank(old.get(node.ref)) && isBlank(there.get(node.ref))
+  )
+  const cameAndWent = Array.flatMap(brief, ({ node, within }) => {
+    const text = shows(node)
+    const line = old.get(node.ref) && there.get(node.ref)
+    if (line !== undefined) return [...changed(line, "", text), ...changed(line, text, "")]
+    const around = Array.findFirst(within, (ref) => there.has(ref) || old.has(ref)).pipe(
+      Option.flatMapNullishOr((ref) => there.get(ref) ?? old.get(ref)),
+      Option.getOrElse((): Tree.Path => [after.root])
+    )
+    const [{ ref }] = around
+    const isOnlyIn = (all: typeof old, others: typeof old) =>
+      Array.some(
+        all.get(ref)?.[0].children ?? [],
+        (child) =>
+          child.tag !== undefined && child.tag === node.tag && child.role === node.role && !others.has(child.ref)
+      )
+    // Where a page puts one in place of another over and over, this is only one more of them.
+    if (isOnlyIn(old, there) && isOnlyIn(there, old)) return []
+    if (Array.some(brief, (other) => Array.contains(within, other.node.ref))) return []
+    const path: Tree.Path = [node, ...around]
+    return [change("appeared", path, { after: text }), change("went", path, { before: text })]
+  })
+  return [
+    ...stayedOrCame,
+    ...Array.map(gone, (path) => change("went", path, { before: shows(path[0]) })),
+    ...cameAndWent
+  ]
 }
 
 /** What changes from one outline of a page to the next, with the last act where it was that act's doing. */
@@ -128,14 +161,12 @@ export const follow = <E>(
 ): Stream.Stream<Change, E> =>
   Stream.suspend(() => {
     const unrest: Unrest = new Map()
-    return Stream.mapAccumEffect(outlines, () =>
-      Option.none<Outline>(), (before, after) =>
-      Effect.map(DateTime.now, (at) => [
+    return Stream.mapAccumEffect(outlines, () => Option.none<Outline>(), (before, after) =>
+      Effect.map(Time.now, (at) => [
         Option.some(after),
         Option.match(before, {
           onNone: () => [],
-          onSome: (before) =>
-            between(before, after, at, lastAct(), unrest)
+          onSome: (before) => between(before, after, at, lastAct(), unrest)
         })
       ]))
   })

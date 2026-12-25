@@ -5,6 +5,7 @@
  */
 import type { World } from "./documentTypes.ts"
 import type { facts } from "./facts.ts"
+import type { glimpse } from "./glimpse.ts"
 import type { hear } from "./hear.ts"
 import type { mirror } from "./mirror.ts"
 import type { parts } from "./parts.ts"
@@ -16,6 +17,7 @@ export const makeWorld = (
   makeParts: typeof parts,
   makeFacts: typeof facts,
   makeMirror: typeof mirror,
+  makeGlimpses: typeof glimpse,
   makeHearing: typeof hear,
   makeReach: typeof reach,
   makeSight: typeof see
@@ -45,21 +47,27 @@ export const makeWorld = (
   const count = (nodes: NodeList) => [...nodes].filter(shows).length
   const observer = new MutationObserver((records) => {
     changed()
+    glimpses.after(records)
     if (records.some(({ addedNodes, removedNodes }) => count(addedNodes) !== count(removedNodes))) newsAt = changedAt
   })
+  const happened = ({ target }: Event) => {
+    changed()
+    glimpses.at(target)
+  }
   const watch = (root: Node) => {
     if (watched.has(root)) return
     watched.add(root)
     observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true })
     for (const event of ["input", "change", "scroll", "toggle", "load", "transitionend", "animationend"]) {
-      root.addEventListener(event, changed, { capture: true, passive: true })
+      root.addEventListener(event, happened, { capture: true, passive: true })
     }
   }
+  const mirrored = makeMirror(own, makeFacts(own), watch)
+  const glimpses = makeGlimpses(own, mirrored)
   watch(document)
   addEventListener("resize", changed)
   addEventListener("load", changed)
 
-  const mirrored = makeMirror(own, makeFacts(own), watch)
   const hearing = makeHearing(own)
   const { arrival, expect } = hearing
   const { cursor, deepest, frame, place, unfit } = makeReach(own, hearing)
@@ -76,8 +84,9 @@ export const makeWorld = (
     },
     read: (last) => {
       lastRef(last)
-      const root = mirrored()
-      return { url: location.href, title: document.title, root, last: lastRef() }
+      const root = mirrored.page()
+      const brief = glimpses.read()
+      return { url: location.href, title: document.title, root, ...brief, last: lastRef() }
     },
     place,
     focus: (ref, secret) => {
