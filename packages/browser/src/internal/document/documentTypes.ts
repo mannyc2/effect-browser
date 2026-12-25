@@ -3,7 +3,7 @@ import type { Box } from "../page/outlineTypes.ts"
 import type { Mirrored } from "../page/tree.ts"
 
 /** What an element is asked to be able to do. `type` is to have the cursor while a space or a line break is typed. */
-export type Ability = "show" | "click" | "fill" | "select" | "type"
+export type Ability = "show" | "click" | "drag" | "fill" | "select" | "type"
 
 /**
  * Where an element can take an input, or why it can't. Also whether the pointer sent to one before has come, and whether a
@@ -16,9 +16,10 @@ export type Placed = { readonly box: Box; readonly came: boolean; readonly leave
 
 /**
  * What became of an input: it came to the page, or the page has heard nothing of it. A press that `strayed` would have got to
- * another element than the one it is for, so our script kept it from the page.
+ * another element than the one it is for, so our script kept it from the page. One was `cut` where the page put another
+ * element in place of what is pressed before it was let go, as no click comes of that.
  */
-export type Arrival = "came" | "lost" | "strayed"
+export type Arrival = "came" | "lost" | "strayed" | "cut"
 
 /** What a document shows, and the number of the last element named so far. */
 export interface Seen {

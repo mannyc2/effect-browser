@@ -4,6 +4,7 @@
  * itself.
  */
 import type { World } from "./documentTypes.ts"
+import type { hear } from "./hear.ts"
 import type { mirror } from "./mirror.ts"
 import type { parts } from "./parts.ts"
 import type { reach } from "./reach.ts"
@@ -13,11 +14,12 @@ export const install = (
   notice: string,
   makeParts: typeof parts,
   makeMirror: typeof mirror,
+  makeHearing: typeof hear,
   makeReach: typeof reach
 ): void => {
   if (Reflect.has(globalThis, name)) return
   const own = makeParts()
-  const { element, is, isElement, isInput, isRoot, labelOf, lastRef, refOf, secrets } = own
+  const { element, holds, is, isElement, isInput, isRoot, labelOf, lastRef, refOf, secrets } = own
   const watched = new WeakSet<Node>()
   let changedAt = performance.now()
   /** When something new showed last, or went. A clock or a price that changes in place is no news. */
@@ -56,7 +58,9 @@ export const install = (
   addEventListener("load", changed)
 
   const mirrored = makeMirror(own, watch)
-  const { arrival, cursor, deepest, expect, frame, holds, place, unfit } = makeReach(own)
+  const hearing = makeHearing(own)
+  const { arrival, expect } = hearing
+  const { cursor, deepest, frame, place, unfit } = makeReach(own, hearing)
   const entered = (e: Element) => {
     e.dispatchEvent(new Event("input", { bubbles: true, composed: true }))
     e.dispatchEvent(new Event("change", { bubbles: true }))

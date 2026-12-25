@@ -36,14 +36,15 @@ export class Ambiguous
 
 /**
  * The element is on the page but can't take the input. `because` says why: it is `moving` where the page moved or replaced it
- * each time that the input was on its way. `by` names what covers it, or what it has become while a guard decided.
+ * each time that the input was on its way. `by` names what covers it, or what it has become while a guard decided. It was
+ * `replaced` where the page did so between a press and its release. Then the page has noticed the press, but not a click.
  */
 export class NotUsable
   extends Schema.TaggedError<NotUsable, { readonly brand: unique symbol }>("effect-browser/PageError/NotUsable")(
     "NotUsable",
     {
       target: Schema.String,
-      because: Schema.Literals(["hidden", "disabled", "covered", "moving", "changed", "wrong kind"]),
+      because: Schema.Literals(["hidden", "disabled", "covered", "moving", "changed", "replaced", "wrong kind"]),
       by: Schema.optional(Schema.String)
     }
   )
@@ -51,6 +52,9 @@ export class NotUsable
   override get message(): string {
     if (this.because === "wrong kind") return `${this.target} is another kind of element.`
     if (this.because === "changed") return `${this.target} changed while a guard decided, to ${this.by}.`
+    if (this.because === "replaced") {
+      return `the page put another in place of ${this.target} while it was pressed, so it may have done nothing.`
+    }
     return `${this.target} is ${this.because}${this.by === undefined ? "" : ` by ${this.by}`}.`
   }
 }

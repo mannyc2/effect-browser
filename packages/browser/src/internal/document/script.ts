@@ -3,6 +3,7 @@ import * as Array from "effect/Array"
 import * as Formatter from "effect/Formatter"
 import { call } from "../page/source.ts"
 import type { World } from "./documentTypes.ts"
+import { hear } from "./hear.ts"
 import { install } from "./install.ts"
 import { mirror } from "./mirror.ts"
 import { parts } from "./parts.ts"
@@ -12,7 +13,7 @@ import { reach } from "./reach.ts"
 export const name = "effectBrowser"
 
 /** The script. It calls the function of the page named `notice` after each change, where there is one. */
-export const source = (notice: string): string => call(install, name, notice, parts, mirror, reach)
+export const source = (notice: string): string => call(install, name, notice, parts, mirror, hear, reach)
 
 /** A call of one of its functions, to run where the script is. */
 export const ask = <K extends keyof World>(method: K, ...args: Parameters<World[K]>): string =>

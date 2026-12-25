@@ -81,8 +81,9 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
       Effect.ignore
     )
   /**
-   * Sends it all at once, in order, so that nothing on the page can move between a press and its release. But a field that
-   * loses the cursor by it may complain, and so move what is pressed. Then the pointer goes `after` that, to let go there.
+   * Sends it all at once, in order, and the page's script lets a press through once its release is there, so that nothing on
+   * the page can change between them. But a field that loses the cursor by it may complain, and so move what is pressed. Then
+   * the pointer goes `after` that, to let go there.
    */
   const press = (button: keyof typeof pressed, count: number, reached: Effect.Effect<void>, after?: Aimed) => {
     const all = Array.flatMap(Array.range(1, count), (clickCount) => [
@@ -96,7 +97,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
     )
   }
   const drag = Effect.fnUntraced(function*(from: Aimed, to: Aimed, reached: Effect.Effect<void>) {
-    yield* goTo(from)
+    yield* goTo(from, "drag")
     yield* reached
     yield* Effect.addFinalizer(() => session.tell("Input.setInterceptDrags", { enabled: false }))
     yield* session.send("Input.setInterceptDrags", { enabled: true })

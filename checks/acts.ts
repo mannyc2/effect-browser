@@ -1,7 +1,10 @@
 /** Input of every kind, guards around it, two tabs at once, and what a page tells of itself. */
-import { Clock, Deferred, Duration, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect"
+import { Chromium } from "@effect-browser/chromium"
+import { NodeServices } from "@effect/platform-node"
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Redacted, Schema, Semaphore, Stream } from "effect"
 import { Act, Browser, Change, Locator, Outline, Page, PageEvent, Presentation } from "effect-browser"
 import { HttpServerResponse } from "effect/http"
+import { Socket } from "effect/socket"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -31,6 +34,26 @@ const on =
   <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.andThen(Page.goto(start), program).pipe(pages({ "start.example/": html(title, body), ...more }))
 const evaluate = <A>(run: () => A) => Page.evaluate(Schema.Any, run) as Effect.Effect<Awaited<A>, unknown, Page.Page>
+/** A connection that stalls for 30 ms before each release. */
+const stalling = Layer.effect(
+  Socket.Socket,
+  Effect.gen(function*() {
+    const { reader, writer } = yield* Socket.Socket
+    const turn = yield* Semaphore.make(1)
+    return Socket.make({
+      reader,
+      writer: Effect.map(writer, ({ write, writeAll }) => ({
+        writeAll,
+        write: (chunk) => turn.withPermit(Effect.delay(write(chunk), String(chunk).includes("mouseReleased") ? 30 : 0))
+      }))
+    })
+  })
+)
+const stalled = Browser.layer.pipe(
+  Layer.provide(stalling),
+  Layer.provide(Layer.unwrap(Effect.map(Chromium.headless, Chromium.socket))),
+  Layer.provide(NodeServices.layer)
+)
 
 const checks: Record<string, Check> = {
   "keys held, chords, two clicks": Effect.gen(function*() {
@@ -437,6 +460,30 @@ const checks: Record<string, Check> = {
     const draw = () => { ul.innerHTML = ["One", "Two", "Three"].map((t) => "<li" + (t === over ? " style='color:red'" : "") + ">" + t).join("") }; draw(); ul.onmouseover = (e) => { if (e.target.textContent !== over) { over = e.target.textContent; draw() } }
     setInterval(() => { div.innerHTML = Math.random() + " <button>Often</button>" }, 60)</script>`
   )),
+  "drawn anew while it is pressed": Effect.gen(function*() {
+    const again = Locator.role("button", { name: "Again" })
+    yield* Page.click(again, { count: 2 })
+    yield* Page.click(again)
+    yield* Page.fill(Locator.label("Email"), "x")
+    const { isRetryable, message } = yield* Effect.flip(Page.click(Locator.text("Send")))
+    const before = yield* Page.title
+    yield* Page.click(Locator.text("Send"))
+    return is([yield* evaluate(() => (globalThis as any).got), message, isRetryable, before, yield* Page.title], [
+      3,
+      `Couldn't click "Send": the page put another in place of button "Send" while it was pressed, so it may have done nothing.`,
+      false,
+      "",
+      "Sent"
+    ])
+  }).pipe(
+    on( // the first is drawn anew as soon as the page gets to it after a press, the second when the field loses the cursor
+      "",
+      `<i></i><label>Email <input></label><p></p><script>got = 0; const { port1, port2 } = new MessageChannel(), [i] = document.getElementsByTagName("i"), [p] = document.getElementsByTagName("p"), [field] = document.getElementsByTagName("input")
+    const draw = () => { i.innerHTML = "<button onclick='got++'>Again</button>" }; draw(); port1.onmessage = draw; i.onpointerdown = () => port2.postMessage(0)
+    const form = () => { p.innerHTML = "<button>Send</button>"; p.firstChild.onclick = () => { document.title = "Sent" } }; form(); field.onblur = form</script>`
+    ),
+    Effect.provide(stalled)
+  ),
   "out of view: a drop, and the wheel": Effect.gen(function*() {
     yield* Page.drag(Locator.text("Card"), Locator.testId("done"))
     yield* Page.drag(Locator.text("Knob"), Locator.testId("end"))
