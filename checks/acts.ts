@@ -273,6 +273,66 @@ const checks: Record<string, Check> = {
     const tell = () => { const notice = Object.assign(document.createElement("div"), { textContent: "Saved" })
       document.body.append(notice); folded.hidden = false; setTimeout(() => { notice.remove(); folded.hidden = true }, 5) }</script>`
   )),
+  "what a page changes without a word": Effect.gen(function*() {
+    const total = Page.follow(Page.textOf(Locator.label("Total")))
+    yield* Page.click(Locator.text("Start"))
+    yield* Page.waitFor(Locator.role("button", { name: "Buy" }))
+    yield* total.pipe(Stream.takeUntil((text) => text === "84"), Stream.runDrain)
+    yield* Page.waitFor(Locator.text("Faded in"))
+    return undefined
+  }).pipe(
+    on(
+      "Silent",
+      `<button onclick="start()">Start</button><x-buy></x-buy><label>Total <input id="total" readonly></label><p id="late" style="opacity:0">Faded in</p>
+    <script>const start = () => {
+      setTimeout(() => { document.querySelector("x-buy").attachShadow({ mode: "open" }).innerHTML = "<button>Buy</button>" }, 600)
+      setTimeout(() => { total.value = "84" }, 1300)
+      late.animate([{ opacity: 0 }, { opacity: 1 }], { delay: 2000, duration: 200, fill: "forwards" })
+    }</script>`
+    ),
+    Effect.timeout("10 seconds")
+  ),
+  "a page's own way back": Effect.gen(function*() {
+    yield* Page.goto(start)
+    yield* Page.goto(`${start}next`)
+    yield* Page.click(Locator.text("Back"))
+    return is(yield* Page.title, "First")
+  }).pipe(
+    Browser.onRequest(start, Effect.delay(Browser.pass, "500 millis")),
+    pages({
+      "start.example/": html("First", ""),
+      "start.example/next": html("Next", `<button onclick="history.back()">Back</button>`)
+    }),
+    Effect.timeout("20 seconds")
+  ),
+  "a page that can't be had again": Effect.suspend(() => {
+    let isDown = false
+    return Effect.gen(function*() {
+      yield* Page.goto(start)
+      isDown = true
+      const { message } = yield* Effect.flip(Page.reload)
+      isDown = false
+      yield* Page.reload
+      return is([/didn't load: net::ERR_BLOCKED_BY_CLIENT/.test(message), yield* Page.title], [true, "First"])
+    }).pipe(
+      Browser.onRequest(start, Effect.suspend(() => isDown ? Browser.block : Browser.pass)),
+      pages({ "start.example/": html("First", "") }),
+      Effect.timeout("20 seconds")
+    )
+  }),
+  "an address that shows nothing": Effect.gen(function*() {
+    const seen: Array<string> = []
+    const error = yield* Page.goto(start).pipe(
+      Effect.retry({ times: 2, while: (error) => error.isRetryable }),
+      Effect.flip,
+      pages({ "start.example/": HttpServerResponse.empty({ status: 204 }) }, seen)
+    )
+    return is([error.reason._tag, seen], ["NotLoaded", ["start.example/"]])
+  }),
+  "a page nested very deep": Effect.gen(function*() {
+    yield* Page.click(Locator.text("Deep"))
+    return is(yield* Page.title, "pressed")
+  }).pipe(on("Deep", `${"<div>".repeat(400)}<button onclick="document.title = 'pressed'">Deep</button>`)),
   "guards around acts": Effect.gen(function*() {
     const click = Page.click(Locator.text("Go"))
     const count = evaluate(() => Number(document.title))
@@ -428,6 +488,11 @@ const checks: Record<string, Check> = {
     <label>Saved <input id="saved" type="password" value="opensesame"></label><button onclick="saved.type = 'text'">Show</button>`
     )
   ),
+  "a secret in an editor of several lines": Effect.gen(function*() {
+    const changes = yield* Change.during(Page.fill(Locator.label("Code"), Redacted.make("hunter2")))
+    const held = yield* evaluate(() => document.querySelector("div")!.innerText.trim())
+    return is([held, changes.filter(({ kind }) => kind !== "changed")], ["hunter2", []])
+  }).pipe(on("Editor", `<div contenteditable role="textbox" aria-label="Code"><p><br></p></div>`)),
   "a page that changes while a guard decides": Effect.gen(function*() {
     const slowly = Act.guard(() => Effect.sleep("600 millis"))
     const dearer = evaluate(() => {
@@ -1011,6 +1076,28 @@ const checks: Record<string, Check> = {
       }
     )
   ),
+  "fields of the same id in shadow roots and a frame": Effect.gen(function*() {
+    const labels = ["Email", "Password", "City", "Zip"]
+    yield* Effect.forEach(labels, (label) => Page.fill(Locator.label(label), `${label}!`), { concurrency: 1 })
+    const held = yield* evaluate(() => {
+      const [one, two] = Array.from(document.querySelectorAll("x-field"), ({ shadowRoot }) => shadowRoot)
+      const { contentDocument } = document.querySelector("iframe")!
+      return [one, two, document, contentDocument].map((root) => root!.querySelector("input")!.value)
+    })
+    const hidden = yield* Page.find(Locator.text("Unseen"))
+    return is([held, hidden.length], [labels.map((label) => `${label}!`), 0])
+  }).pipe(on(
+    "Alike",
+    `<x-field name="Email"></x-field><x-field name="Password"></x-field><label for="input">City</label><input id="input">
+    <iframe src="/zip" style="padding:20px"></iframe><iframe style="visibility:hidden" srcdoc="<p>Unseen</p>"></iframe>
+    <script>customElements.define("x-field", class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = '<label for="input">' + this.getAttribute("name") + '</label><input id="input">' } })</script>`,
+    {
+      "start.example/zip": html(
+        "Zip",
+        `<style>body{margin:0}input{width:12px;height:12px;padding:0;border:0}</style><label for="input">Zip</label><input id="input">`
+      )
+    }
+  )),
   "what comes later in a window of the same site, and in a frame that was touched before it loaded": Effect.gen(
     function*() {
       const later = Effect.gen(function*() {

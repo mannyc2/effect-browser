@@ -89,6 +89,20 @@ it.effect("tells what came and went before the page was read again, but not each
     }))
   ))
 
+it.effect("tells nothing of what is written in an editor for a secret, whatever that puts into it", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://seed.example")
+    const changes = yield* Change.during(Page.evaluate(Schema.Void, () => {
+      const line = Object.assign(document.createElement("p"), { textContent: "hunter2" })
+      document.querySelector("div")?.append(line)
+      // The page's observers hear of it first.
+      return Promise.resolve().then(() => undefined)
+    }))
+    assert.strictEqual(Change.format(changes), `"Seed" changed from "" to "••••"`)
+  }).pipe(Effect.provide(TestBrowser.layer({
+    "https://seed.example": `<div role="textbox" contenteditable autocomplete="one-time-code" aria-label="Seed"></div>`
+  }))))
+
 it.effect("tells times that never go back, though the computer's clock does", () =>
   Effect.gen(function*() {
     const times: Array<number> = []

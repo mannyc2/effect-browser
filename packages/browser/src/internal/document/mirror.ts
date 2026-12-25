@@ -77,7 +77,8 @@ export const mirror = (
     const inView = box.width > 0 && box.height > 0 && box.x < innerWidth && box.y < innerHeight &&
       box.x + box.width > 0 && box.y + box.height > 0
     const ref = isAlone ? "e0" : refOf(e)
-    return { tag: e.localName, ref, attrs: attrsOf(e, isOff), ids: idsOf(e), props: propsOf(e), box, inView, children }
+    const attrs = attrsOf(e, isOff)
+    return { tag: e.localName, ref, attrs, ids: idsOf(e), props: propsOf(e), box, inView, children }
   }
   const childrenOf = (e: Element, style: CSSStyleDeclaration, around: Around): ReadonlyArray<Child> => {
     if (style.contentVisibility === "hidden" || isEditor(e) && isSecret(e)) return []

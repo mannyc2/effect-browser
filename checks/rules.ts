@@ -1,5 +1,5 @@
 /** Request rules, wherever a request comes from, and what stands around them. */
-import { Deferred, Effect, Layer, Logger, Schedule, Schema, Stream } from "effect"
+import { Deferred, Effect, Layer, Logger, Option, Schedule, Schema, Stream } from "effect"
 import { Browser, Locator, Page } from "effect-browser"
 import { HttpClient, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http"
 import { another, type Check, html, is, pages, runAll } from "./harness.ts"
@@ -402,12 +402,21 @@ const checks: Record<string, Check> = {
       (going) => Effect.map(Effect.flip(going), ({ reason }) => reason._tag === "NotLoaded" ? reason.why : reason._tag),
       { concurrency: 1 }
     ).pipe(Browser.onDialog(() => Effect.succeed(false)))
-    return is([refused, yield* Page.textOf(Locator.label("Name"))], [refused.map(() => "net::ERR_ABORTED"), "x"])
+    // A link is pressed all the same, and nothing waits for where it would have led.
+    const clicks = Effect.andThen(Page.click(Locator.text("Leave")), Page.click(Locator.text("Count")))
+    const inTime = yield* clicks.pipe(Browser.onDialog(() => Effect.succeed(false)), Effect.timeoutOption("5 seconds"))
+    return is([refused, Option.isSome(inTime), yield* Page.textOf(Locator.label("Name")), yield* Page.title], [
+      refused.map(() => "net::ERR_ABORTED"),
+      true,
+      "x",
+      "Start1"
+    ])
   }).pipe(
     pages({
       "start.example/": html(
         "Start",
-        `<label>Name <input></label><script>onbeforeunload = (e) => { e.preventDefault(); return "stay" }</script>`
+        `<label>Name <input></label><a href="https://a.example/">Leave</a><button onclick="document.title += 1">Count</button>
+        <script>onbeforeunload = (e) => { e.preventDefault(); return "stay" }</script>`
       ),
       "a.example/": html("Next", "")
     }),

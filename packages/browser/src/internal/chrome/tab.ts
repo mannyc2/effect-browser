@@ -109,11 +109,12 @@ export const make: (
       ),
       settled: reading("wait until the page has settled", document.settled),
       still: reading("wait until the picture is still", pictures.still),
-      evaluate: (expression) =>
-        Effect.andThen(
-          reading(running_, Effect.void),
-          Effect.mapError(document.run(expression), couldnt(running_, true))
-        ),
+      evaluate: (expression) => {
+        const tried = "run a function in the page"
+        // One that threw, or whose answer was lost, may have done something before.
+        const runs = Effect.mapError(document.run(expression), couldnt(tried, true))
+        return Effect.andThen(reading(tried, Effect.void), runs)
+      },
       screenshot: (part, scale) => Effect.mapError(pictures.screenshot(part, scale), couldnt("take a screenshot")),
       screencast: Stream.mapError(pictures.screencast, couldnt("follow the picture")),
       changes: Stream.mapError(Changes.follow(document.seen, () => lastAct), couldnt("follow the changes")),
@@ -128,7 +129,8 @@ export const make: (
         Effect.asVoid
       ),
       addInitScript: (source) => Effect.mapError(addInitScript(source), couldnt("add an init script")),
-      send: (method, ...params) => send(named(method)(...params)).pipe(Effect.mapError(couldnt(`send ${method}`, true))),
+      send: (method, ...params) =>
+        Effect.mapError(send(named(method)(...params)), couldnt(`send ${method}`, true)),
       on: <K extends keyof Told>(event: K) =>
         Stream.mapError(session.on(Cdp.event<K, Told[K][0]>(event)), couldnt(`follow ${event}`))
     }

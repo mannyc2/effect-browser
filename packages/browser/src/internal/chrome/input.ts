@@ -157,7 +157,7 @@ export const make = (
       // The tab would go there still, and until then Chrome asks the page that shows nothing.
       Effect.onInterrupt(() => session.tell(Page.stopLoading()))
     )
-    // This one comes once the server has answered, with a file or with nothing to show, or where the page isn't let go.
+    // Chrome says this once the server has answered, with a file or nothing to show, or where the page isn't let go.
     if (errorText === "" || errorText === "net::ERR_ABORTED") yield* reached
     if (errorText === "") return
     return yield* new NotLoaded({ url: withoutSecrets(url), why: isDownload ? "it is a download" : errorText })

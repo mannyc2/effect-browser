@@ -116,6 +116,33 @@ const evaluating = (send: Session["send"]) =>
     return String.endsWith("n")(word) ? BigInt(String.slice(word, 0, -1)) : Number(word)
   })
 
+/** Follows what a tab asks servers for: whether its content still waits for some of that, and why it couldn't be loaded. */
+const requests = /*#__PURE__*/ Effect.gen(function*() {
+  const underWay = new Map<string, number>()
+  let failure = "net::ERR_FAILED"
+  const over = ({ requestId }: { readonly requestId: string }) => Effect.sync(() => underWay.delete(requestId))
+  yield* Cdp.listen(
+    Network.requestWillBeSent,
+    ({ requestId, type = "Other" }) =>
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        if (awaited.has(type)) underWay.set(requestId, now)
+      })
+  )
+  yield* Cdp.listen(Network.loadingFinished, over)
+  yield* Cdp.listen(Network.loadingFailed, (failed) => {
+    if (failed.type === "Document") failure = failed.errorText
+    return over(failed)
+  })
+  return {
+    waits: Effect.map(
+      Clock.currentTimeMillis,
+      (now) => Array.some(Array.fromIterable(underWay.values()), (since) => now - since < patience)
+    ),
+    /** Why the last document that didn't come didn't. */
+    failure: () => failure
+  }
+})
+
 /** Follows the document of a tab. A new tab may answer nothing yet, so this doesn't wait for answers. */
 export const follow: (
   targetId: string,
@@ -125,8 +152,8 @@ export const follow: (
   function*(targetId, url, last) {
     const { ended, send, tell } = yield* here
     // Another program at this Chrome has its script in the same tab, with refs of its own, and Chrome tells of that one too.
-    const { id = "" } = yield* Cdp.Session
-    const worldName = `${Script.name}-${id}`
+    const session = yield* Cdp.Session
+    const worldName = `${Script.name}-${session.id ?? ""}`
     const state = yield* SubscriptionRef.make<State>({
       world: undefined,
       leaving: undefined,
@@ -139,10 +166,7 @@ export const follow: (
       failed: undefined,
       changed: 0
     })
-    const underWay = new Map<string, number>()
     let asked = 0
-    /** Why the last document that couldn't be loaded wasn't. */
-    let why = "net::ERR_FAILED"
 
     const update = (change: (now: State) => Partial<State>) =>
       SubscriptionRef.update(state, (now) => ({ ...now, ...change(now) }))
@@ -165,6 +189,7 @@ export const follow: (
     /** What Chrome does for a person who presses the browser's stop button: the page that shows stays, as it is. */
     const stop = tell(Page.stopLoading())
 
+    const { failure, waits } = yield* requests
     yield* Cdp.listen(
       Runtime.executionContextCreated,
       ({ context }) =>
@@ -191,18 +216,17 @@ export const follow: (
     )
     yield* Cdp.listen(
       Page.frameStartedNavigating,
-      ({ frameId, navigationType }) =>
-        updateFor(frameId, ({ departures, leaving }) => ({
+      ({ frameId, navigationType }) => {
+        // Where a page goes back by a button of its own, Chrome says no more than this.
+        const back = navigationType === "historyDifferentDocument" ? ++asked : undefined
+        return updateFor(frameId, ({ departures, leaving }) => ({
           departures: departures + 1,
-          // Where a page goes back by a button of its own, Chrome says no more than this.
-          leaving: leaving ?? (navigationType === "historyDifferentDocument" ? ++asked : undefined)
+          leaving: leaving ?? back
         }))
+      }
     )
     yield* Cdp.listen(Page.frameStartedLoading, ({ frameId }) => updateFor(frameId, () => ({ loading: true })))
-    yield* Cdp.listen(
-      Page.frameStoppedLoading,
-      ({ frameId }) => updateFor(frameId, () => stayed)
-    )
+    yield* Cdp.listen(Page.frameStoppedLoading, ({ frameId }) => updateFor(frameId, () => stayed))
     yield* Cdp.listen(
       Page.frameNavigated,
       ({ frame: { id, unreachableUrl, url, urlFragment = "" } }) =>
@@ -211,25 +235,12 @@ export const follow: (
             ? {
               ...navigated(`${url}${urlFragment}`)(now),
               documents: now.documents + 1,
-              failed: unreachableUrl ? why : undefined
+              failed: unreachableUrl ? failure() : undefined
             }
             : moved(now)
         )
     )
     yield* Cdp.listen(Page.navigatedWithinDocument, ({ frameId, url }) => updateFor(frameId, navigated(url)))
-    yield* Cdp.listen(
-      Network.requestWillBeSent,
-      ({ requestId, type = "Other" }) =>
-        Effect.map(Clock.currentTimeMillis, (now) => {
-          if (awaited.has(type)) underWay.set(requestId, now)
-        })
-    )
-    const over = ({ requestId }: { readonly requestId: string }) => Effect.sync(() => underWay.delete(requestId))
-    yield* Cdp.listen(Network.loadingFinished, over)
-    yield* Cdp.listen(Network.loadingFailed, (failed) => {
-      if (failed.type === "Document") why = failed.errorText
-      return over(failed)
-    })
 
     yield* Cdp.tell(Page.enable())
     yield* Cdp.tell(Runtime.addBinding({ name: notice, executionContextName: worldName }))
@@ -267,16 +278,12 @@ export const follow: (
       tell
     })
 
-    const waitsForRequest = Effect.map(
-      Clock.currentTimeMillis,
-      (now) => Array.some(Array.fromIterable(underWay.values()), (since) => now - since < patience)
-    )
     const settled = Effect.gen(function*() {
       yield* until(({ loading }) => loading ? undefined : true)
-      yield* Effect.repeat(waitsForRequest, { while: (waits) => waits, schedule: Schedule.spaced("30 millis") })
+      yield* Effect.repeat(waits, { while: (still) => still, schedule: Schedule.spaced("30 millis") })
       yield* ask("quiet", 500)
       const { loading } = yield* SubscriptionRef.get(state)
-      return loading || (yield* waitsForRequest)
+      return loading || (yield* waits)
     }).pipe(
       Effect.repeat({ while: (again) => again }),
       Effect.timeoutOption("5 seconds"),

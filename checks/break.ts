@@ -85,9 +85,19 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   ["a password shows", "internal/document/facts.ts", "isSecret(e) ?", "e.id ?"],
   ["what is written in a secret editor shows", "internal/document/mirror.ts", " || isEditor(e) && isSecret(e)", ""],
+  ["a line of a secret editor is told", "internal/document/glimpse.ts", "if (around.some(hides)) return", ""],
   ["a code's name isn't known", "internal/page/addresses.ts", "/^otp|[^a-z]otp|O[Tt][Pp]/.test(name)", "false"],
   // Outlines
   ["transparent words show", "internal/document/mirror.ts", ` || style.opacity === "0" && !isAhead(node))`, ")"],
+  ["an id is the same in every shadow root", "internal/document/facts.ts", "return `@${nth}`", `return ""`],
+  ["a field in a shadow root loses its own id", "internal/page/tree.ts", "...node.attrs, ...ids,", "...node.attrs,"],
+  [
+    "an act waits though the page isn't let go",
+    "internal/chrome/document.ts",
+    `kind === "beforeunload" && given === false`,
+    "false"
+  ],
+  ["what JSON has no word for is lost", "internal/chrome/document.ts", "word === undefined", "true"],
   ["what is folded shows", "internal/document/mirror.ts", `if (is(e, "details") && !e.open)`, "if (false)"],
   ["a hidden label names nothing", "internal/document/facts.ts", ": unseenName(e)", ": undefined"],
   [
@@ -339,7 +349,7 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a picture is lost with its document",
     "internal/chrome/pictures.ts",
-    "Effect.andThen(Effect.suspend(() => taken(quality)))",
+    "Effect.andThen(Effect.suspend(() => inOne(looks)))",
     "Effect.andThen(Effect.never)"
   ],
   ["live pictures are on Chrome's clock", "internal/chrome/pictures.ts", "shown + shortest", "shown"],

@@ -330,6 +330,29 @@ await runAll({
       return is([before, inside, (yield* Browser.pages).length], [1, [["Hello", "Invoice"], 2], 1])
     }).pipe(web, Effect.provide(layer))
   }).pipe(Effect.provide(NodeServices.layer)),
+  "two programs in one tab": Effect.gen(function*() {
+    const { layer, own } = yield* attached
+    return yield* Effect.gen(function*() {
+      yield* Page.goto("https://start.example/")
+      const [second] = yield* Page.find(Locator.text("Second"))
+      yield* Page.evaluate(Schema.Void, () => {
+        document.querySelector("button")!.remove()
+        document.body.append(Object.assign(document.createElement("button"), { textContent: "Third" }))
+      })
+      const { id } = yield* Page.Page
+      const theirs = yield* Page.text.pipe(Effect.provide(Page.layerId(id)), Effect.provide(own))
+      yield* Page.click(second!)
+      return is([/Third/.test(theirs), yield* Page.title], [true, "second"])
+    }).pipe(
+      pages({
+        "start.example/": html(
+          "Start",
+          `<button>First</button><button onclick="document.title = 'second'">Second</button>`
+        )
+      }),
+      Effect.provide(layer)
+    )
+  }).pipe(Effect.provide(NodeServices.layer)),
   "a rule reaches what was open before": Effect.gen(function*() {
     const { layer, own } = yield* attached
     const { seen, url } = yield* senders
