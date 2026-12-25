@@ -6,7 +6,7 @@ import type { Node } from "./outlineTypes.ts"
 import { quoted, tidy, titled } from "./text.ts"
 
 /** Controls with a line of their own, so that a change to one doesn't repeat the others. */
-const fields = new Set([
+const alone = new Set([
   "textbox",
   "searchbox",
   "combobox",
@@ -15,17 +15,17 @@ const fields = new Set([
   "radio",
   "switch",
   "slider",
-  "spinbutton"
+  "spinbutton",
+  "treeitem"
 ])
 export const controls: ReadonlySet<string> = new Set([
-  ...fields,
+  ...alone,
   "button",
   "link",
   "tab",
   "menuitem",
   "menuitemcheckbox",
   "menuitemradio",
-  "treeitem",
   "progressbar"
 ])
 const announced = new Set(["dialog", "alertdialog", "alert"])
@@ -101,7 +101,7 @@ export const lines = (root: Node): ReadonlyArray<string> => {
   const visit = (node: Node): void => {
     if (node.attrs["aria-hidden"] === "true") return
     if (controls.has(node.role)) {
-      write(fields.has(node.role) ? `\n${control(node)}\n` : ` ${control(node)} `)
+      write(alone.has(node.role) ? `\n${control(node)}\n` : ` ${control(node)} `)
       // It says its own words, but for a list. There may be controls in it, as what closes a tab.
       if (node.role !== "listbox") return Array.forEach(controlsIn(node), visit)
     }

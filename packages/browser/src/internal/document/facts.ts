@@ -24,11 +24,11 @@ export const facts = (
     (e.matches(pressed) || is(e, "textarea"))
   const isClosed = (e: Element | null): e is HTMLSelectElement => is(e, "select") && !e.multiple && e.size <= 1
   const isEditor = (e: Element) => isEditable(e) && !isEditable(e.parentElement)
-  /** The role of a field that ARIA has none for, though a person sees a field. */
+  /** The role of what ARIA has none for, though a person sees a field, or something to press. */
   const roleOf = (e: Element): string | undefined => {
     if (isInput(e, /^(password|date|time|datetime-local|month|week|color)$/) || isEditor(e)) return "textbox"
     if (is(e, "select") && (e.multiple || e.size > 1)) return "listbox"
-    return isInput(e, /^file$/) ? "button" : undefined
+    return isInput(e, /^file$/) || is(e, "summary") ? "button" : undefined
   }
   const isHidden = (e: Element): boolean => {
     for (let node: Node | null = e; node; node = parentOf(node)) {
@@ -50,7 +50,9 @@ export const facts = (
     const own = [...e.attributes].filter(({ name }) => kept.test(name)).map(({ name, value }) => [name, value])
     const role = e.getAttribute("role") ?? roleOf(e)
     const name = is(e, "option") ? labelOf(e) : unseenName(e)
+    const { parentElement: around } = e
     return {
+      ...(is(e, "summary") && is(around, "details") && { "aria-expanded": `${around.open}` }),
       ...Object.fromEntries(own),
       ...(role && { role }),
       ...(name && { "aria-label": name }),

@@ -45,8 +45,10 @@ export const mirror = (
   }
 
   /** How an element stands among what is beside it: in the line, on lines of its own, or in a cell. */
-  const placed = (self: Mirrored, display: string): ReadonlyArray<Child> => {
-    if (display === "table-cell") return [self, { text: "\t" }]
+  const placed = (e: Element, self: Mirrored): ReadonlyArray<Child> => {
+    const { display } = styleOf(e)
+    // A document without styles, as in a test, says nothing of a cell.
+    if (display === "table-cell" || !display && is(e, "td", "th")) return [self, { text: "\t" }]
     return /^(inline|contents|ruby|$)/.test(display) ? [self] : [{ text: "\n" }, self, { text: "\n" }]
   }
   /** What the insides of an element take over from it: that it is transparent, or turned off. */
@@ -82,11 +84,7 @@ export const mirror = (
       return children.filter(({ tag }) => tag !== undefined)
     }
     const chosen = isClosed(node) ? [{ text: [...node.selectedOptions].map(labelOf).join(", ") }] : []
-    // A document without styles, as in a test, says nothing of a cell.
-    return placed(
-      self(node, isOff, [...chosen, ...children]),
-      style.display || (is(node, "td", "th") ? "table-cell" : "")
-    )
+    return placed(node, self(node, isOff, [...chosen, ...children]))
   }
 
   /** The document's body. */

@@ -399,7 +399,7 @@ const checks: Record<string, Check> = {
     return is([all, yield* evaluate(() => (globalThis as any).log)], [[
       `Couldn't type "a b": button "Delete all" is another kind of element.`,
       `Couldn't type "a b": checkbox "Agree" is another kind of element.`,
-      `Couldn't type "a b": summary "More" is another kind of element.`,
+      `Couldn't type "a b": button "More" is another kind of element.`,
       `Couldn't type "a b": link "Link" is another kind of element.`
     ], ["a", "b"]])
   }).pipe(
@@ -781,6 +781,61 @@ const checks: Record<string, Check> = {
       ]
     )
   }).pipe(Effect.scoped, Effect.provide(another)),
+  "what shows of a page, and what doesn't": Effect.gen(function*() {
+    const outline = yield* Page.outline
+    const said = Outline.format(outline).replace(/^.*\n/, "").replace(/\be\d+ /g, "")
+    yield* Page.select(Locator.label("Size"), "Small")
+    const size = yield* evaluate(() => document.querySelector("select")!.value)
+    return is([said.split("\n"), /twelve|folded|later/.test(Outline.text(outline)), size], [
+      [
+        `[button "Hover"]`,
+        `[button "More"]`,
+        `[button "Less" (open)]`,
+        "open words",
+        `[textbox "Query" = ""]`,
+        `[textbox "Quantity" = ""]`,
+        `[textbox "Seed" = "••••"]`,
+        `[tab "Mail Close mail" (selected)] [button "Close mail"]`,
+        `[switch "Wifi" ticked]`,
+        `[button "Save" (disabled)] [button "Behind" (disabled)] [button "Grouped" (disabled)]`,
+        `[combobox "Size" = "Large"]`,
+        `[treeitem "Fruit"]`,
+        `[treeitem "Fig"]`,
+        "The Good Life, longword"
+      ],
+      false,
+      "Small"
+    ])
+  }).pipe(
+    on(
+      "Shows",
+      `<p style="opacity:0">clear notice <button>Hover</button></p><details><summary>More</summary><p>folded words</p></details>
+    <details open><summary>Less</summary><p>open words</p></details><div hidden="until-found">found later</div>
+    <label for="q" hidden>Query</label><input id="q" placeholder="Type here"><span id="n" style="display:none">Quantity</span><input aria-labelledby="n">
+    <div role="textbox" contenteditable style="-webkit-text-security:disc" aria-label="Seed">twelve words</div>
+    <div role="tab" aria-selected="true">Mail <button aria-label="Close mail">x</button></div><div role="switch" aria-checked="true" aria-label="Wifi"></div>
+    <fieldset disabled style="display:contents"><button>Save</button></fieldset><span inert><button>Behind</button></span><span role="group" aria-disabled="true"><button>Grouped</button></span>
+    <select aria-label="Size"><option>Small</option><option selected>Large</option></select>
+    <ul role="tree"><li role="treeitem">Fruit<ul role="group"><li role="treeitem">Fig</li></ul></li></ul><p style="text-transform:capitalize">the good life, <span style="text-transform:none">long<wbr>word</span></p>`
+    )
+  ),
+  "a press in a frame that a style enlarges": Effect.gen(function*() {
+    yield* Page.click(Locator.role("button", { name: "Far" }))
+    const [button] = yield* Page.find(Locator.role("button", { name: "Far" }))
+    const { height, width } = button!.box
+    return is([yield* Page.title, width, height], ["far", 160, 60])
+  }).pipe(
+    on(
+      "Enlarged",
+      `<iframe src="/frame" style="border:4px solid;width:300px;height:200px;transform:scale(2);transform-origin:0 0"></iframe>`,
+      {
+        "start.example/frame": html(
+          "Frame",
+          `<button style="position:absolute;left:200px;top:140px;width:80px;height:30px" onclick="parent.document.title = 'far'">Far</button>`
+        )
+      }
+    )
+  ),
   "a click in the middle of another site's frame": Effect.gen(function*() {
     yield* Page.click(Locator.attr("title", "Pay"))
     yield* Page.waitFor(Locator.text("paid")).pipe(Effect.timeout("20 seconds"))
