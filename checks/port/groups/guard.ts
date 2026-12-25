@@ -1,7 +1,7 @@
 /** What a guard lets pass, who acts when, a person who takes over, and acts that are given up on the way. */
 import { startChrome } from "../chrome.ts"
 import type { Asked, Browser, Page, Task } from "../driver.ts"
-import { type Behaviour, behaviour, html, left, type Served, sleep, type Test, Wrong } from "../harness.ts"
+import { type Behaviour, behaviour, html, left, onlyTheFirst, type Served, sleep, type Test, Wrong } from "../harness.ts"
 import { meddler } from "../meddle.ts"
 import { acted } from "./input.ts"
 
@@ -106,6 +106,7 @@ const whileDeciding = (
 ): Behaviour =>
   behaviour(id, says, ["A4"], from, async (t) => {
     const signal = held("")
+    const judge = onlyTheFirst()
     let isOn = false
     await t.on(
       { "/": watching(`${body}<script>function change() { ${change} }</script>`), "/signal": signal.served },
@@ -119,11 +120,11 @@ const whileDeciding = (
       },
       {
         patience: 1500,
-        guard: async () => {
+        guard: async (asked) => {
           if (!isOn) return true
           signal.go()
           await sleep(takes)
-          return true
+          return judge(asked)
         }
       }
     )
@@ -156,7 +157,7 @@ const arriving = (
         const got = (await logOf(page)).filter((one) => /^(pointerdown|click|keydown|input)/.test(one))
         const came = await page.evaluate((id: string) => document.getElementById(id) !== null, trap)
         if (!failed || !came || got.length > 0) wrong.push([how, { failed, came, got }])
-      }, { patience: 500, presented, guard: async () => true })
+      }, { patience: 500, presented, guard: onlyTheFirst() })
     }
     t.is(wrong, [])
   }, { limit: 90_000 })
@@ -1448,7 +1449,7 @@ export default [
             t.is((await logOf(page)).filter((one) => one.endsWith("/second")), [], `what "Delete order" got${how}`)
             t.ok(failed, `it says that it clicked twice${how}`)
           },
-          { patience: 1000, presented, guard: async () => true }
+          { patience: 1000, presented, guard: onlyTheFirst() }
         )
       }
     }

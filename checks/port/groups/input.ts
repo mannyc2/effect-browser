@@ -1,6 +1,6 @@
 /** Clicks, keys, fields and drags, on pages as awkward as real ones. */
 import type { Browser, Page } from "../driver.ts"
-import { behaviour, html, left, type Site, type Test } from "../harness.ts"
+import { behaviour, html, left, onlyTheFirst, type Site, type Test } from "../harness.ts"
 
 interface Seen {
   readonly type: string
@@ -941,7 +941,7 @@ export default [
             t.is(got.map(({ key, type }) => [type, key]), [], `what the button got, ${how}`)
             t.ok(failed || await valueOf(page, "query") === "a b", `it says that it typed all, ${how}`)
           },
-          { patience: 1000, presented, guard: async () => true }
+          { patience: 1000, presented, guard: onlyTheFirst() }
         )
       }
     }

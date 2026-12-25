@@ -2,7 +2,7 @@
 /** What a behaviour is, and what its test has at hand: a small web on this computer, waiting, and comparing. */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
-import type { Browser, Driver, Options, Page, Reason } from "./driver.ts"
+import type { Asked, Browser, Driver, Options, Page, Reason } from "./driver.ts"
 import { Failure } from "./driver.ts"
 
 /** HTML, or a function for anything else, such as an answer that comes late. */
@@ -184,5 +184,19 @@ export const attempt = async (
   } finally {
     clearTimeout(timer)
     for (const cleanup of cleanups.reverse()) await Promise.resolve().then(cleanup).catch(() => {})
+  }
+}
+
+/**
+ * A guard that lets pass what it is first asked about, and nothing else of that kind. A library may ask again when the page
+ * has changed meanwhile: the answer for one button is none for another.
+ */
+export const onlyTheFirst = () => {
+  const first = new Map<string, string>()
+  return async ({ address, kind, name, raw, role, text }: Asked): Promise<true | string> => {
+    const { element, url } = (raw ?? {}) as { readonly element?: { readonly within?: string }; readonly url?: unknown }
+    const what = JSON.stringify([role, name, text, address, element?.within, typeof url === "string" ? url : ""])
+    if (!first.has(kind)) first.set(kind, what)
+    return first.get(kind) === what ? true : "that is something else"
   }
 }

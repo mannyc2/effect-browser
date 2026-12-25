@@ -1,6 +1,6 @@
 /** Acts done for viewers: a pointer that travels, keys at a person's pace, a wheel that turns. */
 import type { Browser, Options, Page } from "../driver.ts"
-import { behaviour, html, left, type Test } from "../harness.ts"
+import { behaviour, html, left, onlyTheFirst, type Test } from "../harness.ts"
 import { noting, seen, telling, told, valueOf } from "./input.ts"
 
 const presented: Options = { presented: true, viewport: { width: 800, height: 600 } }
@@ -377,7 +377,7 @@ export default [
           t.is(failure.sent, false, "whether the page may have noticed")
           t.is((await seen(page, "mousedown", "click")).length, 0, "presses")
         },
-        { ...presented, patience: 1000, guard: async () => true }
+        { ...presented, patience: 1000, guard: onlyTheFirst() }
       )
   ),
   behaviour(
@@ -393,7 +393,7 @@ export default [
           t.is((await seen(page, "mousedown", "click")).length, 0, "presses")
           t.ok(failure !== undefined, "it says that it clicked")
         },
-        { patience: 1000, guard: async () => true }
+        { patience: 1000, guard: onlyTheFirst() }
       )
   ),
   behaviour(
@@ -409,7 +409,7 @@ export default [
           await page.click("Receipt").catch(() => {})
           t.is(await page.evaluate(() => location.hash), "", "where it led")
         },
-        { patience: 1000, guard: async () => true }
+        { patience: 1000, guard: onlyTheFirst() }
       )
   ),
   behaviour(
@@ -428,7 +428,7 @@ export default [
             t.is((await seen(page, "mousedown", "click")).length, 0, presented ? "presses, presented" : "presses")
             t.ok(failure !== undefined, "it says that it clicked")
           },
-          { patience: 1000, presented, guard: async () => true }
+          { patience: 1000, presented, guard: onlyTheFirst() }
         )
       }
     }
