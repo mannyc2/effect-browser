@@ -16,7 +16,7 @@ import { type Dialog, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import * as Performing from "../page/performing.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
-import { type Gate, makeTurns } from "../page/turns.ts"
+import type { Gate } from "../page/turns.ts"
 import type { Session } from "./cdp.ts"
 import * as Document from "./document.ts"
 import * as Events from "./events.ts"
@@ -54,7 +54,7 @@ export const make: (options: Options) => Effect.Effect<Open, never, Scope.Scope>
     const document = yield* Document.follow(session, targetId, last)
     const { addInitScript, running, send, start } = Waiting.make(session, info, isHeld)
     const pictures = yield* Pictures.make(session, document, running)
-    const turns = makeTurns(gate)
+    const turns = gate.page()
     let lastAct: Changes.Done | undefined
 
     const aim = Effect.fnUntraced(function*(target: Target | "cursor" | "enter") {

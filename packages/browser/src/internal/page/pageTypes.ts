@@ -77,8 +77,8 @@ export interface Tab {
   /** The tab that opened this one. */
   readonly opener: Id | undefined
   readonly perform: (act: Request) => Effect.Effect<void, PageError>
-  /** Holds back every act but the holder's own, in the whole browser, until the scope closes. */
-  readonly hold: Effect.Effect<void, never, Scope.Scope>
+  /** Runs an effect while every act but its own waits, in the whole browser. The acts under way are over before it begins. */
+  readonly hold: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   /** What the page shows: at once, and again whenever that changes. `outline`, `text`, `find` and `waitFor` all read this. */
   readonly outlines: Stream.Stream<Outline, PageError>
   /** These two end once the page is quiet. A made-up page always is, so a test needn't let time pass. */

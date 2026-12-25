@@ -13,17 +13,33 @@ const breaks: ReadonlyArray<Break> = [
   [
     "acts don't take turns",
     "internal/page/turns.ts",
-    "turn.withPermit(owning(turn, gate.hold)(whole))",
-    "owning(turn, gate.hold)(whole)"
+    "!Array.some(underWay, isHere) &&",
+    "true ||"
   ],
-  ["a read doesn't wait for acts", "internal/page/turns.ts", "own.has(turn) ? Effect.void : last", "Effect.void"],
+  ["acts come in any order", "internal/page/turns.ts", " && other.nth < turn.nth", " && other.nth > turn.nth"],
+  ["a read doesn't wait for acts", "internal/page/turns.ts", "isHere(turn) && turn.nth < before &&", "false &&"],
   [
-    "pauseUntil stops nothing",
+    "a read waits for a person",
     "internal/page/turns.ts",
-    "acting.take(EVERYONE)",
-    "Effect.sync(() => open.openUnsafe())"
+    "(holder === undefined || turn.rank > 0 || Array",
+    "(true || Array"
   ],
-  ["a person's own acts wait too", "internal/page/turns.ts", "own.has(gate.hold) ? inTurn(whole) : ", ""],
+  ["pauseUntil stops nothing", "internal/page/turns.ts", "once(isFree, () => ({ holder }))", "once(isFree)"],
+  ["a person's own acts wait too", "internal/page/turns.ts", "rank: isHolder ? 2", "rank: isHolder ? 0"],
+  [
+    "a pause doesn't wait for the act under way",
+    "internal/page/turns.ts",
+    "Array.isReadonlyArrayEmpty(underWay)",
+    "true"
+  ],
+  ["a pause waits for itself", "internal/page/turns.ts", "if (isHolder) return yield* effect", ""],
+  ["a guard's pause waits for its own act", "internal/page/turns.ts", "Array.difference(underWay, acts)", "underWay"],
+  [
+    "a guard that gives up a pause loses its act",
+    "internal/page/turns.ts",
+    "Effect.onInterrupt(() => change(goOn))",
+    "Effect.onInterrupt(() => Effect.void)"
+  ],
   // Guards
   ["guards run outside in", "internal/page/performing.ts", "yield* Hooks", "Array.reverse(yield* Hooks)"],
   ["a guard sees its own acts", "internal/page/performing.ts", "Array.drop(hooks, i + 1)", "hooks"],
@@ -96,6 +112,12 @@ const breaks: ReadonlyArray<Break> = [
     "internal/testing/tab.ts",
     `/[ \\n]/.test(written(text)) ?`,
     "text === \"\" ?"
+  ],
+  [
+    "a tab's number comes to mean another tab",
+    "internal/tools/handlers.ts",
+    "numbers.get(page.id) ?? numbers.size + 1",
+    "pages.indexOf(page) + 1"
   ],
   ["a model opens the computer's files", "internal/tools/handlers.ts", "isWeb(url)\n        ?", "url\n        ?"],
   // Input
