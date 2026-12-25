@@ -31,7 +31,7 @@ const checks: Record<string, Check> = {
     yield* Page.follow(Page.textOf(Locator.testId("price"))).pipe(
       Stream.take(3),
       Stream.runForEach((price) => Effect.sync(() => seen.push(price))),
-      Effect.timeout("4 seconds")
+      Effect.timeout("20 seconds")
     )
     return seen.at(-1)! > seen[0]! ? undefined : `saw ${seen}`
   }),
@@ -103,7 +103,7 @@ const checks: Record<string, Check> = {
     const error = yield* Effect.never.pipe(
       Browser.onPage(Effect.fail("no" as const)),
       Effect.flip,
-      Effect.timeout("3 seconds")
+      Effect.timeout("20 seconds")
     )
     return is(error, "no")
   }),

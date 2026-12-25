@@ -26,6 +26,12 @@ export const reach = (
     }
     return e ?? undefined
   }
+  /** What has the cursor, through shadow roots. */
+  const cursor = (): Element | null => {
+    let e = document.activeElement
+    while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
+    return e
+  }
   const words = (e: Element): string => {
     const text = (e.getAttribute("aria-label") ?? textIn(e)).replace(/\s+/g, " ").trim().slice(0, 60)
     return `${e.getAttribute("role") ?? e.localName}${text === "" ? "" : ` ${JSON.stringify(text)}`}`
@@ -42,6 +48,12 @@ export const reach = (
     if (can === "type" && !canFill(e) && e.matches(pressed)) return "wrong kind"
     if (can === "fill" && is(e, "input", "textarea") && e.readOnly) return "disabled"
     return can !== "show" && e.closest(":disabled, [aria-disabled=true], [inert]") ? "disabled" : undefined
+  }
+
+  /** Whether a press on an element takes the cursor out of a field. */
+  const leavesField = (e: Element) => {
+    const from = cursor()
+    return from !== null && (canFill(from) || is(from, "select")) && !holds(e, from)
   }
 
   /** Whether the tab paints frames. One in a window that is covered may not. A busy one does, only late. */
@@ -127,7 +139,7 @@ export const reach = (
     }
     const [block, inline] = can === "show" ? ["nearest", "nearest"] as const : ["center", "center"] as const
     if (!look().hits) shown.scrollIntoView({ block, inline, behavior: "instant" })
-    if (can === "show") return { box: target(shown), came: true }
+    if (can === "show") return { box: target(shown), came: true, leaves: false }
     const first = target(shown)
     if (!isThere) await frame()
     const box = target(shown)
@@ -136,13 +148,14 @@ export const reach = (
     const { hit, hits } = look()
     if (!hit) return { because: "covered" }
     if (!hits) return { because: "covered", by: words(hit) }
-    const placed = { box, came: arrival !== "lost" }
+    const placed = { box, came: arrival !== "lost", leaves: leavesField(shown) }
     expect(hit)
     aim = { e: shown, hit, at: performance.now() }
     return placed
   }
 
   return {
+    cursor,
     deepest,
     holds,
     unfit,

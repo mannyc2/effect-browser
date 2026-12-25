@@ -48,7 +48,9 @@ ours. Every public function that does something is a span.
 - **A press gets to what it is for, or to nothing.** After a button is found, the page may move it and put another in its place.
   The page's script hears of a press before the page does, and keeps it from the page if it would get to something else. The act
   is then tried again. Of 30 clicks on a button that swaps places with another every 65 ms, 7 to 11 pressed the wrong one
-  before that. Now all 30 arrive. What never holds still is pressed all the same, after a second.
+  before that. Now none does, and all 30 arrive unless the computer is too busy to keep up. What never holds still is pressed
+  all the same, after a second. A press can also move what it presses, as where a field complains once it loses the cursor. The
+  pointer then goes after that before it lets go, as a release beside a button is no click.
 - **A page is settled** when it has loaded and nothing new has shown for half a second: 5 seconds at most, and one and a half
   where text only changes in place, like a clock.
 - **A locator has to mean one element.** If several match, nothing is done and the error lists them.

@@ -13,7 +13,7 @@ import { web } from "./web.ts"
 
 const Any = Schema.Any
 const soon = (holds: () => boolean) =>
-  Effect.sleep("50 millis").pipe(Effect.repeat({ until: () => holds() }), Effect.timeoutOption("12 seconds"))
+  Effect.sleep("50 millis").pipe(Effect.repeat({ until: () => holds() }), Effect.timeoutOption("40 seconds"))
 const crash = Browser.send("Browser.crash").pipe(Effect.ignore)
 const attached = Effect.gen(function*() {
   const port = yield* Random.nextIntBetween(20_000, 50_000)
@@ -32,7 +32,7 @@ await runAll({
       startImmediately: true
     })
     yield* crash
-    const lost = yield* Browser.lost.pipe(Effect.timeout("3 seconds"))
+    const lost = yield* Browser.lost.pipe(Effect.timeout("30 seconds"))
     const waiting = yield* Fiber.join(act)
     const later = yield* Effect.flip(Page.click(Locator.text("Home")))
     const [took] = yield* Effect.timed(Effect.exit(Page.title))
@@ -60,7 +60,7 @@ await runAll({
           })
           yield* Page.goto("https://shop.example/terms") // as tabs of one site may share a process
           yield* Effect.ignore(Page.send("Page.crash")).pipe(Effect.timeoutOption("2 seconds"))
-          const error = yield* Fiber.join(waiting).pipe(Effect.timeout("3 seconds"))
+          const error = yield* Fiber.join(waiting).pipe(Effect.timeout("30 seconds"))
           const later = yield* Effect.flip(Page.title)
           return [error.reason, later.reason]
         }).pipe(Effect.provideContext(other))
@@ -140,19 +140,16 @@ await runAll({
       Effect.andThen(Effect.never),
       Browser.untilLost,
       Effect.forever,
-      Effect.timeoutOption("3 seconds"),
       Effect.provide(local)
     )
     const listening = Logger.layer([Logger.make(({ message }) => {
       said.push(String(message))
     })])
-    yield* Effect.provide(wrong, listening)
-    return is([lives.length, said.length > 0 && said.length < 5, /provide the browser inside/.test(said[0] ?? "")], [
-      1,
-      true,
-      true
-    ])
-  }),
+    yield* Effect.forkScoped(Effect.provide(wrong, listening))
+    yield* soon(() => said.length > 0)
+    yield* Effect.sleep("2 seconds")
+    return is([lives.length, said.length < 5, /provide the browser inside/.test(said[0] ?? "")], [1, true, true])
+  }).pipe(Effect.scoped),
   "each time it is provided, another browser": Effect.gen(function*() {
     const id = Effect.map(Page.Page, ({ id }) => id)
     const mine = Effect.provide(id, Chromium.layer.pipe(Layer.provide(NodeServices.layer)))

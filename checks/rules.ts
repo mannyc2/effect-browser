@@ -17,7 +17,7 @@ import {
 
 const js = (source: string) => HttpServerResponse.text(source, { contentType: "text/javascript" })
 const shown = (pattern: RegExp) =>
-  Page.waitFor(Locator.text(pattern)).pipe(Effect.timeout("5 seconds"), Effect.andThen(Page.text))
+  Page.waitFor(Locator.text(pattern)).pipe(Effect.timeout("20 seconds"), Effect.andThen(Page.text))
 const ask = (from: string) => `fetch("https://api.example/n?from=${from}").then((r) => r.text(), (e) => "failed " + e)`
 
 const network = Layer.succeed(

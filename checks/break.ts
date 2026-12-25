@@ -4,7 +4,7 @@
  */
 import { $ } from "bun"
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { availableParallelism, tmpdir } from "node:os"
 import { join } from "node:path"
 
 type Break = readonly [what: string, file: string, from: string, to: string]
@@ -196,7 +196,8 @@ const chosen = process.argv.slice(2)
 const queue = breaks.filter(([what]) => chosen.length === 0 || chosen.some((part) => what.includes(part)))
 const results: Array<string> = []
 let next = 0
-await Promise.all(Array.from({ length: 4 }, async () => {
+const few = Math.max(2, Math.min(4, Math.floor(availableParallelism() / 2)))
+await Promise.all(Array.from({ length: few }, async () => {
   for (let i = next++; i < queue.length; i = next++) {
     const break_ = queue[i]
     if (break_ !== undefined) results[i] = await one(break_, i)

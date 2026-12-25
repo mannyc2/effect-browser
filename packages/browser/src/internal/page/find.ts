@@ -33,22 +33,29 @@ const matches = (target: Target, { root }: Outline): ReadonlyArray<Node> => {
   return Option.toArray(Option.map(Tree.pathTo(root, ref), Array.headNonEmpty))
 }
 
-/** Waits up to `patience` milliseconds until something matches, and fails unless it is one element. */
+/**
+ * Waits up to `patience` milliseconds until something matches, and fails unless it is one element. It looks once at least,
+ * however little patience there is and however long the page takes to answer.
+ */
 export const one = /*#__PURE__*/ Effect.fnUntraced(function*<E>(
   page: { readonly outlines: Stream.Stream<Outline, E>; readonly settled: Effect.Effect<void, E> },
   target: Target,
   patience: number
 ): Effect.fn.Return<readonly [Outline, Node], E | NotFound | Ambiguous> {
   let latest = Option.none<Outline>()
-  const look = page.outlines.pipe(
-    Stream.map((outline) => {
-      latest = Option.some(outline)
-      return { outline, nodes: matches(target, outline) }
-    }),
-    Stream.filter(({ nodes }) => Array.isReadonlyArrayNonEmpty(nodes)),
-    Stream.runHead,
-    Effect.timeoutOption(patience),
-    Effect.map(Option.flatten)
+  const looks = Stream.map(page.outlines, (outline) => {
+    latest = Option.some(outline)
+    return { outline, nodes: matches(target, outline) }
+  })
+  const isThere = ({ nodes }: { readonly nodes: ReadonlyArray<Node> }) => Array.isReadonlyArrayNonEmpty(nodes)
+  const look = Stream.runHead(looks).pipe(
+    Effect.filterOrElse(Option.exists(isThere), () =>
+      looks.pipe(
+        Stream.filter(isThere),
+        Stream.runHead,
+        Effect.timeoutOption(patience),
+        Effect.map(Option.flatten)
+      ))
   )
   let found = yield* look
   if (Option.exists(found, ({ nodes }) => nodes.length > 1)) {

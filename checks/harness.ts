@@ -4,6 +4,7 @@ import { NodeServices } from "@effect/platform-node"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { Browser, Page } from "effect-browser"
 import { HttpServerResponse } from "effect/http"
+import { availableParallelism } from "node:os"
 import { web } from "./web.ts"
 
 export const is = (a: unknown, b: unknown) =>
@@ -23,9 +24,13 @@ export const pages = (all: Record<string, HttpServerResponse.HttpServerResponse>
       return Effect.succeed(all[request.url.replace(/^https:\/\//, "")] ?? HttpServerResponse.empty({ status: 404 }))
     }))
 
+/** Each browser is several processes, so half as many as there are cores. */
+const few = Math.max(2, Math.min(5, Math.floor(availableParallelism() / 2)))
+/** What a check waits for has a limit only so that a mistake ends: a slow machine takes ten times as long as a fast one. */
 export const runAll = async (
   checks: Record<string, Check>,
-  { limit = "15 seconds", around = web, at = 5 }: { limit?: `${number} seconds`; around?: typeof web; at?: number } = {}
+  { limit = "60 seconds", around = web, at = few }: { limit?: `${number} seconds`; around?: typeof web; at?: number } =
+    {}
 ) => {
   const chosen = process.argv.slice(2)
   const all = Object.entries(checks).filter(([name]) =>

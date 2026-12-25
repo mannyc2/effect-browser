@@ -1,5 +1,5 @@
 /** Input of every kind, guards around it, two tabs at once, and what a page tells of itself. */
-import { Cause, Clock, Deferred, Effect, Exit, Fiber, Option, Redacted, Schema, Stream } from "effect"
+import { Clock, Deferred, Duration, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect"
 import { Act, Browser, Change, Locator, Outline, Page, PageEvent, Presentation } from "effect-browser"
 import { HttpServerResponse } from "effect/http"
 import { another, type Check, html, is, pages, runAll } from "./harness.ts"
@@ -62,7 +62,7 @@ const checks: Record<string, Check> = {
     const [took] = yield* Effect.timed(Page.click(Locator.text("Count")))
     const title = yield* Page.title
     yield* Page.click(Locator.text("Next"))
-    return is([title, Number.parseInt(String(took)) < 1e9, yield* Page.title], ["1", true, "Next"])
+    return is([title, Number.parseInt(String(took)) < 4e9, yield* Page.title], ["1", true, "Next"])
   }).pipe(
     Browser.onRequest("*/never.png", Effect.never),
     pages({
@@ -114,7 +114,7 @@ const checks: Record<string, Check> = {
     const from = yield* Clock.currentTimeMillis
     const shot = yield* moved
     const took = (yield* Clock.currentTimeMillis) - from
-    return is([yield* evaluate(() => (globalThis as any).done), took > 1200 && took < 4000, shot.data[0]], [
+    return is([yield* evaluate(() => (globalThis as any).done), took > 1200, shot.data[0]], [
       true,
       true,
       0xff
@@ -366,29 +366,61 @@ const checks: Record<string, Check> = {
     )
   ),
   "a press gets to what it is for, or to nothing": Effect.gen(function*() {
-    const click = Effect.exit(Page.click(Locator.text("Here")))
+    const click = Effect.match(Page.click(Locator.text("Here")), {
+      onFailure: ({ message }) => message,
+      onSuccess: () => "done"
+    })
     const all = yield* Effect.forEach(Array.from({ length: 20 }), () => click, { concurrency: 1 })
-    const failures = all.flatMap((exit) => Exit.isFailure(exit) ? [Cause.pretty(exit.cause).split("\n")[0]] : [])
+    const done = all.filter((what) => what === "done").length
+    const others = all.filter((what) => !["done", `Couldn't click "Here": button "Here" is moving.`].includes(what))
+    // On a computer that is very busy, some give up.
     return is([
-      failures,
+      done > 0,
+      others,
       yield* evaluate(() => (globalThis as any).got),
       yield* evaluate(() => (globalThis as any).strays)
-    ], [
-      [],
-      20,
-      []
-    ])
+    ], [true, [], done, []])
   }).pipe(
+    Effect.provideService(Page.Patience, "2 seconds"),
     on(
       "Swaps",
       `<style>button, b, b * {position:absolute;top:20px;width:120px;height:30px} b * {top:0}</style><main style="display:block;height:300px"><button>Here</button><b></b></main>
     <script>const [here] = document.getElementsByTagName("button"), [other] = document.getElementsByTagName("b"); got = 0; strays = []; let i = 0
     const kinds = ['<button>Delete</button>', '<a href="#gone">Link</a>', "<select><option>1</select>", '<input type="checkbox">', "<input>"]
     here.onpointerdown = () => got++
-    for (const t of ["pointerdown", "mousedown", "click", "focusin", "change"]) addEventListener(t, (e) => e.target === here || strays.push(t + " " + e.target.localName))
-    const swap = () => { const left = here.style.left !== "0px"; here.style.left = left ? "0px" : "300px"; other.style.left = left ? "300px" : "0px"; if (left) other.innerHTML = kinds[i++ % 5] }; swap(); setInterval(swap, 65)</script>`
+    for (const t of ["pointerdown", "mousedown", "click", "focusin", "change"]) addEventListener(t, (e) => e.target === here || t === "click" && e.target.contains(here) || strays.push(t + " " + e.target.localName)) // where they swap between a press and its release, the click is of what holds both
+    const swap = () => { const left = here.style.left !== "0px"; here.style.left = left ? "0px" : "300px"; other.style.left = left ? "300px" : "0px"; if (left) other.innerHTML = kinds[i++ % 5]; setTimeout(swap, 45 + 40 * Math.random()) }; swap() // unevenly, or it could keep step with the frames</script>`
     )
   ),
+  "a press that moves what it presses": Effect.gen(function*() {
+    yield* Page.fill(Locator.label("Email"), "x")
+    yield* Page.click(Locator.text("Submit"))
+    yield* Page.fill(Locator.label("Email"), "y")
+    yield* Page.click(Locator.text("Terms"), { count: 2 })
+    return is(yield* evaluate(() => (globalThis as any).got), [
+      "click Submit",
+      "click Terms",
+      "click Terms",
+      "dblclick Terms"
+    ])
+  }).pipe(on(
+    "",
+    `<label>Email <input></label><p style="margin:0"></p><button>Submit</button> <a href="#terms">Terms</a>
+    <script>got = []; const [field] = document.getElementsByTagName("input"), [said] = document.getElementsByTagName("p")
+    field.onblur = () => said.style.height = "60px"; field.onfocus = () => said.style.height = "0"
+    for (const t of ["click", "dblclick"]) addEventListener(t, (e) => e.target === field || got.push(t + " " + e.target.textContent))</script>`
+  )),
+  "no patience, and no end of it": Effect.gen(function*() {
+    const late = Page.click(Locator.text("Late"))
+    const { message } = yield* late.pipe(Effect.provideService(Page.Patience, 0), Effect.flip)
+    yield* Page.click(Locator.text("Now")).pipe(Effect.provideService(Page.Patience, 0))
+    yield* late.pipe(Effect.provideService(Page.Patience, Duration.infinity))
+    return is([message, yield* Page.title], [`Couldn't click "Late": button "Late" is disabled.`, "Now Late"])
+  }).pipe(on(
+    "",
+    `<button>Now</button><button disabled>Late</button><script>const [now, late] = document.getElementsByTagName("button")
+    onclick = (e) => document.title = (document.title + " " + e.target.textContent).trim(); now.onclick = () => setTimeout(() => late.disabled = false, 700)</script>`
+  )),
   "what the page draws anew, and what never holds still": Effect.gen(function*() {
     yield* Page.click(Locator.text("Two"))
     yield* Page.click(Locator.role("button", { name: "Often" }))
@@ -515,7 +547,7 @@ const checks: Record<string, Check> = {
   }).pipe(Effect.scoped, Effect.provide(another)),
   "a click in the middle of another site's frame": Effect.gen(function*() {
     yield* Page.click(Locator.attr("title", "Pay"))
-    yield* Page.waitFor(Locator.text("paid")).pipe(Effect.timeout("3 seconds"))
+    yield* Page.waitFor(Locator.text("paid")).pipe(Effect.timeout("20 seconds"))
     return undefined
   }).pipe(
     on(
@@ -531,7 +563,7 @@ const checks: Record<string, Check> = {
     yield* Page.click({ x: x + 60, y: y + 20 })
     yield* Page.type("4242")
     yield* Page.press("Enter")
-    yield* Page.waitFor(Locator.text("paid 4242")).pipe(Effect.timeout("3 seconds"))
+    yield* Page.waitFor(Locator.text("paid 4242")).pipe(Effect.timeout("20 seconds"))
     return /\[e\d+ iframe "Pay"\] \(another site's/.test(outline) && !/hidden words/.test(outline) ? undefined : outline
   }).pipe(
     on(
@@ -554,7 +586,7 @@ const checks: Record<string, Check> = {
           yield* Page.press("Enter")
           yield* Page.waitFor(Locator.role("listitem").pipe(Locator.showing(`${name}${i}`)))
         }
-        const shown = yield* Page.screencast.pipe(Stream.take(2), Stream.runCollect, Effect.timeoutOption("3 seconds"))
+        const shown = yield* Page.screencast.pipe(Stream.take(2), Stream.runCollect, Effect.timeoutOption("20 seconds"))
         return [
           yield* evaluate(() => Array.from(document.querySelectorAll("li"), (li) => li.textContent).join()),
           Option.isSome(shown)

@@ -5,8 +5,11 @@ import type { Mirrored } from "../page/tree.ts"
 /** What an element is asked to be able to do. `type` is to have the cursor while a space or a line break is typed. */
 export type Ability = "show" | "click" | "fill" | "select" | "type"
 
-/** Where an element can take an input, and whether the pointer sent to one before has come, or why it can't. */
-export type Placed = { readonly box: Box; readonly came: boolean } | {
+/**
+ * Where an element can take an input, or why it can't. Also whether the pointer sent to one before has come, and whether a
+ * press there takes the cursor out of a field.
+ */
+export type Placed = { readonly box: Box; readonly came: boolean; readonly leaves: boolean } | {
   readonly because: "moving" | "hidden" | "disabled" | "covered" | "wrong kind"
   readonly by?: string
 }

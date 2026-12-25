@@ -56,7 +56,7 @@ const perform = (act: Request) => onPage((page) => page.perform(act))
 
 // Waiting
 
-/** How long input waits for its target. 10 seconds, unless changed with `Effect.provideService`. */
+/** How long input waits for its target. 10 seconds, unless changed with `Effect.provideService`. With 0 it tries once. */
 export const Patience = /*#__PURE__*/ Context.Reference<Duration.Input>("effect-browser/Page/Patience", {
   defaultValue: () => "10 seconds"
 })

@@ -56,7 +56,7 @@ export const install = (
   addEventListener("load", changed)
 
   const mirrored = makeMirror(own, watch)
-  const { arrival, deepest, expect, frame, holds, place, unfit } = makeReach(own)
+  const { arrival, cursor, deepest, expect, frame, holds, place, unfit } = makeReach(own)
   const entered = (e: Element) => {
     e.dispatchEvent(new Event("input", { bubbles: true, composed: true }))
     e.dispatchEvent(new Event("change", { bubbles: true }))
@@ -111,8 +111,7 @@ export const install = (
     },
     focused: (last) => {
       lastRef(last)
-      let e = document.activeElement
-      while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
+      const e = cursor()
       if (!e) return undefined
       expect(e)
       return refOf(e)
