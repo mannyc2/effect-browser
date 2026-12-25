@@ -845,6 +845,7 @@ const inDiagram: ReadonlyArray<Break> = [
 ]
 
 interface Report {
+  readonly success: boolean
   readonly testResults: ReadonlyArray<{
     readonly message: string
     readonly assertionResults: ReadonlyArray<{ readonly status: string; readonly fullName: string }>
@@ -866,6 +867,10 @@ const breaks = [
   ...inStrokes.map((it) => ({ it, source: "packages/human-strokes/src", tests: ["packages/human-strokes"] })),
   ...inDiagram.map((it) => ({ it, source: "packages/diagram/src", tests: ["packages/diagram"] }))
 ]
+const failedIn = ({ testResults }: Report) =>
+  testResults.flatMap(({ assertionResults }) =>
+    assertionResults.filter(({ status }) => status === "failed").map(({ fullName }) => fullName)
+  )
 const one = async ({ it: [what, file, from, to], source, tests }: typeof breaks[number], i: number) => {
   const copy = join(root, `${i}`)
   cpSync(whole, copy, { recursive: true, verbatimSymlinks: true })
@@ -876,15 +881,19 @@ const one = async ({ it: [what, file, from, to], source, tests }: typeof breaks[
   if (places !== 1) return `NOT FOUND ${what} (${places} places)`
   writeFileSync(path, text.replace(from, () => to))
   const out = join(copy, "out.json")
-  // The first test that fails is enough. The cache would be shared with whatever else runs, which may empty it.
-  const options = ["--testTimeout=3000", "--bail=1", "--fsModuleCache=false", "--reporter=json", `--outputFile=${out}`]
-  await $`bun --bun node_modules/.bin/vitest run ${tests} ${options}`.cwd(copy).quiet().nothrow()
-  if (!existsSync(out)) return `DIDN'T RUN ${what}`
-  const { testResults }: Report = JSON.parse(readFileSync(out, "utf8"))
+  // The cache would be shared with whatever else runs, which may empty it.
+  const options = ["--testTimeout=3000", "--fsModuleCache=false", "--reporter=json", `--outputFile=${out}`]
+  const test = async (...more: ReadonlyArray<string>): Promise<Report | undefined> => {
+    await $`bun --bun node_modules/.bin/vitest run ${tests} ${options} ${more}`.cwd(copy).quiet().nothrow()
+    return existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) : undefined
+  }
+  // The first test that fails is enough. Vitest may stop there before it has written down which one it was: then all run.
+  const first = await test("--bail=1")
+  const report = first !== undefined && !first.success && failedIn(first).length === 0 ? await test() : first
+  if (report === undefined) return `DIDN'T RUN ${what}`
   rmSync(copy, { recursive: true })
-  const failed = testResults.flatMap(({ assertionResults }) =>
-    assertionResults.filter(({ status }) => status === "failed").map(({ fullName }) => fullName)
-  )
+  const { testResults } = report
+  const failed = failedIn(report)
   if (failed.length > 0) return `noticed   ${what}: ${failed.join(" | ")}`
   // A file that couldn't run has noticed nothing: the break left no code, or something else is wrong.
   const broken = testResults.find(({ assertionResults, message }) => assertionResults.length === 0 && message !== "")
