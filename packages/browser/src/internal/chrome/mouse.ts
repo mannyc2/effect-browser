@@ -4,6 +4,7 @@ import type { Protocol } from "devtools-protocol"
 import * as Array from "effect/Array"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
@@ -27,7 +28,7 @@ export interface Aimed {
   readonly at: Point | undefined
 }
 
-const drags = ["dragEnter", "dragOver", "drop"] as const
+const drops = ["dragEnter", "dragOver", "drop"] as const
 const pressed = { left: 1, right: 2, middle: 4 }
 const left = { button: "left", buttons: 1 } as const
 export const unusable = ({ name, role }: Element, because: NotUsable["because"], by?: string) =>
@@ -87,15 +88,17 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
    * the pointer goes `after` that, to let go there.
    */
   const press = (button: keyof typeof pressed, count: number, reached: Effect.Effect<void, Reason>, after?: Aimed) => {
-    const all = Array.flatMap(Array.range(1, count), (clickCount) => [
-      mouse("mousePressed", { button, buttons: pressed[button], clickCount }),
-      ...(after === undefined ? [] : [follow(after)]),
-      mouse("mouseReleased", { button, buttons: 0, clickCount })
-    ])
-    return Effect.andThen(
-      reached,
-      Effect.all(all, { concurrency: after === undefined ? all.length : 1, discard: true })
-    )
+    const clicks = Array.map(Array.range(1, count), (clickCount) => ({
+      down: mouse("mousePressed", { button, buttons: pressed[button], clickCount }),
+      up: mouse("mouseReleased", { button, buttons: 0, clickCount })
+    }))
+    const all = after === undefined
+      ? Effect.all(Array.flatMap(clicks, ({ down, up }) => [down, up]), { concurrency: 2 * count, discard: true })
+      : Effect.forEach(clicks, ({ down, up }) => Effect.acquireUseRelease(down, () => follow(after), () => up), {
+        concurrency: 1,
+        discard: true
+      })
+    return Effect.andThen(reached, all)
   }
   const drag = Effect.fnUntraced(function*(from: Aimed, to: Aimed, reached: Effect.Effect<void, Reason>) {
     yield* goTo(from, "drag")
@@ -105,24 +108,42 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
     const caught = yield* Effect.forkScoped(Stream.runHead(session.on(Input.dragIntercepted)), {
       startImmediately: true
     })
-    yield* mouse("mousePressed", { ...left, clickCount: 1 })
-    pointer = { x: pointer.x + 5, y: pointer.y + 5 }
-    yield* mouse("mouseMoved", left)
-    const drop = Effect.fnUntraced(function*(box: Box) {
-      yield* moveTo(box, left)
+    /** Ends a drag of the browser's own, if the page began one. One that only follows the mouse ends with the button. */
+    const end = Effect.fnUntraced(function*(types: ReadonlyArray<typeof drops[number] | "dragCancel">) {
       const dragged = yield* Effect.timeoutOption(Fiber.join(caught), "50 millis")
       if (Option.isNone(dragged) || Option.isNone(dragged.value)) return
       const { data } = dragged.value.value
-      yield* Effect.forEach(drags, (type) => session.input(Input.dispatchDragEvent({ type, ...pointer, data })), {
+      yield* Effect.forEach(types, (type) => session.input(Input.dispatchDragEvent({ type, ...pointer, data })), {
         concurrency: 1,
         discard: true
       })
     })
-    // What it is dragged to may go away once it is under way. It has to let go all the same.
-    const box = yield* Effect.option(Effect.provideService(place(to, "show"), Patience, "1 second"))
-    yield* Effect.forEach(Option.toArray(box), ({ box }) => drop(box), { concurrency: 1, discard: true })
-    yield* mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 })
-    if (Option.isNone(box)) return yield* unusable(to.element, "hidden")
+    const carry = Effect.gen(function*() {
+      pointer = { x: pointer.x + 5, y: pointer.y + 5 }
+      yield* mouse("mouseMoved", left)
+      // What it is dragged to may go away once it is under way.
+      const { box } = yield* place(to, "show").pipe(
+        Effect.provideService(Patience, "1 second"),
+        Effect.catchTag("NotUsable", () => Effect.fail(unusable(to.element, "hidden")))
+      )
+      yield* moveTo(box, left)
+      yield* end(drops)
+    })
+    /** Out of the window there is nothing that it could be dropped on. */
+    const takeOut = Effect.suspend(() => {
+      pointer = { x: -1, y: -1 }
+      return Effect.andThen(mouse("mouseMoved", left), end(["dragCancel"]))
+    })
+    // Chrome takes no other input while a drag goes on, so it has to end, whatever becomes of this.
+    yield* Effect.acquireUseRelease(
+      mouse("mousePressed", { ...left, clickCount: 1 }),
+      () => carry,
+      (_, exit) =>
+        Effect.andThen(
+          Exit.isSuccess(exit) ? Effect.void : Effect.ignore(takeOut),
+          mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 })
+        )
+    )
   }, Effect.scoped)
   const scroll = Effect.fnUntraced(function*(by: Point, over: Aimed | undefined, reached: Effect.Effect<void, Reason>) {
     if (over !== undefined) {

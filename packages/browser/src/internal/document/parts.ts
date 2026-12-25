@@ -23,6 +23,9 @@ export const parts = () => {
   const isRoot = (node: Node): node is Document | ShadowRoot => "activeElement" in node
   const isEditable = (node: Node | null): boolean =>
     node !== null && "isContentEditable" in node && node.isContentEditable === true
+  const canFill = (e: Element): boolean =>
+    isEditable(e) || is(e, "textarea") ||
+    is(e, "input") && !isInput(e, /^(checkbox|radio|file|button|submit|reset|image|hidden)$/)
   const parentOf = (node: Node): Node | null =>
     (isElement(node) ? node.assignedSlot : null) ?? node.parentNode ??
       (isRoot(node) && "host" in node ? node.host : null)
@@ -78,6 +81,7 @@ export const parts = () => {
     isText,
     isRoot,
     isEditable,
+    canFill,
     parentOf,
     holds,
     textIn,

@@ -527,7 +527,7 @@ const checks: Record<string, Check> = {
     yield* Page.click(Locator.text("Send"))
     return is([yield* evaluate(() => (globalThis as any).got), message, isRetryable, before, yield* Page.title], [
       3,
-      `Couldn't click "Send": the page put another in place of button "Send" while it was pressed, so it may have done nothing.`,
+      `Couldn't click "Send": the page put another in place of button "Send" meanwhile, so this may have done nothing.`,
       false,
       "",
       "Sent"

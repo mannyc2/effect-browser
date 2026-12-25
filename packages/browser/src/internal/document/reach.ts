@@ -5,7 +5,7 @@ import type { Hearing } from "./hear.ts"
 import type { Parts } from "./parts.ts"
 
 export const reach = (
-  { boxOf, drawnBy, element, holds, is, isEditable, isFrame, isInput, pressed, styleOf, textIn, within }: Parts,
+  { boxOf, canFill, drawnBy, element, holds, is, isFrame, pressed, styleOf, textIn, within }: Parts,
   { expect, isLost }: Hearing
 ) => {
   /** The innermost element at a point, through shadow roots and frames. */
@@ -21,19 +21,19 @@ export const reach = (
     }
     return e ?? undefined
   }
-  /** What has the cursor, through shadow roots. */
+  /** What has the cursor, through shadow roots and frames. */
   const cursor = (): Element | null => {
     let e = document.activeElement
-    while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
-    return e
+    for (;;) {
+      const inner: Element | null | undefined = e && (isFrame(e) ? e.contentDocument : e.shadowRoot)?.activeElement
+      if (!inner) return e
+      e = inner
+    }
   }
   const words = (e: Element): string => {
     const text = (e.getAttribute("aria-label") ?? textIn(e)).replace(/\s+/g, " ").trim().slice(0, 60)
     return `${e.getAttribute("role") ?? e.localName}${text === "" ? "" : ` ${JSON.stringify(text)}`}`
   }
-  const canFill = (e: Element): boolean =>
-    isEditable(e) || is(e, "textarea") ||
-    is(e, "input") && !isInput(e, /^(checkbox|radio|file|button|submit|reset|image|hidden)$/)
   const unfit = (e: Element, can: Ability) => {
     if (can === "fill" && !canFill(e) || can === "select" && !is(e, "select")) return "wrong kind"
     if (can === "type" && !canFill(e) && e.matches(pressed)) return "wrong kind"
