@@ -7,7 +7,7 @@ import * as Fiber from "effect/Fiber"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
 import { Page, Patience } from "../../Page.ts"
-import { NotUsable } from "../../PageError.ts"
+import { NotUsable, type Reason } from "../../PageError.ts"
 import { Path, Scrolling } from "../../Presentation.ts"
 import type { Ability } from "../document/documentTypes.ts"
 import * as Keys from "../page/keys.ts"
@@ -85,7 +85,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
    * the page can change between them. But a field that loses the cursor by it may complain, and so move what is pressed. Then
    * the pointer goes `after` that, to let go there.
    */
-  const press = (button: keyof typeof pressed, count: number, reached: Effect.Effect<void>, after?: Aimed) => {
+  const press = (button: keyof typeof pressed, count: number, reached: Effect.Effect<void, Reason>, after?: Aimed) => {
     const all = Array.flatMap(Array.range(1, count), (clickCount) => [
       mouse("mousePressed", { button, buttons: pressed[button], clickCount }),
       ...(after === undefined ? [] : [follow(after)]),
@@ -96,7 +96,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
       Effect.all(all, { concurrency: after === undefined ? all.length : 1, discard: true })
     )
   }
-  const drag = Effect.fnUntraced(function*(from: Aimed, to: Aimed, reached: Effect.Effect<void>) {
+  const drag = Effect.fnUntraced(function*(from: Aimed, to: Aimed, reached: Effect.Effect<void, Reason>) {
     yield* goTo(from, "drag")
     yield* reached
     yield* Effect.addFinalizer(() => session.tell("Input.setInterceptDrags", { enabled: false }))
@@ -123,7 +123,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
     yield* mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 })
     if (Option.isNone(box)) return yield* unusable(to.element, "hidden")
   }, Effect.scoped)
-  const scroll = Effect.fnUntraced(function*(by: Point, over: Aimed | undefined, reached: Effect.Effect<void>) {
+  const scroll = Effect.fnUntraced(function*(by: Point, over: Aimed | undefined, reached: Effect.Effect<void, Reason>) {
     if (over !== undefined) {
       const { height, width, x, y } = (yield* place(over, "show")).box
       pointer = { x: x + width / 2, y: y + height / 2 }

@@ -14,7 +14,7 @@ import { Patience } from "../../Page.ts"
 import { NotUsable, PageError, type Reason } from "../../PageError.ts"
 import { Act, type Request, type Target } from "./actTypes.ts"
 import { withoutSecrets } from "./addresses.ts"
-import { isSame, placeOf } from "./approval.ts"
+import { isSame, pinned, placeOf } from "./approval.ts"
 import type { Done } from "./changes.ts"
 import { couldnt } from "./couldnt.ts"
 import { inWords, isPoint } from "./find.ts"
@@ -41,10 +41,10 @@ export interface Doing {
   /** Waits until the tab can be acted on. */
   readonly ready: Effect.Effect<void>
   readonly url: Effect.Effect<string, Reason>
-  /** The one element that is meant, once it is there, or the one that has the cursor. */
-  readonly aim: (target: Target | "cursor") => Effect.Effect<Element, Reason>
-  /** Does an act. `reached` runs right before the page can first notice it. */
-  readonly carryOut: (act: Act, points: Points, reached: Effect.Effect<void>) => Effect.Effect<void, Reason>
+  /** The one element that is meant, once it is there, or the one that has the cursor, where Enter may be pressed. */
+  readonly aim: (target: Target | "cursor" | "enter") => Effect.Effect<Element, Reason>
+  /** Does an act. `reached` runs right before the page can first notice it, and fails if it mustn't be done any more. */
+  readonly carryOut: (act: Act, points: Points, reached: Effect.Effect<void, Reason>) => Effect.Effect<void, Reason>
   readonly did: (done: Done) => void
   readonly tell: Tell
 }
@@ -114,7 +114,7 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
       Press: ({ keys }) =>
         Effect.andThen(
           Keys.chord(keys),
-          Effect.zipWith(aim("cursor"), place, (element, place) =>
+          Effect.zipWith(aim(/Enter$/.test(keys) ? "enter" : "cursor"), place, (element, place) =>
             Act.cases.Press.make({ ...place, element, keys }))
         ),
       Scroll: ({ by, over }) =>
@@ -139,23 +139,23 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
       reachedPage = true
       did({ act, at })
     })
-    const plannedAt = yield* Clock.currentTimeMillis
     const hooks = yield* Hooks
-    /** The act as the page is now. Where it had to pass a guard, it has to be the one that passed. */
-    const anew = plan(request).pipe(
-      Effect.filterOrFail(
-        (now) => Array.isReadonlyArrayEmpty(hooks) || isSame(act, now),
-        (now) => new NotUsable({ target: placeOf(act), because: "changed", by: placeOf(now) })
+    /** Where an act had to pass a guard, what it is done to has to be what passed, whatever the page did since. */
+    const isStillSo = (now: Act) =>
+      Array.isReadonlyArrayEmpty(hooks) || act._tag === "Goto" ? Effect.void : plan(pinned(request, now)).pipe(
+        Effect.catchTag("NotFound", ({ target }) => new NotUsable({ target, because: "moving" })),
+        Effect.filterOrFail(
+          (now) => isSame(act, now),
+          (now) => new NotUsable({ target: placeOf(act), because: "changed", by: placeOf(now) })
+        )
       )
-    )
-    const once = (act: Act) => carryOut(act, pointsOf(request), reached)
+    const once = (now: Act) => carryOut(now, pointsOf(request), Effect.andThen(isStillSo(now), reached))
     const happen = Effect.gen(function*() {
-      const isOld = act._tag !== "Goto" && (yield* Clock.currentTimeMillis) - plannedAt >= 100
       const patience = yield* Patience
-      const again = Effect.flatMap(anew, once).pipe(
+      const again = Effect.flatMap(plan(request), once).pipe(
         Effect.retry({ while: isMoving, schedule: Schedule.during(patience) })
       )
-      yield* Effect.flatMap(isOld ? anew : Effect.succeed(act), once).pipe(Effect.catchIf(isMoving, () => again))
+      yield* once(act).pipe(Effect.catchIf(isMoving, () => again))
     }).pipe(
       Effect.mapError((reason) => {
         if (isMiss(act, reason)) reachedPage = false

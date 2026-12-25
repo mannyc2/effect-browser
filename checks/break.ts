@@ -67,8 +67,28 @@ const breaks: ReadonlyArray<Break> = [
   [
     "an act goes on though what it was for has changed",
     "internal/page/performing.ts",
-    "Array.isReadonlyArrayEmpty(hooks) || isSame(act, now)",
-    "true"
+    "(now) => isSame(act, now),",
+    "() => true,"
+  ],
+  ["a price that is higher is the same one", "internal/page/approval.ts", ` && !/\\d/.test(between)`, ""],
+  [
+    "a guard hears of an icon only",
+    "internal/page/tree.ts",
+    "elementAt(pressedBy(root, path), how)",
+    "elementAt(path, how)"
+  ],
+  ["a guard hears of no form", "internal/document/mirror.ts", "isSender(e) ? { leadsTo: to }", "isSender(e) ? {}"],
+  [
+    "Enter in a field seems to lead nowhere",
+    "internal/page/tree.ts",
+    "isEnter && node.props.enterLeadsTo",
+    "undefined"
+  ],
+  [
+    "a button that is off, or for a dialog, seems to send its form",
+    "internal/document/mirror.ts",
+    "if (/^dialog$/i.test(",
+    "if (/^never$/i.test("
   ],
   ["a price that moves stops an act", "internal/page/approval.ts", "return moves ? words : name", "return name"],
   [

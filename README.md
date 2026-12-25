@@ -132,8 +132,8 @@ const visit = search("effect").pipe(
   // Every open tab, and each new one before its scripts run.
   Browser.onPage(Page.addInitScript((theme) => localStorage.setItem("theme", theme), "dark")),
   // Every act, before it happens. `perform` does it, and `false` or a failure refuses it. An act is data: its `_tag` is
-  // `Click`, `Press`, `Fill` and so on, and `element` has the `role` and `name` of what it is done to, and where a link leads.
-  // If that has changed by the time a slow guard lets it pass, the act fails with `NotUsable`.
+  // `Click`, `Press`, `Fill` and so on, and `element` has the `role` and `name` of what it is done to, and where a link leads or a form goes.
+  // If that has changed right before the press, by the pointer or while a guard took its time, the act fails with `NotUsable`.
   Act.transform((perform, act) => Effect.andThen(Effect.log(Act.format(act)), perform)),
   Act.guard((act) => Effect.succeed(act._tag !== "Click" || act.element.name !== "Buy"))
 )

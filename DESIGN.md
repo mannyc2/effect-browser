@@ -75,9 +75,12 @@ ours. Every public function that does something is a span.
 - **A secret shows nowhere in words:** not in outlines, acts, errors, logs or a test's list of acts. That holds for a `Redacted`,
   for what is written in a field for a password, a card or a code, and for the tokens in an address. A program still has every
   address whole; `Address` leaves the secrets out when it is encoded.
-- **What a guard let pass is what is done.** If it took its time, the act is planned again, and fails if its page, name, place
-  or link has changed. A number in a row may move, as prices do. That guards against accidents, not against a page that means
-  harm, which can do anything when it is clicked.
+- **What a guard let pass is what is done.** Right before the press, with the pointer there already, the page is read once more,
+  and the act fails if its page, name, place or link has changed. A number in a row may move, as prices do, and a row may show
+  buttons of its own under the pointer. That guards against accidents, not against a page that means harm, which can do anything
+  when it is clicked.
+- **A guard hears of the control, whatever was named.** A click at a point, or on the words in a button, is judged as one on the
+  button or link around it, or on the field of a label, with the address where that leads or sends its form.
 - **A walk stops rather than guesses.** An act is done again only to an element of the same role, name and surroundings, on the
   same site, and a secret goes only into a field for one. A number in a row counts as well, since it may be all that tells that
   row from the others. A caller who knows better says so with `Walk.Likeness`, or lets a model go on from there.
