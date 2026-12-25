@@ -27,7 +27,7 @@ export const make = ({ ask, does }: Document, { back, reload, visit }: Visits): 
 
   return Effect.fnUntraced(function*(act, _, reached) {
     /** Input to an element, which it has to be able to take. */
-    const input = (element: Element, can: Ability, run: Effect.Effect<void>) =>
+    const input = (element: Element, can: Ability, run: Effect.Effect<void, Reason>) =>
       canTake(element, can).pipe(Effect.andThen(reached), Effect.andThen(run))
     yield* Act.match(act, {
       Goto: ({ to }) => Effect.andThen(visit(to), reached),
@@ -40,8 +40,11 @@ export const make = ({ ask, does }: Document, { back, reload, visit }: Visits): 
         input(
           element,
           "fill",
-          Effect.map(does("fill", element.ref, written(text)), () => {
-            ask("focus", element.ref, Redacted.isRedacted(text))
+          Effect.flatMap(does("fill", element.ref, written(text)), () => {
+            const isValue = ask("focus", element.ref, Redacted.isRedacted(text)) === "value"
+            const by = isValue ? ask("set", element.ref, written(text)) : undefined
+            if (by === undefined) return Effect.void
+            return Effect.fail(new NotUsable({ target: titled(element.role, element.name), because: "wrong kind", by }))
           })
         ),
       Type: ({ element, text }) => {

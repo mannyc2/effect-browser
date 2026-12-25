@@ -298,6 +298,37 @@ describe("guards", () => {
       assert.deepStrictEqual(yield* TestBrowser.acts, ["go to https://a.example"])
     }).pipe(Effect.provide(site)))
 
+  it.effect("keep an act from what has changed since, and a pause doesn't", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      let times = 0
+      // As a button does that counts down.
+      const counting = Act.transform((perform) =>
+        Effect.gen(function*() {
+          times++
+          const page = yield* Page.Page
+          yield* page.evaluate(`document.querySelector("button").append("!")`)
+          yield* perform
+        })
+      )
+      const click = Page.click(Locator.role("button", { name: /One/ })).pipe(counting)
+      yield* click
+      assert.strictEqual(times, 1)
+      const { message } = yield* Effect.flip(click.pipe(Act.guard(() => Effect.void)))
+      assert.match(message, /changed after a guard judged it, to button "One!!!"/)
+      assert.deepStrictEqual(yield* TestBrowser.acts, ["go to https://a.example", `click "One"`])
+    }).pipe(Effect.provide(site)))
+
+  it.effect("say that an act was done, where what comes after it fails", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      const looking = Act.transform((perform) => Effect.andThen(perform, Effect.asVoid(Page.textOf(Locator.text("Sent")))))
+      const again = Effect.retry({ times: 2, while: (error: PageError.PageError) => error.isRetryable })
+      const { message, reachedPage } = yield* Effect.flip(one.pipe(looking, again))
+      assert.deepStrictEqual([message, reachedPage], [`Couldn't read it: nothing matches text "Sent".`, true])
+      assert.deepStrictEqual(yield* TestBrowser.acts, ["go to https://a.example", `click "One"`])
+    }).pipe(Effect.provideService(Page.Patience, 0), Effect.provide(site)))
+
   const refusing = Act.guard((act) => act._tag === "Click" ? Act.refuse("No clicks.") : Effect.void)
   const agent = (log: (line: string) => void) =>
     Effect.gen(function*() {

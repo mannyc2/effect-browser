@@ -138,16 +138,20 @@ const again = Effect.fnUntraced(function*(was: Act.Act) {
   const isLike = yield* Likeness
   // A secret never goes into a field that isn't for one.
   const isSame = (was: Element, now: Element) => isLike(was, now) && (was.isSecret !== true || now.isSecret === true)
-  const performed = page.perform(yield* requestOf(was, isSame)).pipe(Act.transform((perform, now) => {
-    if (isDone(was, now)) return Effect.void
-    const isThere = was._tag === "Goto" || siteOf(was.url) === siteOf(now.url)
-    // The cursor, or a point, may be on something else.
-    const isMeant = Array.every(
-      Array.zip(elementsOf(was), elementsOf(now)),
-      ([was, now]) => was.role === now.role && isSame(was, now)
-    )
-    return isThere && isMeant ? perform : Act.refuse(`it was for ${placeOf(was)}, and would be for ${placeOf(now)}.`)
-  }))
+  const performed = page.perform(yield* requestOf(was, isSame)).pipe(
+    Act.transform((perform, now) => isDone(was, now) ? Effect.void : perform),
+    Act.guard((now) => {
+      const isThere = was._tag === "Goto" || siteOf(was.url) === siteOf(now.url)
+      // The cursor, or a point, may be on something else.
+      const isMeant = Array.every(
+        Array.zip(elementsOf(was), elementsOf(now)),
+        ([was, now]) => was.role === now.role && isSame(was, now)
+      )
+      return isThere && isMeant
+        ? Effect.void
+        : Act.refuse(`it was for ${placeOf(was)}, and would be for ${placeOf(now)}.`)
+    })
+  )
   yield* was.holding === undefined ? performed : holding(performed, Array.join(was.holding, "+"))
 })
 

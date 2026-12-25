@@ -134,11 +134,27 @@ export const make = (
       const { at, element } = field
       const text = open(written)
       const isHere = yield* onThisPage(element)
+      if (at !== undefined) {
+        // What is no field may pass the cursor on to one, but a button would only be pressed.
+        const because = yield* document.ask("unfit", element.ref, "type")
+        if (because !== undefined) return yield* Mouse.unusable(element, because)
+      }
       yield* goTo(field, "fill", reached)
       yield* press("left", 1)
-      const got = yield* document.ask("focus", element.ref, Redacted.isRedacted(written))
-      if (got === "gone" || got === "other" && at === undefined) return yield* Mouse.unusable(element, "moving")
-      if (got === "value") return yield* document.ask("set", element.ref, text)
+      const focus = document.ask("focus", element.ref, Redacted.isRedacted(written))
+      let got = yield* focus
+      if (got === "wrong kind" && at !== undefined) {
+        // The page may do so a moment later.
+        yield* document.ask("painted")
+        got = yield* focus
+        if (got === "wrong kind") return yield* Mouse.unusable(element, got)
+      }
+      if (got === "value") {
+        const form = yield* document.ask("set", element.ref, text)
+        if (form !== undefined) return yield* Mouse.unusable(element, "wrong kind", form)
+        return
+      }
+      if (got !== "text" && (got !== "other" || at === undefined)) return yield* Mouse.unusable(element, "moving")
       // What is at a point may hold a field that our script can't reach, as a frame of another site does.
       if (got === "other") yield* session.input(Input.dispatchKeyEvent({ type: "rawKeyDown", commands: ["selectAll"] }))
       if (text === "") return yield* document.ask("clear")

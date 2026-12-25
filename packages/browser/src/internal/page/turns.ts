@@ -7,8 +7,11 @@ import type { PageError } from "../../PageError.ts"
 import type { Act } from "./actTypes.ts"
 import type { Tab } from "./pageTypes.ts"
 
-/** What stands around a program's acts, innermost first. */
-export type Hook = (perform: Effect.Effect<void, PageError>, act: Act, page: Tab) => Effect.Effect<void, PageError>
+/** What stands around a program's acts, innermost first. Where one of them `judges` acts, only what it let pass may be done. */
+export interface Hook {
+  readonly judges: boolean
+  readonly around: (perform: Effect.Effect<void, PageError>, act: Act, page: Tab) => Effect.Effect<void, PageError>
+}
 export const Hooks = /*#__PURE__*/ Context.Reference<ReadonlyArray<Hook>>("effect-browser/internal/Hooks", {
   defaultValue: () => []
 })

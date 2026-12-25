@@ -56,7 +56,7 @@ const isMoving = (reason: Reason) => reason._tag === "NotUsable" && reason.becau
 /** Whether an act came to nothing at all, so that the page can't have noticed it. A drag may have begun. */
 const isMiss = (act: Act, reason: Reason) =>
   act._tag !== "Drag" &&
-  (reason._tag === "NotFound" || reason._tag === "NotUsable" && reason.because !== "replaced")
+  (reason._tag === "NotFound" || reason._tag === "NotUsable" && !/replaced|wrong kind/.test(reason.because))
 const pointOf = (target: Target | undefined) => target !== undefined && isPoint(target) ? target : undefined
 const pointsOf = (request: Request): Points => ({
   on: pointOf("on" in request ? request.on : "over" in request ? request.over : undefined),
@@ -145,9 +145,10 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url, urlToL
       did({ act, at })
     })
     const hooks = yield* Hooks
+    const isJudged = Array.some(hooks, ({ judges }) => judges)
     /** Where an act had to pass a guard, what it is done to has to be what passed, whatever the page did since. */
     const isStillSo = (now: Act) =>
-      Array.isReadonlyArrayEmpty(hooks) || act._tag === "Goto" ? Effect.void : plan(pinned(request, now)).pipe(
+      !isJudged || act._tag === "Goto" ? Effect.void : plan(pinned(request, now)).pipe(
         Effect.catchTag("NotFound", ({ target }) => new NotUsable({ target, because: "moving" })),
         Effect.filterOrFail(
           (now) => isSame(act, now),
@@ -171,10 +172,19 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url, urlToL
         return new PageError({ tried: format(act), reason, reachedPage })
       })
     )
+    /** What fails after an act is done, such as a look at what came of it, doesn't undo it. */
+    const asReached = (error: PageError) =>
+      reachedPage && !error.reachedPage
+        ? new PageError({ tried: error.tried, reason: error.reason, reachedPage })
+        : error
     const guarded = Array.reduceRight(
       hooks,
       happen,
-      (perform, hook, i) => Effect.provideService(hook(perform, act, page()), Hooks, Array.drop(hooks, i + 1))
+      (perform, { around }, i) =>
+        around(perform, act, page()).pipe(
+          Effect.mapError(asReached),
+          Effect.provideService(Hooks, Array.drop(hooks, i + 1))
+        )
     )
     const result = yield* Effect.result(guarded)
     // What shows from now on is this act's doing too.

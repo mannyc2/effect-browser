@@ -24,6 +24,7 @@ import * as Locators from "effect/ui/testing/Locator"
 import type { Request, Target } from "./internal/page/actTypes.ts"
 import { withoutSecrets } from "./internal/page/addresses.ts"
 import type { Change } from "./internal/page/changeTypes.ts"
+import { unlessClosed } from "./internal/page/closed.ts"
 import { couldnt } from "./internal/page/couldnt.ts"
 import { ending } from "./internal/page/ending.ts"
 import { isLocator, one } from "./internal/page/find.ts"
@@ -43,10 +44,10 @@ import {
 import { call } from "./internal/page/source.ts"
 import { next } from "./internal/page/streams.ts"
 import { tidy } from "./internal/page/text.ts"
-import { closest, describe } from "./internal/page/tree.ts"
+import { closest, describe, pathTo } from "./internal/page/tree.ts"
 import { Held } from "./internal/page/turns.ts"
 import { text as textIn } from "./Outline.ts"
-import { NotFound, NotUsable, type PageError, PageGone } from "./PageError.ts"
+import { NotFound, NotUsable, PageError, PageGone } from "./PageError.ts"
 
 export { Id, Page, Screenshot } from "./internal/page/pageTypes.ts"
 export type { Tab } from "./internal/page/pageTypes.ts"
@@ -194,7 +195,7 @@ export const holding: {
     }
   )
 )
-/** Scrolls by CSS pixels: the page, or what scrolls under `over`. */
+/** Scrolls by CSS pixels: the page, or what scrolls under `over`. In an app that fills the window, its middle scrolls. */
 export const scroll = /*#__PURE__*/ Effect.fn("effect-browser/Page/scroll")((
   { over, x = 0, y = 0 }: {
     readonly x?: number | undefined
@@ -206,14 +207,30 @@ export const scroll = /*#__PURE__*/ Effect.fn("effect-browser/Page/scroll")((
 export const select = /*#__PURE__*/ Effect.fn("effect-browser/Page/select")(
   (field: Target, ...options: ReadonlyArray<string>) => perform({ _tag: "Select", on: field, options })
 )
-/** Ticks a checkbox, a radio button or a switch, or clears it with `false`. Does nothing where it is so already. */
+/** Fails if a box isn't so once the page has settled. One that has gone is done with, as an item of a list may be. */
+const turned = Effect.fnUntraced(function*(node: Node, on: boolean) {
+  const isOther = Effect.map(outline, ({ root }) =>
+    Option.exists(pathTo(root, node.ref), ([{ props }]) => props.checked !== on))
+  if (!(yield* isOther)) return
+  // A page may ask its server first.
+  yield* settled
+  if (!(yield* isOther)) return
+  const reason = new NotFound({ target: `${describe(node)} that is ${on ? "ticked" : "clear"}`, closest: [] })
+  return yield* new PageError({ tried: "tick it", reason, reachedPage: true })
+})
+/**
+ * Ticks a checkbox, a radio button or a switch, or clears it with `false`, and fails if the page doesn't have it so after
+ * that. Does nothing where it is so already. A radio button is only cleared by ticking another.
+ */
 export const check = /*#__PURE__*/ Effect.fn("effect-browser/Page/check")(function*(field: Target, on = true) {
   const node = yield* located(field, "find")
   const now = node.props.checked
-  if (now === undefined) {
+  if (now === on) return
+  if (now === undefined || !on && /radio/.test(node.role)) {
     return yield* couldnt("tick it")(new NotUsable({ target: describe(node), because: "wrong kind" }))
   }
-  if (now !== on) yield* click(node)
+  yield* click(node)
+  yield* unlessClosed(turned(node, on))
 })
 
 // Reading

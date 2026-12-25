@@ -172,7 +172,10 @@ export const keyboard = (
     fill: (e: Element, text: string): void => {
       clicked = e
       focus(e)
-      put(e, 0, cursorIn(e).text.length, taken(e, text))
+      // The value of any other is set.
+      if (!isInput(e, /^(date|time|datetime-local|month|week|color|range)$/)) {
+        put(e, 0, cursorIn(e).text.length, taken(e, text))
+      }
     },
     /** Writes a whole text at once. */
     type: (text: string): void => {
