@@ -19,7 +19,7 @@ program never names it, and one that needs another puts it in its place.
 | Folder in `packages/browser/src` | What it does                                                                                             |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | the folder itself                | What users see, and nothing else                                                                         |
-| `internal/chrome`                | One tab of a real Chrome over its own protocol: the connection, tabs, input, pictures, requests          |
+| `internal/chrome`                | One tab of a real Chrome over its own protocol: tabs, input, pictures, requests                          |
 | `internal/document`              | Our script in each page: its tree, what covers what, when it is quiet. Sent as source                    |
 | `internal/page`                  | What every kind of browser shares: acts and their guards, turns, outlines in words, changes, keys, rules |
 | `internal/testing`               | One tab over happy-dom, with the same script                                                             |
@@ -27,9 +27,12 @@ program never names it, and one that needs another puts it in its place.
 
 `bun run size` says how large each is.
 
+The protocol itself is a package of its own, [`@effect-browser/cdp`](packages/cdp/README.md), for whoever needs Chrome's own
+commands and nothing else. It knows nothing of this library.
+
 ## What Effect does inside
 
-`Socket` is the connection. `PubSub` and `Stream` carry events, `Deferred` replies. A `Semaphore` with one permit keeps a tab's
+A session of Chrome's is a service, so what sets a tab up runs on the tab at hand. `PubSub` and `Stream` carry events. A `Semaphore` with one permit keeps a tab's
 acts in the order asked, guards included. `SubscriptionRef` holds what a page shows, so a slow reader gets the newest. Effect's
 own locators find elements. `Context.Reference` holds the parts that have a default, `Scope` closes tabs and the browser, and
 `LayerRef` changes a browser under a running program. A request rule answers with an `HttpServerResponse`, as a route of

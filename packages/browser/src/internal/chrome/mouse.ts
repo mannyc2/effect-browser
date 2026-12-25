@@ -1,4 +1,5 @@
 /** The mouse of a tab: it goes to what an act is for, and presses, drags or turns the wheel there. */
+import * as Input from "@effect-browser/cdp/Input"
 import type { Protocol } from "devtools-protocol"
 import * as Array from "effect/Array"
 import * as Duration from "effect/Duration"
@@ -16,8 +17,8 @@ import { PageEvent, type Tab } from "../page/pageTypes.ts"
 import type { Tell } from "../page/performing.ts"
 import { titled } from "../page/text.ts"
 import { Held } from "../page/turns.ts"
-import type { Session } from "./cdp.ts"
 import type { Document } from "./document.ts"
+import type { Session } from "./session.ts"
 
 type MouseEvent = Protocol.Input.DispatchMouseEventRequest
 /** What an act is done to: an element, and a point where that was asked for instead. */
@@ -52,7 +53,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
   const mouse = (type: MouseEvent["type"], more?: Partial<MouseEvent>) =>
     Effect.flatMap(
       Held,
-      (held) => session.send("Input.dispatchMouseEvent", { type, ...pointer, modifiers: Keys.modifiers(held), ...more })
+      (held) => session.send(Input.dispatchMouseEvent({ type, ...pointer, modifiers: Keys.modifiers(held), ...more }))
     )
   const moveTo = (box: Box, more?: Partial<MouseEvent>) =>
     Effect.flatMap(Path, (way) =>
@@ -98,9 +99,9 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
   const drag = Effect.fnUntraced(function*(from: Aimed, to: Aimed, reached: Effect.Effect<void>) {
     yield* goTo(from)
     yield* reached
-    yield* Effect.addFinalizer(() => session.tell("Input.setInterceptDrags", { enabled: false }))
-    yield* session.send("Input.setInterceptDrags", { enabled: true })
-    const caught = yield* Effect.forkScoped(Stream.runHead(session.on("Input.dragIntercepted")), {
+    yield* Effect.addFinalizer(() => session.tell(Input.setInterceptDrags({ enabled: false })))
+    yield* session.send(Input.setInterceptDrags({ enabled: true }))
+    const caught = yield* Effect.forkScoped(Stream.runHead(session.on(Input.dragIntercepted)), {
       startImmediately: true
     })
     yield* mouse("mousePressed", { ...left, clickCount: 1 })
@@ -111,7 +112,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
       const dragged = yield* Effect.timeoutOption(Fiber.join(caught), "50 millis")
       if (Option.isNone(dragged) || Option.isNone(dragged.value)) return
       const { data } = dragged.value.value
-      yield* Effect.forEach(drags, (type) => session.send("Input.dispatchDragEvent", { type, ...pointer, data }), {
+      yield* Effect.forEach(drags, (type) => session.send(Input.dispatchDragEvent({ type, ...pointer, data })), {
         concurrency: 1,
         discard: true
       })

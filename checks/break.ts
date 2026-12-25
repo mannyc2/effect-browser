@@ -106,18 +106,23 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   [
     "a command that answers is only told",
-    "internal/chrome/waiting.ts",
+    "internal/chrome/session.ts",
     "(?!NetworkConditionsByRule)",
     ""
   ],
-  ["cookies are set without waiting", "internal/chrome/waiting.ts", "|Cookie$", ""],
+  ["cookies are set without waiting", "internal/chrome/session.ts", "|Cookie$", ""],
   [
     "live pictures can't be given up",
     "internal/chrome/pictures.ts",
-    `yield* session.send("Page.startScreencast", { ...jpeg, everyNthFrame: 1 })`,
-    `yield* Effect.uninterruptible(session.send("Page.startScreencast", { ...jpeg, everyNthFrame: 1 }))`
+    "yield* send(Page.startScreencast({ ...jpeg, everyNthFrame: 1 }))",
+    "yield* Effect.uninterruptible(send(Page.startScreencast({ ...jpeg, everyNthFrame: 1 })))"
   ],
-  ["a command fails between two pages", "internal/chrome/cdp.ts", "while: isBetweenPages", "while: () => false"],
+  [
+    "a request goes on when Chrome doesn't take its answer",
+    "internal/chrome/requests.ts",
+    `Effect.catchCause(() => Fetch.failRequest({ requestId: event.requestId, errorReason: "Failed" })),`,
+    ""
+  ],
   // Requests
   ["the outermost rule answers first", "internal/page/requests.ts", "of Array.reverse(rules)", "of rules"],
   [

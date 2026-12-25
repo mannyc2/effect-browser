@@ -1,4 +1,5 @@
 /** The browser behind the pages: its tabs, its end, and what goes for every tab of it. */
+import * as Cdp from "@effect-browser/cdp/Cdp"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
@@ -7,12 +8,10 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FiberSet from "effect/FiberSet"
 import { dual } from "effect/Function"
-import * as HttpClient from "effect/http/HttpClient"
-import * as HttpClientResponse from "effect/http/HttpClientResponse"
+import type * as HttpClient from "effect/http/HttpClient"
 import * as HttpServerError from "effect/http/HttpServerError"
 import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
-import * as Url from "effect/http/Url"
 import * as Layer from "effect/Layer"
 import * as LayerRef from "effect/LayerRef"
 import * as Option from "effect/Option"
@@ -53,7 +52,7 @@ export type Provider<E = never, R = never> = Layer.Layer<Socket.Socket, E, R>
 
 const isLost = /*#__PURE__*/ Schema.is(BrowserLost)
 const asLost = (cause: unknown): BrowserLost => isLost(cause) ? cause : new BrowserLost({ cause })
-/** The Chrome behind the socket at hand, on this page of it. */
+/** The Chrome whose session is at hand, on this page of it. */
 const connected = (first: (browser: Browser["Service"]) => Effect.Effect<Tab, PageError, Scope.Scope>) =>
   Layer.effectContext(
     Effect.gen(function*() {
@@ -61,18 +60,16 @@ const connected = (first: (browser: Browser["Service"]) => Effect.Effect<Tab, Pa
       return Context.make(Browser, browser).pipe(Context.add(Page, yield* first(browser)))
     }).pipe(Effect.mapError(asLost))
   )
+const failed = ({ cause }: Cdp.SessionEnded) => Layer.effectContext(Effect.fail(new BrowserLost({ cause })))
 
 /** The Chrome that a provider gives, and its first page: `Browser.layer.pipe(Layer.provide(provider))`. */
 export const layer: Layer.Layer<Browser | Page, BrowserLost, Socket.Socket> = /*#__PURE__*/ Layer.fresh(
   // Effect shares a layer by reference, so inside a program on one provider, another one would get its browser.
   /*#__PURE__*/ connected(({ newPage, pages }) =>
     Effect.flatMap(pages, ([first]) => first === undefined ? newPage : Effect.succeed(first))
-  )
+  ).pipe(/*#__PURE__*/ Layer.provide(Cdp.layer), /*#__PURE__*/ Layer.catchTag("SessionEnded", failed))
 )
 
-const decodeVersion = /*#__PURE__*/ HttpClientResponse.schemaBodyJson(
-  /*#__PURE__*/ Schema.Struct({ webSocketDebuggerUrl: Schema.String })
-)
 /**
  * A Chrome that runs already, and a new tab in it. Its address is `"http://127.0.0.1:9222"` if it was started with
  * `--remote-debugging-port=9222`, or the `wss://` one that a service gives. The layer closes its tab, not the browser.
@@ -80,20 +77,14 @@ const decodeVersion = /*#__PURE__*/ HttpClientResponse.schemaBodyJson(
 export const layerUrl = (
   url: string | Redacted.Redacted
 ): Layer.Layer<Browser | Page, BrowserLost, HttpClient.HttpClient> =>
-  Layer.unwrap(
-    Effect.gen(function*() {
-      const address = yield* Effect.fromResult(Url.fromString(Redacted.isRedacted(url) ? Redacted.value(url) : url))
-      const version = Effect.fromResult(Url.fromString("/json/version", address)).pipe(
-        Effect.flatMap(HttpClient.get),
-        Effect.flatMap(decodeVersion),
-        Effect.map(({ webSocketDebuggerUrl }) => webSocketDebuggerUrl)
-      )
-      const socket = Socket.layerWebSocket(String.startsWith(address.protocol, "ws") ? address.href : yield* version)
-      return connected(({ newPage }) => newPage).pipe(
-        Layer.provide(socket),
-        Layer.provide(Socket.layerWebSocketConstructorGlobal)
-      )
-    }).pipe(Effect.mapError(asLost))
+  connected(({ newPage }) => newPage).pipe(
+    Layer.provide(
+      String.startsWith(Redacted.isRedacted(url) ? Redacted.value(url) : url, "ws")
+        ? Cdp.layerWebSocket(url)
+        : Cdp.layerHttp(url)
+    ),
+    Layer.provide(Socket.layerWebSocketConstructorGlobal),
+    Layer.catchTag("SessionEnded", failed)
   )
 
 const onBrowser = <A, E, R>(f: (browser: Browser["Service"]) => Effect.Effect<A, E, R>) => Effect.flatMap(Browser, f)

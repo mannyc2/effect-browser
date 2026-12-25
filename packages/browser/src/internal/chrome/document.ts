@@ -1,4 +1,8 @@
 /** The document that a tab shows: whether it has loaded, what it shows, and our script in it. */
+import * as Cdp from "@effect-browser/cdp/Cdp"
+import * as Network from "@effect-browser/cdp/Network"
+import * as Page from "@effect-browser/cdp/Page"
+import * as Runtime from "@effect-browser/cdp/Runtime"
 import type { Protocol } from "devtools-protocol"
 import * as Array from "effect/Array"
 import * as Clock from "effect/Clock"
@@ -15,7 +19,7 @@ import type { Outline, Point } from "../page/outlineTypes.ts"
 import { next } from "../page/streams.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
-import type { Failure, Session } from "./cdp.ts"
+import { type Failure, here } from "./session.ts"
 
 interface State {
   /** Where our script runs in the document of the moment, once there is one. */
@@ -60,9 +64,9 @@ const patience = 2000
 
 /** Follows the document of a tab. A new tab may answer nothing yet, so this doesn't wait for answers. */
 export const follow: (
-  session: Session,
   targetId: string
-) => Effect.Effect<Document, never, Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(function*(session, targetId) {
+) => Effect.Effect<Document, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(function*(targetId) {
+  const { ended, send } = yield* here
   const state = yield* SubscriptionRef.make<State>({
     world: undefined,
     leaving: false,
@@ -82,65 +86,59 @@ export const follow: (
       Stream.map(pick),
       Stream.filter(Predicate.isNotUndefined),
       next,
-      Effect.raceFirst(session.ended)
+      Effect.raceFirst(ended)
     )
   const navigated = ({ navigations }: State) => ({ leaving: false, navigations: navigations + 1 })
 
-  yield* session.listen(
-    "Runtime.executionContextCreated",
+  yield* Cdp.listen(
+    Runtime.executionContextCreated,
     ({ context }) =>
       context.name === Script.name
         ? updateFor(context.auxData?.frameId, ({ changed }) => ({ world: context.uniqueId, changed: changed + 1 }))
         : Effect.void
   )
-  yield* session.listen("Runtime.executionContextsCleared", () => update(() => ({ world: undefined })))
-  yield* session.listen(
-    "Runtime.bindingCalled",
+  yield* Cdp.listen(Runtime.executionContextsCleared, () => update(() => ({ world: undefined })))
+  yield* Cdp.listen(
+    Runtime.bindingCalled,
     ({ name }) => name === notice ? update(({ changed }) => ({ changed: changed + 1 })) : Effect.void
   )
-  yield* session.listen(
-    "Page.frameRequestedNavigation",
+  yield* Cdp.listen(
+    Page.frameRequestedNavigation,
     ({ disposition, frameId }) =>
       disposition === "currentTab" ? updateFor(frameId, () => ({ leaving: true, loading: true })) : Effect.void
   )
-  yield* session.listen("Page.frameStartedLoading", ({ frameId }) => updateFor(frameId, () => ({ loading: true })))
-  yield* session.listen(
-    "Page.frameStoppedLoading",
+  yield* Cdp.listen(Page.frameStartedLoading, ({ frameId }) => updateFor(frameId, () => ({ loading: true })))
+  yield* Cdp.listen(
+    Page.frameStoppedLoading,
     ({ frameId }) => updateFor(frameId, () => ({ leaving: false, loading: false }))
   )
-  yield* session.listen("Page.frameNavigated", ({ frame }) => updateFor(frame.id, navigated))
-  yield* session.listen(
-    "Page.navigatedWithinDocument",
+  yield* Cdp.listen(Page.frameNavigated, ({ frame }) => updateFor(frame.id, navigated))
+  yield* Cdp.listen(
+    Page.navigatedWithinDocument,
     ({ frameId }) => updateFor(frameId, (now) => ({ ...navigated(now), changed: now.changed + 1 }))
   )
-  yield* session.listen(
-    "Network.requestWillBeSent",
+  yield* Cdp.listen(
+    Network.requestWillBeSent,
     ({ requestId, type = "Other" }) =>
       Effect.map(Clock.currentTimeMillis, (now) => {
         if (awaited.has(type)) underWay.set(requestId, now)
       })
   )
   const over = ({ requestId }: { readonly requestId: string }) => Effect.sync(() => underWay.delete(requestId))
-  yield* session.listen("Network.loadingFinished", over)
-  yield* session.listen("Network.loadingFailed", over)
+  yield* Cdp.listen(Network.loadingFinished, over)
+  yield* Cdp.listen(Network.loadingFailed, over)
 
-  yield* session.tell("Page.enable")
-  yield* session.tell("Runtime.addBinding", { name: notice, executionContextName: Script.name })
-  yield* session.tell("Runtime.enable")
-  yield* session.tell("Network.enable")
-  yield* session.tell("Page.addScriptToEvaluateOnNewDocument", {
-    source: Script.source(notice),
-    worldName: Script.name,
-    runImmediately: true
-  })
+  yield* Cdp.tell(Page.enable())
+  yield* Cdp.tell(Runtime.addBinding({ name: notice, executionContextName: Script.name }))
+  yield* Cdp.tell(Runtime.enable())
+  yield* Cdp.tell(Network.enable())
+  const script = { source: Script.source(notice), worldName: Script.name, runImmediately: true }
+  yield* Cdp.tell(Page.addScriptToEvaluateOnNewDocument(script))
 
   const evaluate = Effect.fnUntraced(function*(request: Protocol.Runtime.EvaluateRequest) {
-    const { exceptionDetails, result } = yield* session.send("Runtime.evaluate", {
-      awaitPromise: true,
-      returnByValue: true,
-      userGesture: true,
-      ...request
-    })
+    const { exceptionDetails, result } = yield* send(
+      Runtime.evaluate({ awaitPromise: true, returnByValue: true, userGesture: true, ...request })
+    )
     if (exceptionDetails === undefined) return trusted<unknown>(result.value)
     return yield* new ScriptThrew({ message: exceptionDetails.exception?.description ?? exceptionDetails.text })
   })
@@ -185,7 +183,7 @@ export const follow: (
       Stream.changes,
       Stream.buffer({ capacity: 1, strategy: "sliding" }),
       Stream.mapEffect(() => read),
-      Stream.interruptWhen(session.ended)
+      Stream.interruptWhen(ended)
     ),
     at: ({ x, y }) => ask("at", x, y, lastRef),
     focused: Effect.suspend(() => ask("focused", lastRef)),

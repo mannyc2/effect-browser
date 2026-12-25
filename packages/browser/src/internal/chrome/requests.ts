@@ -1,4 +1,6 @@
 /** Answers the pages' requests in place of the network, for every tab, frame and worker, and every hop of a redirect. */
+import * as Cdp from "@effect-browser/cdp/Cdp"
+import * as Fetch from "@effect-browser/cdp/Fetch"
 import type { Protocol } from "devtools-protocol"
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
@@ -8,10 +10,8 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Url from "effect/http/Url"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
-import type * as Scope from "effect/Scope"
-import type { Browser } from "../page/pageTypes.ts"
 import { block, make as makeRules, pass } from "../page/requests.ts"
-import type { Failure, Session } from "./cdp.ts"
+import { here } from "./session.ts"
 
 type Paused = Protocol.Fetch.RequestPausedEvent
 
@@ -47,36 +47,38 @@ const permission = ({ request }: Paused): Option.Option<HttpServerResponse.HttpS
     }))
 }
 
-/** The rules of a running Chrome. */
-export const make: (browser: Session) => Effect.Effect<Browser["Service"]["onRequest"], never, Scope.Scope> =
-  /*#__PURE__*/ Effect.fnUntraced(function*(browser: Session) {
-    const scope = yield* Effect.scope
-    // Without rules nothing matches. `Fetch.disable` would lose a request that is about to be told of: it never goes on.
-    const rules = makeRules((patterns) => Effect.ignore(browser.send("Fetch.enable", { patterns: [...patterns] })))
-    const fulfill = Effect.fnUntraced(function*(event: Paused, response: HttpServerResponse.HttpServerResponse) {
-      const web = HttpServerResponse.toWeb(allowing(response, event))
-      const body = yield* Effect.promise(() => web.arrayBuffer())
-      return yield* browser.send("Fetch.fulfillRequest", {
-        requestId: event.requestId,
-        responseCode: web.status,
-        responseHeaders: Array.map(Array.fromIterable(web.headers), ([name, value]) => ({ name, value })),
-        body: Base64.encode(new Uint8Array(body))
-      })
+/** The rules of a running Chrome, on its own session. */
+export const make = /*#__PURE__*/ Effect.gen(function*() {
+  const { send } = yield* here
+  const rules = makeRules((pattern) => Effect.ignore(send(Fetch.enable({ patterns: [pattern] }))))
+  const fulfill = Effect.fnUntraced(function*(event: Paused, response: HttpServerResponse.HttpServerResponse) {
+    const web = HttpServerResponse.toWeb(allowing(response, event))
+    const body = yield* Effect.promise(() => web.arrayBuffer())
+    return yield* Fetch.fulfillRequest({
+      requestId: event.requestId,
+      responseCode: web.status,
+      responseHeaders: Array.map(Array.fromIterable(web.headers), ([name, value]) => ({ name, value })),
+      body: Base64.encode(new Uint8Array(body))
     })
-    const decide = Effect.fnUntraced(function*(event: Paused): Effect.fn.Return<unknown, Failure, Scope.Scope> {
-      const { requestId, resourceType } = event
-      const answer = yield* Option.match(permission(event), {
-        onNone: () => rules.answerTo(event),
-        onSome: Effect.succeed
-      })
-      if (answer === pass) return yield* browser.send("Fetch.continueRequest", { requestId })
-      if (answer !== block) return yield* fulfill(event, answer)
-      // "Aborted" leaves a page where it is. Any other reason takes it to an error page of Chrome's.
-      const errorReason = resourceType === "Document" ? "Aborted" : "BlockedByClient"
-      return yield* browser.send("Fetch.failRequest", { requestId, errorReason })
-    })
-    // The scope of an answer ends once the page has it, as its body may still be read from what is open there.
-    const answer = (event: Paused) => Effect.ignore(Effect.scoped(decide(event)))
-    yield* browser.listen("Fetch.requestPaused", (event) => Effect.forkIn(answer(event), scope))
-    return rules.add
   })
+  const decide = Effect.fnUntraced(function*(event: Paused) {
+    const { requestId, resourceType } = event
+    const answer = yield* Option.match(permission(event), {
+      onNone: () => rules.answerTo(event),
+      onSome: Effect.succeed
+    })
+    if (answer === pass) return
+    if (answer !== block) return yield* fulfill(event, answer)
+    // "Aborted" leaves a page where it is. Any other reason takes it to an error page of Chrome's.
+    const errorReason = resourceType === "Document" ? "Aborted" : "BlockedByClient"
+    return yield* Fetch.failRequest({ requestId, errorReason })
+  })
+  // The scope of an answer ends once the page has it, as its body may still be read from what is open there.
+  // A request whose answer goes wrong is blocked, as it would go on to the network otherwise.
+  yield* Cdp.answer(Fetch.requestPaused, (event) =>
+    decide(event).pipe(
+      Effect.catchCause(() => Fetch.failRequest({ requestId: event.requestId, errorReason: "Failed" })),
+      Effect.ignore
+    ))
+  return rules.add
+})

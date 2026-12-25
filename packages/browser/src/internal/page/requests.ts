@@ -9,6 +9,7 @@ import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import type * as Scope from "effect/Scope"
 import * as String from "effect/String"
+import { during } from "./during.ts"
 import type { Browser, RequestPattern } from "./pageTypes.ts"
 
 /** The two answers that aren't responses of their own. */
@@ -65,16 +66,13 @@ export interface Rules {
   readonly add: OnRequest
   readonly answerTo: (asked: Asked) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, Scope.Scope>
 }
-export const make = (changed: (patterns: ReadonlyArray<Pattern>) => Effect.Effect<unknown>): Rules => {
+/** `asks` has a browser ask about the requests of a pattern, until the scope closes. */
+export const make = (asks: (pattern: Pattern) => Effect.Effect<void, never, Scope.Scope>): Rules => {
   const rules = new Set<Rule>()
-  const tell = Effect.suspend(() => changed(Array.map(Array.fromIterable(rules), ({ pattern }) => pattern)))
   return {
-    add: (which, answer): Effect.Effect<void, never, Scope.Scope> => {
+    add: (which, answer) => {
       const rule = toRule(which, answer)
-      return Effect.asVoid(Effect.acquireRelease(
-        Effect.andThen(Effect.sync(() => rules.add(rule)), tell),
-        () => Effect.andThen(Effect.sync(() => rules.delete(rule)), tell)
-      ))
+      return Effect.andThen(during(rules, rule), asks(rule.pattern))
     },
     answerTo: Effect.fnUntraced(function*(asked) {
       for (const { answer, fits } of Array.reverse(rules)) {
