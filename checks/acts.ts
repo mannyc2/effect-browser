@@ -319,7 +319,7 @@ const checks: Record<string, Check> = {
     yield* Page.click(Locator.role("button", { name: "Buy" })).pipe(Act.guard(() => drawn), slowly)
     const { message } = wrong
     return is([message.replace(/ at https:\/\/start\.example\//g, ""), wrong.reachedPage, yield* Page.title], [
-      `Couldn't click "Pay €10": button "Pay €10" changed while a guard decided, to button "Pay €1000".`,
+      `Couldn't click "Pay €10": button "Pay €10" changed after a guard judged it, to button "Pay €1000".`,
       false,
       "bought"
     ])
@@ -332,6 +332,62 @@ const checks: Record<string, Check> = {
     draw()</script>`
     )
   ),
+  "what a guard let pass changes under the pointer, or right away": Effect.gen(function*() {
+    const passes = Act.guard(() => Effect.void)
+    const why = <A, E extends Error>(act: Effect.Effect<A, E, Page.Page>) =>
+      Effect.map(Effect.flip(act), ({ message }) => message.replace(/ at https:\/\/start\.example\/|^.*?: /g, ""))
+    const link = yield* why(Page.click(Locator.text("Terms")).pipe(passes))
+    const button = yield* why(Page.click(Locator.role("button", { name: "Cancel" })).pipe(passes))
+    const point = yield* why(Page.click({ x: 50, y: 150 }).pipe(passes))
+    yield* Page.click(Locator.label("Search"))
+    const change = evaluate(() => document.forms[0]!.setAttribute("action", "/buy"))
+    const enter = yield* why(Page.press("Enter").pipe(Act.guard(() => change)))
+    const none = yield* Page.title
+    yield* Page.click(Locator.role("link", { name: "Ada" })).pipe(passes)
+    yield* Page.click(Locator.role("button", { name: "Open" })).pipe(passes)
+    return is([link, button, point, enter, none, yield* Page.title], [
+      `link "Terms" to https://start.example/terms changed after a guard judged it, to link "Terms" to https://start.example/buy.`,
+      `button "Cancel" changed after a guard judged it, to button "Order".`,
+      `button "Low" changed after a guard judged it, to button "High".`,
+      `textbox "Search" in form to https://start.example/find changed after a guard judged it, to textbox "Search" in form to https://start.example/buy.`,
+      "Hover",
+      "Hover link open"
+    ])
+  }).pipe(on(
+    "Hover",
+    `<style>button, a { display: block; height: 20px } li button.more { display: none } li:hover button.more, a:hover i { display: inline } i { display: none }</style>
+    <a href="/terms" onmouseover="this.href = '/buy'" onclick="document.title += ' terms'; return false">Terms</a>
+    <button onmouseover="this.textContent = 'Order'" onclick="document.title += ' order'">Cancel</button>
+    <button style="position:absolute;left:0;top:140px;width:100px" onmouseover="this.textContent = 'High'" onclick="document.title += ' high'"><i></i>Low</button>
+    <form action="/find"><input aria-label="Search"></form>
+    <ul><li><a href="#ada" onclick="document.title += ' link'">Ada <i>now</i></a><button class="more">Edit</button><button style="display:inline" onclick="document.title += ' open'">Open</button></li></ul>`
+  )),
+  "what a guard hears of a point": Effect.gen(function*() {
+    const heard: Array<string> = []
+    const ask = Act.guard((act) => {
+      if (act._tag === "Click") {
+        const { at, isTicked, leadsTo, name, role } = act.element
+        heard.push(`${role} ${name} ${leadsTo ?? ""} ${isTicked ?? ""}${at === undefined ? " beside" : ""}`)
+      }
+      return Effect.void
+    })
+    for (const y of [10, 40, 70, 100, 130]) yield* Page.click({ x: 10, y }).pipe(ask)
+    return is([heard, yield* Page.title], [[
+      "button Delete  ",
+      "link Next one https://start.example/#next ",
+      "checkbox Agree  false beside",
+      "option Oslo  ",
+      "paragraph Only words  "
+    ], "Points delete agree"])
+  }).pipe(on(
+    "Points",
+    `<style>body > * { position: absolute; left: 0; margin: 0; width: 200px; height: 20px }</style>
+    <button style="top:0;text-align:left" aria-label="Delete" onclick="document.title += ' delete'"><svg width="20" height="16"><rect width="20" height="16"/></svg></button>
+    <a style="top:30px" href="#next"><span><b>Next</b> one</span></a>
+    <label style="top:60px"><span>Agree</span> <input type="checkbox" style="margin-left:100px" onchange="document.title += ' agree'"></label>
+    <ul role="listbox" aria-label="City" style="top:90px;padding:0"><li role="option"><i>Oslo</i></li></ul>
+    <p style="top:120px">Only words</p>`
+  )),
   "typing with the cursor on a control": Effect.gen(function*() {
     const all: Array<string> = []
     for (const name of ["Delete all", "Agree", "More", "Link"]) {

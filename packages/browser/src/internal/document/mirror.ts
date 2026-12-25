@@ -63,6 +63,29 @@ export const mirror = (
     return isEditor(e) ? holding(e, textIn(e)) : {}
   }
 
+  const addressOf = (e: Element, written: string): string =>
+    URL.canParse(written, e.baseURI) ? new URL(written, e.baseURI).href : written
+  const isSender = (e: Element): e is HTMLButtonElement | HTMLInputElement =>
+    isInput(e, /^(submit|image)$/) || is(e, "button") && e.type === "submit"
+  /** Where the form of a button or a field is sent: by that button, or by Enter in the field, which presses the first one. */
+  const sentTo = (e: HTMLButtonElement | HTMLInputElement): string | undefined => {
+    const { form } = e
+    if (!form) return undefined
+    const all = [...form.elements]
+    const by = isSender(e) ? e : all.find(isSender)
+    // Without a button, Enter sends no form that has several fields to write in.
+    const isWritten = (e: Element) => isInput(e, /^(text|search|tel|url|email|password|number|date.*|time|month|week)$/)
+    if (by ? by.disabled : all.filter(isWritten).length > 1) return undefined
+    if (/^dialog$/i.test(by?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "")) return undefined
+    return addressOf(e, by?.getAttribute("formaction") || form.getAttribute("action") || e.ownerDocument.URL)
+  }
+  const leadOf = (e: Element): Mirrored["props"] => {
+    if (is(e, "a", "area") && e.hasAttribute("href")) return { leadsTo: addressOf(e, e.getAttribute("href") ?? "") }
+    const to = isSender(e) || isInput(e, /^(?!button|reset|file|hidden)/) ? sentTo(e) : undefined
+    if (to === undefined) return {}
+    return isSender(e) ? { leadsTo: to } : { enterLeadsTo: to }
+  }
+
   /** How an element stands among what is beside it: in the line, on lines of its own, or in a cell. */
   const placed = (self: Mirrored, display: string): ReadonlyArray<Child> => {
     if (display === "table-cell") return [self, { text: "\t" }]
@@ -91,8 +114,9 @@ export const mirror = (
       box.x + box.width > 0 && box.y + box.height > 0
     // A document without styles, as in a test, says nothing of a cell.
     const display = style.display || (is(node, "td", "th") ? "table-cell" : "")
+    const props = { ...propsOf(node), ...leadOf(node) }
     return placed(
-      { tag: node.localName, ref: refOf(node), attrs: attrsOf(node), props: propsOf(node), box, inView, children },
+      { tag: node.localName, ref: refOf(node), attrs: attrsOf(node), props, box, inView, children },
       display
     )
   }
