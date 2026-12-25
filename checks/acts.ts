@@ -34,7 +34,7 @@ const on =
   <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.andThen(Page.goto(start), program).pipe(pages({ "start.example/": html(title, body), ...more }))
 const evaluate = <A>(run: () => A) => Page.evaluate(Schema.Any, run) as Effect.Effect<Awaited<A>, unknown, Page.Page>
-/** A connection that stalls for 30 ms before each release. */
+/** A connection that stalls for 30 ms before each press and each release. */
 const stalling = Layer.effect(
   Socket.Socket,
   Effect.gen(function*() {
@@ -44,7 +44,8 @@ const stalling = Layer.effect(
       reader,
       writer: Effect.map(writer, ({ write, writeAll }) => ({
         writeAll,
-        write: (chunk) => turn.withPermit(Effect.delay(write(chunk), String(chunk).includes("mouseReleased") ? 30 : 0))
+        write: (chunk) =>
+          turn.withPermit(Effect.delay(write(chunk), /mouse(Pressed|Released)/.test(String(chunk)) ? 30 : 0))
       }))
     })
   })
@@ -532,6 +533,36 @@ const checks: Record<string, Check> = {
         )
       }
     )
+  ),
+  "what comes later in a window of the same site, and in a frame that was touched before it loaded": Effect.gen(
+    function*() {
+      const later = Effect.gen(function*() {
+        yield* Page.fill(Locator.label("Name"), "Ada")
+        yield* Page.click(Locator.text("Later"))
+        return yield* Page.textOf(Locator.text(/^It came/))
+      })
+      const inWindow = yield* Effect.provide(later, Page.layerOpenedBy(Page.click(Locator.text("Open"))))
+      return is([inWindow, yield* later], ["It came, Ada", "It came, Ada"])
+    }
+  ).pipe(on(
+    "",
+    `<button onclick="window.open('/inner')">Open</button><iframe src="/inner"></iframe><script>document.querySelector("iframe").contentWindow.touched = 1</script>`,
+    {
+      "start.example/inner": html(
+        "Inner",
+        `<label>Name <input></label><button>Later</button><p>-</p><script>document.querySelector("button").onclick = () => setTimeout(() => { document.querySelector("p").textContent = "It came, " + document.querySelector("input").value }, 900)</script>`
+      )
+    }
+  )),
+  "what a frame shows before it has loaded": Effect.gen(function*() {
+    yield* Page.waitFor(Locator.text("Shown")).pipe(Effect.timeout("3 seconds"))
+    return is(true, true)
+  }).pipe(
+    Browser.onRequest(`${start}slow.png`, Effect.delay(Effect.succeed(HttpServerResponse.empty()), "5 seconds")),
+    on("", `<iframe src="/first"></iframe>`, {
+      "start.example/first": html("First", `<script>setTimeout(() => { location.href = "/next" }, 1200)</script>`),
+      "start.example/next": html("Next", `<p>Shown</p><img src="/slow.png">`)
+    })
   ),
   "an old page of frames": Effect.gen(function*() {
     yield* Page.goto(start)

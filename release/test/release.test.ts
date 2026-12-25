@@ -24,7 +24,8 @@ const [browser, chromium] = packages
 interface World {
   /** Whether the owner ticks the box that has npm ask nothing for five minutes. */
   readonly ticks: boolean
-  readonly ciPassed: boolean
+  /** How CI ends, which still runs when the release first looks. Without it, nobody has pushed the commit. */
+  readonly ci?: "success" | "failure"
   /** Whether the owner is there for the first page, the second and so on, counted through all runs. */
   readonly present: (page: number) => boolean
 }
@@ -85,6 +86,7 @@ const outside = (world: World) => {
   }
 
   let runs = 0
+  let ciLooks = 0
   let commit = ""
   const github = (method: string, path: string, query: URLSearchParams, body: string) => {
     const run = (status: string) => ({
@@ -103,11 +105,13 @@ const outside = (world: World) => {
       case "POST environments/npm/deployment-branch-policies":
         return [200, JSON.parse(body)]
       case "GET actions/workflows/ci.yml/runs":
-        return [200, { total_count: 1, workflow_runs: world.ciPassed ? [run("completed")] : [] }]
+        return [200, { total_count: 1, workflow_runs: world.ci ? [{ ...run("in_progress"), id: 5 }] : [] }]
+      case "GET actions/runs/5":
+        return [200, ciLooks++ < 3 ? run("in_progress") : { ...run("completed"), conclusion: world.ci }]
       case "GET actions/workflows/release.yml/runs":
         return [200, { total_count: 0, workflow_runs: runs === 0 ? [] : [run("completed")] }]
       case "POST actions/workflows/release.yml/dispatches":
-        happened.push("GitHub builds main")
+        happened.push(ciLooks > 3 ? "GitHub builds main" : "GitHub builds main before CI has passed")
         return [200, { workflow_run_id: 7, run_url: "", html_url: "" }]
       case "GET actions/runs/7":
         if (runs++ === 0) return [200, run("in_progress")]
@@ -170,7 +174,7 @@ const confirm = "The owner sees /auth/cli/confirm"
 
 it.effect("asks the owner twice, and has both packages out in order", () =>
   Effect.gen(function*() {
-    const { release } = outside({ ticks: true, ciPassed: true, present: () => true })
+    const { release } = outside({ ticks: true, ci: "success", present: () => true })
     const first = yield* release
     assert.strictEqual(first.failure, undefined)
     assert.deepStrictEqual(first.happened, [
@@ -187,14 +191,14 @@ it.effect("asks the owner twice, and has both packages out in order", () =>
 
 it.effect("does nothing once the versions are out", () =>
   Effect.gen(function*() {
-    const { release } = outside({ ticks: true, ciPassed: true, present: () => true })
+    const { release } = outside({ ticks: true, ci: "success", present: () => true })
     yield* release
     assert.deepStrictEqual(yield* release, { happened: [], failure: undefined })
   }))
 
 it.effect("opens one page at a time for an owner who wants to be asked each time", () =>
   Effect.gen(function*() {
-    const { release } = outside({ ticks: false, ciPassed: true, present: () => true })
+    const { release } = outside({ ticks: false, ci: "success", present: () => true })
     const { happened, failure } = yield* release
     assert.strictEqual(failure, undefined)
     const asked = happened.map((what) =>
@@ -208,7 +212,7 @@ it.effect("opens one page at a time for an owner who wants to be asked each time
 
 it.effect("goes on where it stopped when the owner went away", () =>
   Effect.gen(function*() {
-    const { release } = outside({ ticks: false, ciPassed: true, present: (page) => page !== 5 })
+    const { release } = outside({ ticks: false, ci: "success", present: (page) => page !== 5 })
     const first = yield* release
     assert.include(first.failure, "Nobody used npm's page")
     assert.deepStrictEqual(first.happened.slice(-2), [`npm publishes ${browser?.name}@${browser?.version}`, confirm])
@@ -223,10 +227,12 @@ it.effect("goes on where it stopped when the owner went away", () =>
     })
   }))
 
-it.effect("hands nothing to npm before CI has passed", () =>
+it.effect("hands nothing to npm where CI has failed or never ran", () =>
   Effect.gen(function*() {
-    const { release } = outside({ ticks: true, ciPassed: false, present: () => true })
-    const { happened, failure } = yield* release
-    assert.include(failure, "CI hasn't passed on main")
-    assert.notInclude(happened, "GitHub builds main")
+    for (const world of [{ ci: "failure" as const }, {}]) {
+      const { release } = outside({ ticks: true, present: () => true, ...world })
+      const { happened, failure } = yield* release
+      assert.include(failure, "CI hasn't passed on main")
+      assert.deepStrictEqual(happened.filter((what) => what.startsWith("GitHub")), [])
+    }
   }))

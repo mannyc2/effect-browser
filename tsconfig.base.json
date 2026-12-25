@@ -117,7 +117,7 @@
               "**/packages/browser/src/internal/document/parts.ts",
               "**/packages/browser/src/internal/document/mirror.ts",
               "**/packages/browser/src/internal/document/reach.ts",
-              "**/packages/browser/src/internal/document/install.ts",
+              "**/packages/browser/src/internal/document/world.ts",
               "**/packages/browser/src/internal/document/pretend.ts"
             ],
             "options": {

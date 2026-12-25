@@ -40,30 +40,33 @@ interface Versions {
   readonly packages: typeof packages
 }
 
-/** Has GitHub build main and hand the packages to npm. Gives the commit they were built from. */
+/** Has GitHub build main and hand the packages to npm, once CI has passed. Gives the commit they were built from. */
 const Stage = Alchemy.Action(
   "Stage",
   Effect.fn("Stage")(function*(_: Versions & { readonly trusted: ReadonlyArray<string> }) {
     const spawner = yield* ChildProcessSpawner
     const commit = (yield* spawner.string(ChildProcess.make("git", ["rev-parse", "HEAD"]))).trim()
-    const passed = (workflow_id: string) =>
+    const newest = (workflow_id: string, which: { readonly status?: "success" } = {}) =>
       Effect.map(
-        Actions.listWorkflowRuns({ owner, repo, workflow_id, branch: "main", head_sha: commit, status: "success" }),
+        Actions.listWorkflowRuns({ owner, repo, workflow_id, branch: "main", head_sha: commit, ...which }),
         ({ workflow_runs }) => workflow_runs[0]?.id
       )
-    if ((yield* passed("ci.yml")) === undefined) {
+    const ended = (run_id: number) =>
+      Actions.getWorkflowRun({ owner, repo, run_id }).pipe(
+        Effect.repeat({ while: ({ status }) => status !== "completed", schedule: Schedule.spaced("3 seconds") })
+      )
+    const ci = yield* newest("ci.yml")
+    if (ci === undefined || (yield* ended(ci)).conclusion !== "success") {
       return yield* new NotReleased({ message: `CI hasn't passed on main for ${commit}, the commit checked out here.` })
     }
-    const run_id = (yield* passed(workflow)) ?? (yield* Actions.createWorkflowDispatch({
+    const run_id = (yield* newest(workflow, { status: "success" })) ?? (yield* Actions.createWorkflowDispatch({
       owner,
       repo,
       workflow_id: workflow,
       ref: "main",
       return_run_details: true
     })).workflow_run_id
-    const run = yield* Actions.getWorkflowRun({ owner, repo, run_id }).pipe(
-      Effect.repeat({ while: ({ status }) => status !== "completed", schedule: Schedule.spaced("3 seconds") })
-    )
+    const run = yield* ended(run_id)
     if (run.conclusion !== "success") return yield* new NotReleased({ message: `The build failed: ${run.html_url}` })
     if (run.head_sha !== commit) {
       return yield* new NotReleased({ message: `main has moved on from ${commit}. Pull it.` })

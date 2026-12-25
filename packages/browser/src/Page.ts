@@ -345,7 +345,11 @@ export const layerId = (id: Id): Layer.Layer<Page, PageError, Browser> =>
 
 // Chrome's own protocol
 
-/** Runs a function in every document this tab loads from now on, before the document's own scripts. */
+/**
+ * Runs a function in every document this tab loads from now on, before the document's own scripts. In a window that a page
+ * opens for its own site, Chrome runs it before that document is there: what it puts on `globalThis` stays, and what it does
+ * to `document` doesn't.
+ */
 export const addInitScript = /*#__PURE__*/ Effect.fn("effect-browser/Page/addInitScript")(
   <Args extends ReadonlyArray<Schema.Json>>(run: (...args: Args) => unknown, ...args: Args) =>
     onPage((page) => page.addInitScript(call(run, ...args)))
