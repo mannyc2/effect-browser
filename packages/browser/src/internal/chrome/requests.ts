@@ -10,6 +10,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Url from "effect/http/Url"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
+import * as String from "effect/String"
 import { block, make as makeRules, pass } from "../page/requests.ts"
 import { here } from "./session.ts"
 
@@ -62,7 +63,9 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     })
   })
   const decide = Effect.fnUntraced(function*(event: Paused) {
-    const { requestId, resourceType } = event
+    const { request, requestId, resourceType } = event
+    // Extensions that are built into Chrome load their files from this computer. No page asked for them.
+    if (String.startsWith(request.url, "chrome-extension:") && resourceType !== "Document") return
     const answer = yield* Option.match(permission(event), {
       onNone: () => rules.answerTo(event),
       onSome: Effect.succeed

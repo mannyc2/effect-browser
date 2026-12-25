@@ -11,11 +11,15 @@ import * as Requests from "../src/internal/chrome/requests.ts"
 import { block } from "../src/internal/page/requests.ts"
 
 const asked = Effect.map(TestCdp.sent, Array.map(({ method }) => method))
-const paused = (requestId: string): Protocol.Fetch.RequestPausedEvent => ({
+const paused = (
+  requestId: string,
+  url = "https://a.example",
+  resourceType: Protocol.Network.ResourceType = "Document"
+): Protocol.Fetch.RequestPausedEvent => ({
   requestId,
-  request: { url: "https://a.example", method: "GET", headers: {}, initialPriority: "High", referrerPolicy: "origin" },
+  request: { url, method: "GET", headers: {}, initialPriority: "High", referrerPolicy: "origin" },
   frameId: "1",
-  resourceType: "Document"
+  resourceType
 })
 const quiet = Effect.repeat(Effect.yieldNow, { times: 100 })
 
@@ -38,6 +42,16 @@ it.effect("the end of the last rule loses no request that is under way", () =>
       ["Fetch.enable", { patterns: [{ urlPattern: "*" }] }],
       ["Fetch.enable", { patterns: [] }]
     ])
+  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([]))))
+
+it.effect("what Chrome's own extensions load is no page's request, unless a page goes there", () =>
+  Effect.gen(function*() {
+    const add = yield* Requests.make
+    yield* add("*", () => Effect.succeed(block))
+    yield* TestCdp.emit(Fetch.requestPaused, paused("1", "chrome-extension://abc/background.js", "Script"))
+    yield* TestCdp.emit(Fetch.requestPaused, paused("2", "chrome-extension://abc/page.html"))
+    yield* quiet
+    assert.deepStrictEqual(yield* asked, ["Fetch.enable", "Fetch.continueRequest", "Fetch.failRequest"])
   }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([]))))
 
 it.effect("a request whose answer Chrome doesn't take is blocked, and one without a rule goes on", () =>

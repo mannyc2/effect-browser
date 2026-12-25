@@ -156,6 +156,7 @@ const inBrowser: ReadonlyArray<Break> = [
     "if (isMiss(act, reason)) reachedPage = false",
     ""
   ],
+  ["rules answer for Chrome's own extensions", "internal/chrome/requests.ts", `"chrome-extension:"`, `"nothing"`],
   // Changes and presentation
   ["changes don't name their act", "internal/page/changes.ts", "lastAct(), restless", "undefined, restless"],
   [
