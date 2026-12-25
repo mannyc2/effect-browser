@@ -125,13 +125,16 @@ export class Browser extends /*#__PURE__*/ Context.Service<Browser, {
   readonly onPage: (
     setup: (tab: Tab) => Effect.Effect<void, never, Scope.Scope>
   ) => Effect.Effect<void, never, Scope.Scope>
-  /** The same for each request that matches, and what the page gets for it. The answer's own scope ends once it has it. */
+  /**
+   * The same for each request that matches, and what the page gets for it. The answer's own scope ends once it has it. It fails
+   * where the browser can't hold those requests back.
+   */
   readonly onRequest: (
     which: RequestPattern,
     answer: (
       request: HttpServerRequest.HttpServerRequest
     ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, Scope.Scope>
-  ) => Effect.Effect<void, never, Scope.Scope>
+  ) => Effect.Effect<void, PageError, Scope.Scope>
   readonly onDialog: (
     answer: (dialog: Dialog) => Effect.Effect<boolean | string>
   ) => Effect.Effect<void, never, Scope.Scope>

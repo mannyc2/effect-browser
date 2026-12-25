@@ -226,8 +226,8 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a request goes on when Chrome doesn't take its answer",
     "internal/chrome/requests.ts",
-    `Effect.catchCause(() => Fetch.failRequest({ requestId: event.requestId, errorReason: "Failed" })),`,
-    ""
+    "cause), refuse(event))",
+    "cause), Effect.void)"
   ],
   [
     "a page that hasn't drawn yet has no picture",
@@ -296,14 +296,62 @@ const inBrowser: ReadonlyArray<Break> = [
     "false"
   ],
   // Requests
-  ["the outermost rule answers first", "internal/page/requests.ts", "of Array.reverse(rules)", "of rules"],
   [
-    "a rule that fails lets a request go on",
-    "Browser.ts",
-    "cause\n                ),\n                block",
-    "cause\n                ),\n                pass"
+    "the outermost rule answers first",
+    "internal/page/requests.ts",
+    "Array.reverse(rules)",
+    "Array.fromIterable(rules)"
   ],
-  ["a route that isn't there blocks", "Browser.ts", "Cause.hasInterruptsOnly(cause) || isNoRoute(cause)", "false"],
+  ["a rule that fails lets a request go on", "Browser.ts", "Effect.logWarning(why, cause), block", "Effect.void, pass"],
+  ["a route that isn't there blocks", "Browser.ts", "if (isNoRoute(cause)) return pass", ""],
+  [
+    "a request goes on when its rule ends without an answer",
+    "Browser.ts",
+    "if (Cause.hasInterruptsOnly(cause)) return block",
+    "if (Cause.hasInterruptsOnly(cause)) return pass"
+  ],
+  [
+    "a request goes on that Chrome held back for a rule that is over",
+    "internal/page/requests.ts",
+    "if (given === undefined) all = undefined",
+    "if (given === undefined) continue"
+  ],
+  [
+    "a rule stays over for good",
+    "internal/page/requests.ts",
+    "return afterwards(Effect.sync(() => rules.delete(rule)))",
+    "return Effect.void"
+  ],
+  [
+    "rules reach only what opens after the first one",
+    "internal/chrome/requests.ts",
+    "send(Fetch.enable({ patterns: [nowhere] }))",
+    "Effect.void"
+  ],
+  [
+    "rules don't reach the tabs that were open before",
+    "internal/chrome/requests.ts",
+    `if (type !== "page" && type !== "iframe" && type !== "service_worker") return`,
+    "return"
+  ],
+  [
+    "a rule that Chrome refuses goes unnoticed",
+    "internal/chrome/requests.ts",
+    `Effect.mapError(couldnt("hold requests back"))`,
+    "Effect.ignore"
+  ],
+  [
+    "a rule lets a request go on whose site wasn't asked",
+    "internal/chrome/requests.ts",
+    "allowed.add(key)",
+    "allowed.delete(key)"
+  ],
+  [
+    "a picked file looks empty",
+    "internal/page/requests.ts",
+    "if (bytes === undefined) return yield* new NotTold({})",
+    "if (bytes === undefined) return new Uint8Array()"
+  ],
   [
     "a rule's scope closes before its answer is read",
     "internal/testing/tab.ts",

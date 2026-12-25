@@ -117,7 +117,9 @@ import { HttpServerResponse } from "effect/http"
 const visit = search("effect").pipe(
   // The page's `confirm` and `prompt` boxes: `true` for OK, `false` for Cancel, or a prompt's text. Without this, Cancel.
   Browser.onDialog((dialog) => Effect.succeed(dialog.message.startsWith("Leave"))),
-  // Requests whose whole address matches: answer them, `Browser.block` them, or let them go with `Browser.pass`.
+  // Requests whose whole address matches: answer them, `Browser.block` them, or let them go with `Browser.pass`. One that has
+  // no answer when the program ends is blocked. Before some requests to another site, a browser asks that site with an
+  // `OPTIONS`, and a rule is asked about that too. A body with a picked file in it can't be read, as Chrome doesn't tell that.
   Browser.onRequest("*://tracker.example/*", Browser.block),
   Browser.onRequest({ resourceType: "Image" }, Browser.block), // or "Font", "Media", "Script", "Stylesheet"
   // Stay on one site, wherever a link or a script leads. A guard on `goto` alone wouldn't do that.

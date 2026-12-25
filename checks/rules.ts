@@ -1,8 +1,8 @@
 /** Request rules, wherever a request comes from, and what stands around them. */
-import { Effect, Layer, Schedule, Schema, Stream } from "effect"
+import { Deferred, Effect, Layer, Logger, Schedule, Schema, Stream } from "effect"
 import { Browser, Locator, Page } from "effect-browser"
 import { HttpClient, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http"
-import { type Check, html, is, pages, runAll } from "./harness.ts"
+import { another, type Check, html, is, pages, runAll } from "./harness.ts"
 import {
   careful,
   cookies,
@@ -14,6 +14,7 @@ import {
   noSignIns,
   sayYes
 } from "./programs/swaps.ts"
+import { heldBack, opened, senders, serving, share, soon } from "./servers.ts"
 
 const js = (source: string) => HttpServerResponse.text(source, { contentType: "text/javascript" })
 const shown = (pattern: RegExp) =>
@@ -31,6 +32,13 @@ const network = Layer.succeed(
     )
   )
 )
+
+/** Keeps what the log says of blocked requests. A browser logs where it was started, so this goes around its layer. */
+const logging = (lines: Array<string>) =>
+  Logger.layer([Logger.make(({ message }) => {
+    const line = String(Array.isArray(message) ? message[0] : message)
+    if (line.startsWith("Blocked")) lines.push(line)
+  })])
 
 const checks: Record<string, Check> = {
   "workers, frames and tabs": Effect.gen(function*() {
@@ -65,6 +73,155 @@ const checks: Record<string, Check> = {
     }, seen))
     return is(seen.filter((url) => url.startsWith("api")).length, 4)
   }),
+  "a later rule reaches all that is open": Effect.gen(function*() {
+    const { seen, url } = yield* senders
+    yield* opened(url)
+    yield* share
+    const from = yield* heldBack(8)
+    return is([from, seen.filter((path) => path.includes("/from"))], [
+      ["beacon", "frame", "image", "other", "page", "service", "shared", "worker"],
+      []
+    ])
+  }).pipe(Effect.scoped, Effect.provide(another)),
+  "a rule that ends undecided blocks": Effect.gen(function*() {
+    const button = (name: string) =>
+      `<button onclick="fetch('/${name}').then(() => 'went', () => 'blocked').then((how) => {
+        document.querySelector('p').textContent += '${name} ' + how + '. '
+      })">${name}</button>`
+    const { seen, url } = yield* serving({ "/": `<title>Start</title><p></p>${button("ended")}${button("stopped")}` })
+    /** Presses a button with a rule around it that never decides, until that is asked. */
+    const pressing = Effect.fnUntraced(function*(name: string, then: Effect.Effect<void>) {
+      const asked = yield* Deferred.make<void>()
+      const thinks = Effect.andThen(Deferred.succeed(asked, undefined), Effect.never)
+      yield* Page.click(Locator.role("button", { name })).pipe(
+        Effect.andThen(Deferred.await(asked)),
+        Effect.andThen(then),
+        Browser.onRequest(`*/${name}`, thinks),
+        Effect.raceFirst(Effect.andThen(Deferred.await(asked), Effect.sleep("300 millis")))
+      )
+    })
+    yield* Effect.gen(function*() {
+      yield* Page.goto(url)
+      yield* pressing("ended", Effect.void)
+      yield* shown(/ended \w+\./)
+      yield* pressing("stopped", Effect.never)
+      yield* shown(/stopped \w+\./)
+    }).pipe(Browser.onRequest("*", Browser.pass))
+    const said = yield* Page.evaluate(Schema.String, () => document.querySelector("p")!.textContent)
+    return is([said, seen.filter((path) => /ended|stopped/.test(path))], ["ended blocked. stopped blocked. ", []])
+  }).pipe(Effect.scoped, Effect.provide(another)),
+  "another site says itself what it allows": Effect.gen(function*() {
+    const { url } = yield* serving({ "/": "<title>Start</title>" })
+    const api = yield* serving({}, (path) => ({
+      ...path === "/yes" && { "access-control-allow-origin": "*", "access-control-allow-methods": "DELETE" },
+      "access-control-max-age": "0"
+    }))
+    const remove = (path: string) =>
+      Page.evaluate(
+        Schema.String,
+        (url) => fetch(url, { method: "DELETE" }).then((answer) => answer.text(), () => "refused"),
+        api.url + path
+      )
+    const made = HttpServerResponse.text("made up")
+    yield* Page.goto(url)
+    const alone = [yield* remove("/yes"), yield* remove("/no")]
+    const alike = api.seen.splice(0)
+    const passed = yield* Effect.all([remove("/yes"), remove("/no")], { concurrency: 1 }).pipe(
+      Browser.onRequest("*", Browser.pass)
+    )
+    const same = is([passed, api.seen.splice(0)], [alone, alike])
+    const answered = yield* remove("/no").pipe(Browser.onRequest("*/no", made))
+    // It says yes in place of the site, and then has the request go there.
+    const half = yield* remove("/no").pipe(
+      Browser.onRequest("*/no", ({ method }) => method === "OPTIONS" ? Effect.succeed(made) : Browser.pass)
+    )
+    return same ?? is([alone, alike, answered, half, api.seen], [
+      ["7", "refused"],
+      ["OPTIONS /yes", "DELETE /yes", "OPTIONS /no"],
+      "made up",
+      "refused",
+      []
+    ])
+  }).pipe(Effect.scoped, Effect.provide(another)),
+  "a rule that Chrome refuses fails the program": Effect.gen(function*() {
+    let ran = false
+    const program = Effect.sync(() => {
+      ran = true
+    })
+    const { message } = yield* Effect.flip(
+      program.pipe(Browser.onRequest({ resourceType: "WebSocket" }, Browser.block))
+    )
+    return is([message.replace(/:.*/, ""), ran], ["Couldn't hold requests back", false])
+  }),
+  "a picked file never looks empty": Effect.gen(function*() {
+    const lines: Array<string> = []
+    const seen: Array<string> = []
+    const result = yield* Effect.gen(function*() {
+      yield* Page.goto("https://start.example/")
+      const { root } = yield* Page.send("DOM.getDocument")
+      const { nodeId } = yield* Page.send("DOM.querySelector", { nodeId: root.nodeId, selector: "input" })
+      yield* Page.send("DOM.setFileInputFiles", { nodeId, files: [import.meta.filename] })
+      const send = Page.click(Locator.text("Send"))
+      yield* send.pipe(
+        Effect.andThen(soon(() => lines.length > 0)),
+        Browser.onRequest("*/send", ({ text }) =>
+          Effect.map(text, (text) => {
+            seen.push(`read ${text.length}`)
+            return html("Read", "")
+          }))
+      )
+      const stayed = yield* Page.title
+      yield* send.pipe(
+        Effect.andThen(shown(/It is there/)),
+        Browser.onRequest("*/send", ({ method }) => {
+          seen.push(method)
+          return Effect.succeed(html("Sent", "It is there"))
+        })
+      )
+      return [stayed, yield* Page.title]
+    }).pipe(
+      pages({
+        "start.example/": html(
+          "Start",
+          `<form method="post" action="/send" enctype="multipart/form-data"><input type="file" name="f"><button>Send</button></form>`
+        )
+      }),
+      Effect.provide(another),
+      Effect.provide(logging(lines))
+    )
+    return is([result, seen, lines], [
+      ["Start", "Sent"],
+      ["POST"],
+      ["Blocked POST https://start.example/send, as its rule failed."]
+    ])
+  }),
+  "an answer that can't be given fails at once": Effect.gen(function*() {
+    const lines: Array<string> = []
+    const answers: Record<string, HttpServerResponse.HttpServerResponse> = {
+      "start.example/": html("Start", ""),
+      "start.example/999": HttpServerResponse.text("x", { status: 999 }),
+      "start.example/299": HttpServerResponse.text("x", { status: 299 }),
+      "start.example/broken": HttpServerResponse.stream(Stream.fail("no more"))
+    }
+    const how = yield* Effect.gen(function*() {
+      yield* Page.goto("https://start.example/")
+      return yield* Page.evaluate(Schema.Any, () =>
+        Promise.all(["/999", "/299", "/broken"].map((path) =>
+          Promise.race([
+            fetch(path).then(() => "went", () => "failed"),
+            new Promise((resolve) => setTimeout(() => resolve("waits"), 5000))
+          ])
+        )))
+    }).pipe(pages(answers), Effect.provide(another), Effect.provide(logging(lines)))
+    return is([how, lines.sort()], [
+      ["failed", "failed", "failed"],
+      ["299", "999", "broken"].map((path) => `Blocked GET https://start.example/${path}, as its answer can't be given.`)
+    ])
+  }),
+  "an address with a user and a password": Effect.gen(function*() {
+    yield* Page.goto("https://ada:secret@start.example/")
+    return is(yield* Page.title, "GET")
+  }).pipe(Browser.onRequest("*start.example/", ({ method }) => Effect.succeed(html(method, "")))),
   "every hop of a redirect": Effect.gen(function*() {
     const seen: Array<string> = []
     const last = yield* Effect.andThen(Page.goto("https://one.example/"), Page.url).pipe(pages({
