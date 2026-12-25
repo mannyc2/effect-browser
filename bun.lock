@@ -25,9 +25,11 @@
       "name": "checks",
       "dependencies": {
         "@effect-browser/chromium": "workspace:*",
+        "@effect-browser/diagram": "workspace:*",
         "@effect/platform-node": "4.2.2",
         "effect": "4.2.2",
         "effect-browser": "workspace:*",
+        "effect-diagram": "3.0.0",
       },
     },
     "packages/browser": {
@@ -70,6 +72,19 @@
       "peerDependencies": {
         "effect": "~4.2.2",
         "effect-browser": "workspace:*",
+      },
+    },
+    "packages/diagram": {
+      "name": "@effect-browser/diagram",
+      "version": "0.4.0-alpha.0",
+      "devDependencies": {
+        "effect-browser": "workspace:*",
+        "effect-diagram": "3.0.0",
+      },
+      "peerDependencies": {
+        "effect": "~4.2.2",
+        "effect-browser": "workspace:*",
+        "effect-diagram": "~3.0.0",
       },
     },
     "release": {
@@ -138,6 +153,40 @@
     "@effect-browser/cdp": ["@effect-browser/cdp@workspace:packages/cdp"],
 
     "@effect-browser/chromium": ["@effect-browser/chromium@workspace:packages/chromium"],
+
+    "@effect-browser/diagram": ["@effect-browser/diagram@workspace:packages/diagram"],
+
+    "@effect-diagram/agent": ["@effect-diagram/agent@3.0.0", "", { "dependencies": { "@effect-diagram/core": "3.0.0", "@effect-diagram/doc": "3.0.0", "@effect-diagram/motion": "3.0.0", "@effect-diagram/render": "3.0.0", "@effect-diagram/scene": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-o97X9YIKqgJSsSD6E10y7hgWDc0BAb4L/mE1ZBQof6MwR6mfqKuvwklbyhg1OsxOHWq0jV7r5TRGBIC2OSJlvQ=="],
+
+    "@effect-diagram/board": ["@effect-diagram/board@3.0.0", "", { "dependencies": { "@effect-diagram/core": "3.0.0", "@effect-diagram/doc": "3.0.0", "@effect-diagram/drag": "3.0.0", "@effect-diagram/layout": "3.0.0", "@effect-diagram/morph": "3.0.0", "@effect-diagram/motion": "3.0.0", "@effect-diagram/render": "3.0.0", "@effect-diagram/scene": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-2p0rGliDGAZHbLs3zY750fGBMHnD4F/24VBa6EW+YDhNq8pFX8Xk6L9RjX+oBplaaxARc/UG2jF6R15kwKnIkA=="],
+
+    "@effect-diagram/cli": ["@effect-diagram/cli@3.0.0", "", { "dependencies": { "@effect-diagram/agent": "3.0.0", "@effect-diagram/core": "3.0.0", "@effect-diagram/doc": "3.0.0", "@effect-diagram/layout": "3.0.0", "@effect-diagram/motion": "3.0.0", "@effect-diagram/render": "3.0.0", "@effect-diagram/scene": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-e93RKhgyCY7IqCK4FTh0ndKIEVu8zMaQI9WZYZw+kyPF/6Ufsru5Ucluap8QeUaLQbtXbFlC6trlwsDnLFf8fA=="],
+
+    "@effect-diagram/core": ["@effect-diagram/core@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0", "@effect-diagram/drag": "3.0.0", "@effect-diagram/grammar": "3.0.0", "@effect-diagram/layout": "3.0.0", "@effect-diagram/morph": "3.0.0", "@effect-diagram/motion": "3.0.0", "@effect-diagram/scene": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-YdXn/sbIhCMoH9hcT5lF/S4dhr3kS2VOeOGo47XSpGtsuT4zeFtxh49YzYrl1aVwedsbzIKNtAs+zalKzvOJJw=="],
+
+    "@effect-diagram/doc": ["@effect-diagram/doc@3.0.0", "", { "peerDependencies": { "effect": "~4.2.0" } }, "sha512-g6tDHyF55PxzxNKQV7Yeim6J2r9Uj2aWu6ERB6F8nr8ahE3VSaqLsl0k/Dvqre1gPLT+3oMPQ3VO/6pbJbNzVQ=="],
+
+    "@effect-diagram/drag": ["@effect-diagram/drag@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0", "@effect-diagram/morph": "3.0.0", "@effect-diagram/scene": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-rC3/JptqEUTL9pkNnfFDEPBnqD6afPSW3dL7bqyEvIX1RwmgR4EL4tyDWnb4NuEu59p2sYZhRnz5lNOQWA3OVg=="],
+
+    "@effect-diagram/grammar": ["@effect-diagram/grammar@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-Yt4B8USt6WYfF6sAmz2Qi/03aYNzx4v6OvdepJxlNhiXEVIhlK+FTkiRAaBukMLB6DHrcQ04ZwQIPL0ah/fXEA=="],
+
+    "@effect-diagram/layout": ["@effect-diagram/layout@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0", "@effect-diagram/scene": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0", "elkjs": ">=0.10.0 <1" }, "optionalPeers": ["elkjs"] }, "sha512-DHGx8iEjaUjZ669HQMDz7x16NEQBXvb+teuxyZgu26L3vS6wmYEN6VWaOMLoQ/4U1JX1TYAGhNdBeWKBqSCPUA=="],
+
+    "@effect-diagram/morph": ["@effect-diagram/morph@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0", "@effect-diagram/scene": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-MOVprxfmA3uIueU3LvowpH4bvPV8izAU5UQ630rjwUt/oFK1hHiIC5vJiMrEq3k0e0LBMkAfQ0jyhVj+wtrjBg=="],
+
+    "@effect-diagram/motion": ["@effect-diagram/motion@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0", "@effect-diagram/morph": "3.0.0", "@effect-diagram/scene": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-rtXVBpMowGrIWZPlHDyytHjKva4QBDAW4dcTJ2ItOsiQEKZFZLxXOeeyzTn+aGkLyUzEKbMSRFATSoxmpQCmuQ=="],
+
+    "@effect-diagram/render": ["@effect-diagram/render@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0", "@effect-diagram/scene": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "@resvg/resvg-js": "^2.6.2", "@resvg/resvg-wasm": "^2.6.2", "effect": "~4.2.0" }, "optionalPeers": ["@resvg/resvg-js", "@resvg/resvg-wasm"] }, "sha512-SD/G5CW7nPmG/zS/x5ErtugOgRAm4Z9utFZuHCdMZ/HuxdqkTEyfgjHxH0ikcc7zNaXVdnW6BxNAMamJDRry7g=="],
+
+    "@effect-diagram/scale": ["@effect-diagram/scale@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-YQSvOdVpebOWGdU/EpnhZxWVWrQPA00/wFyc4ozu88F+lKiVIrPaJlP0vM23fHxefm1ubcKXQ+edyOFObmSVRQ=="],
+
+    "@effect-diagram/scene": ["@effect-diagram/scene@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-gh4A89+eJO7AHPnGx7QdnJp4XmA/uYjD2ngb0VEOAAOaN+Ozj3ONVSovhrd/zVbHUhXQ5/sC0kgjRbcvKYU8Qg=="],
+
+    "@effect-diagram/testing": ["@effect-diagram/testing@3.0.0", "", { "dependencies": { "@effect-diagram/agent": "3.0.0", "@effect-diagram/board": "3.0.0", "@effect-diagram/core": "3.0.0", "@effect-diagram/doc": "3.0.0", "@effect-diagram/drag": "3.0.0", "@effect-diagram/layout": "3.0.0", "@effect-diagram/morph": "3.0.0", "@effect-diagram/motion": "3.0.0", "@effect-diagram/render": "3.0.0", "@effect-diagram/scene": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-BLoRdH58kVGaOhRn06IZYOaNZUsVu9jvT9adeClOjSEpmR2zr0qtCQkwIWLfMyLYHz+IbgvXj4pZ/yykbz1qAA=="],
+
+    "@effect-diagram/text": ["@effect-diagram/text@3.0.0", "", { "peerDependencies": { "effect": "~4.2.0" } }, "sha512-sC8CJT5cwicGJyf6kFxGO5RQNmNVqDIaWVEHvfw3Fts2mvFL0OuS2MoK7W2bD8RtIjw4xCpeum2sJP5kd7cZWg=="],
+
+    "@effect-diagram/types": ["@effect-diagram/types@3.0.0", "", { "dependencies": { "@effect-diagram/core": "3.0.0", "@effect-diagram/doc": "3.0.0", "@effect-diagram/grammar": "3.0.0", "@effect-diagram/layout": "3.0.0", "@effect-diagram/scale": "3.0.0", "@effect-diagram/scene": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-NEMr/VfAsUCFy3HaAe56jh2L2mbXetzRZXY/7iDNYekcg0c9fXwYbne8KdYZRnp/EtOlyRacrjOhLPQK4X8S6w=="],
 
     "@effect/platform-bun": ["@effect/platform-bun@4.2.2", "", { "dependencies": { "@effect/platform-node-shared": "4.2.2" }, "peerDependencies": { "effect": "^4.2.2" } }, "sha512-J04zPWXD/M5PnWtPervc2QJx+tNgp8Du/atRtqZoudlAi+wsmhK9NKFXfl6gUn+dZnX0bC7m3paOweBJ6Esx6g=="],
 
@@ -368,6 +417,8 @@
     "effect": ["effect@4.2.2", "", {}, "sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg=="],
 
     "effect-browser": ["effect-browser@workspace:packages/browser"],
+
+    "effect-diagram": ["effect-diagram@3.0.0", "", { "dependencies": { "@effect-diagram/agent": "3.0.0", "@effect-diagram/board": "3.0.0", "@effect-diagram/cli": "3.0.0", "@effect-diagram/core": "3.0.0", "@effect-diagram/doc": "3.0.0", "@effect-diagram/drag": "3.0.0", "@effect-diagram/grammar": "3.0.0", "@effect-diagram/layout": "3.0.0", "@effect-diagram/morph": "3.0.0", "@effect-diagram/motion": "3.0.0", "@effect-diagram/render": "3.0.0", "@effect-diagram/scale": "3.0.0", "@effect-diagram/scene": "3.0.0", "@effect-diagram/testing": "3.0.0", "@effect-diagram/text": "3.0.0", "@effect-diagram/types": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0", "elkjs": ">=0.10.0 <1" }, "optionalPeers": ["elkjs"] }, "sha512-vzCF1dI/hux4/wBJS5zzToDp4htP59skhzyl3rakduOxO5ng8Albb1QdSEzkH82tUz8O9XAVn3gLCvZNQ6uVzg=="],
 
     "emoji-regex": ["emoji-regex@10.6.0", "", {}, "sha512-toUI84YS5YmxW219erniWD0CIVOo46xGKColeNQRgOzDorgBi1v4D71/OFzgD9GO2UGKIv1C3Sp8DAn0+j5w7A=="],
 

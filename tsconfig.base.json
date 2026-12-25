@@ -126,7 +126,9 @@
               "**/packages/browser/src/internal/document/reach.ts",
               "**/packages/browser/src/internal/document/see.ts",
               "**/packages/browser/src/internal/document/world.ts",
-              "**/packages/browser/src/internal/document/pretend.ts"
+              "**/packages/browser/src/internal/document/pretend.ts",
+              "**/packages/diagram/src/internal/pageTime.ts",
+              "**/packages/diagram/src/internal/picture.ts"
             ],
             "options": {
               "diagnosticSeverity": {
@@ -136,6 +138,11 @@
                 "globalJson": "off"
               }
             }
+          },
+          {
+            // The page's own clock is what it holds.
+            "include": ["**/packages/diagram/src/internal/pageTime.ts"],
+            "options": { "diagnosticSeverity": { "globalDate": "off" } }
           }
         ]
       }

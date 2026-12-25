@@ -1,0 +1,46 @@
+{
+  "name": "@effect-browser/diagram",
+  "version": "0.4.0-alpha.0",
+  "description": "Plays and records effect-diagram's films over a page that effect-browser drives",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mannyc2/effect-browser.git",
+    "directory": "packages/diagram"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "bun": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./*": {
+      "bun": "./src/*.ts",
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    },
+    "./internal/*": null
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
+  "scripts": {
+    "prepack": "rm -rf dist && tsc -p tsconfig.build.json && cp ../../LICENSE ."
+  },
+  "devDependencies": {
+    "effect-browser": "workspace:*",
+    "effect-diagram": "3.0.0"
+  },
+  "peerDependencies": {
+    "effect": "~4.2.2",
+    "effect-browser": "workspace:*",
+    "effect-diagram": "~3.0.0"
+  }
+}
