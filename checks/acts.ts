@@ -21,6 +21,7 @@ import {
   orElseHome,
   payOverdue,
   readyHere,
+  recordedStrokes,
   slowly,
   steadyTyping,
   threeItems,
@@ -1134,6 +1135,16 @@ const checks: Record<string, Check> = {
       `<label>Name <input></label><script>setTimeout(() => { document.body.innerHTML += "<i data-testid=app-loaded>.</i>" }, 700)</script>`
     ),
     readyHere
+  ),
+  "to a corner, the way that a person took": Effect.gen(function*() {
+    yield* Page.click(Locator.text("Go")).pipe(recordedStrokes)
+    return is(yield* Page.title, "Followed")
+  }).pipe(
+    on(
+      "Still",
+      `<button style="position:fixed;right:0;bottom:0" onclick="document.title = moves > 2 ? 'Followed' : 'Jumped'">Go</button>
+    <script>moves = 0; onmousemove = () => { moves++ }</script>`
+    )
   ),
   "what goes on in the viewport": Effect.gen(function*() {
     yield* Page.scroll({ y: 800 })
