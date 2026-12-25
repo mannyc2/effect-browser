@@ -1,7 +1,7 @@
 # Working here
 
 - `bun run ready` is the gate: types, lint, tests, the README's code, breakages, a real Chrome, and the packages as npm gets
-  them, under Node. It takes a minute.
+  them, under Node. It takes a few minutes, most of them for the breakages: `bun checks/break.ts WORDS` runs those with such words.
   `CHROMIUM_PATH` names the Chrome to use. Run `bun run chrome` with an installed Chrome and with a headless shell before you
   call a change to `internal/chrome` or `internal/document` done, as the two differ. `bun checks/public.ts` visits real sites.
 - The rules for Effect code are those of [effect-diagram](https://github.com/mannyc2/effect-diagram): its `docs/patterns.md` and
