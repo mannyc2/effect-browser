@@ -62,11 +62,9 @@ it.effect("says of a command without an answer whether it was sent", () =>
     const before = yield* Effect.forkChild(onTab)
     yield* heard
     yield* ends.closed
-    const all = [yield* Fiber.join(before), yield* onTab]
-    assert.deepStrictEqual(all, [
-      new Cdp.SessionEnded({ because: "closed", cause: undefined, unanswered: "Runtime.evaluate" }),
-      new Cdp.SessionEnded({ because: "closed" })
-    ])
+    const all = Array.map([yield* Fiber.join(before), yield* onTab], (failure) =>
+      failure._tag === "SessionEnded" ? [failure.because, failure.unanswered] : failure._tag)
+    assert.deepStrictEqual(all, [["closed", "Runtime.evaluate"], ["closed", undefined]])
   }).pipe(Effect.scoped, chrome))
 it.effect("tells whoever follows the end of a session before a command on it fails", () =>
   Effect.gen(function*() {

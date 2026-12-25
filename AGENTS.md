@@ -14,7 +14,7 @@
 - `packages/cdp` is Chrome's protocol for anyone, and imports nothing from `effect-browser`. It has a README and a DESIGN of its
   own. `bun run generate` in it writes `src/domains` from the protocol files.
 - The README is the whole manual. When a newcomer with nothing else guesses wrong, change the library or the README.
-  `bun checks/trial.ts FOLDER` runs ten programs written that way.
+  `bun checks/trial.ts FOLDER` runs ten programs written that way, and the one in `packages/cdp/checks` eight for that library.
 - No model calls and no hosted browsers in checks: models are scripted, and a local Chromium stands in for Browserbase.
 - Release only when the owner asks: a version on npm can't be replaced. Raise `version` in the three `package.json` files, get that
   onto `main`, and once CI has passed run `bun run release` from there, where the owner's browser is. `release/alchemy.run.ts`
