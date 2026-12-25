@@ -67,6 +67,18 @@ const inBrowser: ReadonlyArray<Break> = [
   // Guards
   ["guards run outside in", "internal/page/performing.ts", "yield* Hooks", "Array.reverse(yield* Hooks)"],
   ["a guard sees its own acts", "internal/page/performing.ts", "Array.drop(hooks, i + 1)", "hooks"],
+  [
+    "a pause judges acts as a guard does",
+    "internal/page/performing.ts",
+    "Array.some(hooks, ({ judges }) => judges)",
+    "hooks.length > 0"
+  ],
+  [
+    "an act that was done seems not to be, where a look after it fails",
+    "internal/page/performing.ts",
+    "          Effect.mapError(asReached),\n",
+    ""
+  ],
   ["a refusal is ignored", "Act.ts", `passes === false ? refuse("A guard said no.") : perform`, "perform"],
   ["a guard's failure loses its words", "Act.ts", "refuse(why(cause))", `refuse("no")`],
   ["a refusal doesn't name its act", "Act.ts", "          Effect.mapError(named(act)),\n", ""],
@@ -187,6 +199,14 @@ const inBrowser: ReadonlyArray<Break> = [
   // Input
   ["an unknown key is typed", "internal/page/keys.ts", "(key) => !isKnown(key)", "() => false"],
   ["a text field can be ticked", "Page.ts", "const now = node.props.checked", "const now = HtmlLocator.checked(node)"],
+  ["a radio button can be cleared", "Page.ts", " || !on && /radio/.test(node.role)", ""],
+  ["a box that the page doesn't turn seems ticked", "Page.ts", "  yield* unlessClosed(turned(node, on))\n", ""],
+  [
+    "a date in another form empties its field",
+    "internal/document/world.ts",
+    `if (value !== "" && !isTaken(e, value))`,
+    "if (false)"
+  ],
   ["a read waits for an element that is gone", "Page.ts", "isLocator(target) ? Duration", "target ? Duration"],
   ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
   ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],
@@ -462,7 +482,7 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a field that can only be read is filled",
     "internal/document/reach.ts",
-    `if (can === "fill" && is(e, "input", "textarea") && e.readOnly) return "disabled"`,
+    `if (/fill|type/.test(can) && is(e, "input", "textarea") && e.readOnly) return "disabled"`,
     ""
   ],
   [
@@ -484,6 +504,30 @@ const inBrowser: ReadonlyArray<Break> = [
     "    if (at !== undefined) {"
   ],
   ["a press at a point goes to whatever is there", "internal/chrome/mouse.ts", "isAsFound ? false :", "true ? false :"],
+  [
+    "a click that is given up holds the button",
+    "internal/chrome/mouse.ts",
+    "Effect.onInterrupt(() => ending(up)), ",
+    ""
+  ],
+  [
+    "the wheel turns what the pointer is over",
+    "internal/chrome/mouse.ts",
+    `pointer = yield* document.ask("wheelAt")`,
+    `yield* document.ask("wheelAt")`
+  ],
+  [
+    "a text for a point presses a button that is there",
+    "internal/chrome/input.ts",
+    "if (because !== undefined) return yield* Mouse.unusable(element, because)",
+    ""
+  ],
+  [
+    "a text for a point goes nowhere",
+    "internal/chrome/input.ts",
+    `if (got === "wrong kind") return`,
+    `if (got === "gone") return`
+  ],
   ["shown typing waits for Chrome", "internal/chrome/input.ts", "  concurrency: mostKeys\n", "  concurrency: 1\n"],
   ["a text goes on to the next page", "internal/chrome/input.ts", "isSo ? Effect.void :", "true ? Effect.void :"],
   [
@@ -496,7 +540,7 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a drag that is given up holds the button",
     "internal/chrome/mouse.ts",
-    "Effect.ignore(Effect.andThen(Effect.ignore(takeOut), letGo))",
+    "ending(Effect.andThen(Effect.ignore(takeOut), letGo))",
     "Effect.void"
   ],
   ["a drag that is given up drops what it holds", "internal/chrome/mouse.ts", "pointer = { x: -1, y: -1 }", ""],
@@ -522,7 +566,7 @@ const inBrowser: ReadonlyArray<Break> = [
     "was.name === now.name && was.within === now.within",
     "was.name === now.name"
   ],
-  ["a walk types wherever the cursor is", "Walk.ts", "isThere && isMeant ?", "isThere ?"],
+  ["a walk types wherever the cursor is", "Walk.ts", "return isThere && isMeant", "return isThere"],
   ["a walk goes on at another site", "Walk.ts", "siteOf(was.url) === siteOf(now.url)", "was.url !== \"\""],
   [
     "a walk gives a secret to any field",
@@ -530,7 +574,7 @@ const inBrowser: ReadonlyArray<Break> = [
     "was.isSecret !== true || now.isSecret === true",
     "was.role !== \"\""
   ],
-  ["a walk turns a box that is so already", "Walk.ts", "if (isDone(was, now)) return Effect.void", ""],
+  ["a walk turns a box that is so already", "Walk.ts", "isDone(was, now) ? Effect.void : perform", "perform"],
   ["a walk leaves what it has done", "Walk.ts", "      done++\n", ""],
   ["a walk writes the word for a secret", "Walk.ts", "return text === cut", `return text === ""`],
   [

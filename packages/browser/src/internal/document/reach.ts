@@ -114,7 +114,7 @@ export const reach = (
       const start = { ...all.box, width: all.box.width / 10 }
       const ends = [start, { ...start, x: all.box.x + all.box.width - start.width }]
       const { box, hit } = isAside(all.hit) ? ends.map(spot).find(({ hit }) => !isAside(hit)) ?? all : all
-      const isIt = hit && (holds(shown, hit) || isThrough && holds(hit, shown) && !is(hit, "body", "html"))
+      const isIt = hit && (hit === e || holds(shown, hit) || isThrough && holds(hit, shown) && !is(hit, "body", "html"))
       return { box, hit, hits: isIt && !isAside(hit) }
     }
     const [block, inline] = can === "show" ? ["nearest", "nearest"] as const : ["center", "center"] as const

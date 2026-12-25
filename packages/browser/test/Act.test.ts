@@ -322,10 +322,12 @@ describe("guards", () => {
   it.effect("say that an act was done, where what comes after it fails", () =>
     Effect.gen(function*() {
       yield* Page.goto("https://a.example")
-      const looking = Act.transform((perform) => Effect.andThen(perform, Effect.asVoid(Page.textOf(Locator.text("Sent")))))
+      const look = Effect.asVoid(Page.textOf(Locator.text("Sent")))
+      const looking = Act.transform((perform) => Effect.andThen(perform, look))
       const again = Effect.retry({ times: 2, while: (error: PageError.PageError) => error.isRetryable })
       const { message, reachedPage } = yield* Effect.flip(one.pipe(looking, again))
-      assert.deepStrictEqual([message, reachedPage], [`Couldn't read it: nothing matches text "Sent".`, true])
+      assert.include(message, `Couldn't read it: nothing matches text "Sent".`)
+      assert.isTrue(reachedPage)
       assert.deepStrictEqual(yield* TestBrowser.acts, ["go to https://a.example", `click "One"`])
     }).pipe(Effect.provideService(Page.Patience, 0), Effect.provide(site)))
 

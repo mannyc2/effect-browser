@@ -29,6 +29,7 @@ const that = "do that"
 export const refuse = (why: string): Effect.Effect<never, PageError> => Effect.fail(couldnt(that)(new Refused({ why })))
 const named = (act: Act) => (error: PageError) => error.tried === that ? couldnt(format(act))(error.reason) : error
 
+/** Puts something around every act of a program, and says whether it `judges` them. */
 const wrap = <A, E, R, R1>(
   program: Effect.Effect<A, E, R>,
   judges: boolean,

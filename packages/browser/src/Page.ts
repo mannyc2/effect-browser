@@ -167,7 +167,7 @@ export const hover = /*#__PURE__*/ Effect.fn("effect-browser/Page/hover")((on: T
 export const drag = /*#__PURE__*/ Effect.fn("effect-browser/Page/drag")((from: Target, to: Target) =>
   perform({ _tag: "Drag", on: from, to })
 )
-/** Types the text into a field in place of what it holds. */
+/** Types the text into a field in place of what it holds. A date goes in as `2026-12-31`, however the page shows it. */
 export const fill = /*#__PURE__*/ Effect.fn("effect-browser/Page/fill")(
   (field: Target, text: string | Redacted.Redacted) => perform({ _tag: "Fill", on: field, text })
 )

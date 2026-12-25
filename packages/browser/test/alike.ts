@@ -43,6 +43,9 @@ const cursor = Page.evaluate(Schema.String, () => {
   return e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? `${name} ${e.value}` : name
 })
 const name = Locator.label("Name")
+/** What an act that fails says, and whether it may be tried again. */
+const told = <R>(act: Effect.Effect<void, PageError.PageError, R>) =>
+  Effect.map(Effect.flip(act), ({ isRetryable, message }) => `${message} ${isRetryable}`)
 
 export const alike: Readonly<Record<string, Alike>> = {
   "a form goes with what the pressed button says": {
@@ -180,6 +183,43 @@ export const alike: Readonly<Record<string, Alike>> = {
       true
     ]
   },
+  "a value in another form than its field takes changes nothing": {
+    program: Effect.gen(function*() {
+      const [day, share] = [Locator.label("Day"), Locator.label("Share")]
+      yield* Page.goto(start)
+      yield* Page.fill(day, "2026-05-03")
+      const said = yield* Effect.forEach([Page.fill(day, "12/25/2026"), Page.fill(share, "150")], told, {
+        concurrency: 1
+      })
+      const held = yield* Page.textOf(day)
+      yield* Page.fill(day, "")
+      return [...said, held, yield* Page.textOf(day)]
+    }).pipe(on(`<input aria-label="Day" type="date"><input aria-label="Share" type="range" value="30">`)),
+    wanted: [
+      `Couldn't fill "Day" with "12/25/2026": textbox "Day" takes a text such as 2026-12-31. false`,
+      `Couldn't fill "Share" with "150": slider "Share" takes a text such as 100. false`,
+      "2026-05-03",
+      ""
+    ]
+  },
+  "a box is as it was asked for, or the program is told": {
+    program: Effect.gen(function*() {
+      const [red, blue] = [Locator.label("Red"), Locator.label("Blue")]
+      yield* Page.goto(start)
+      yield* Page.check(red)
+      const said = yield* Effect.forEach([Page.check(red, false), Page.check(Locator.label("Wifi"))], told, {
+        concurrency: 1
+      })
+      yield* Page.check(blue)
+      yield* Page.check(red, false)
+      return said
+    }).pipe(on(`<label><input type="radio" name="c"> Red</label><label><input type="radio" name="c"> Blue</label>
+      <div role="switch" aria-checked="false" aria-label="Wifi" style="width:40px;height:20px"></div>`)),
+    wanted: [
+      `Couldn't tick it: radio "Red" is another kind of element. true`,
+      `Couldn't tick it: nothing matches switch "Wifi" that is ticked. false`
+    ]
+  },
   "a closed tab does nothing more": {
     program: Effect.gen(function*() {
       yield* Page.goto(start)
@@ -190,8 +230,8 @@ export const alike: Readonly<Record<string, Alike>> = {
         Page.text,
         Page.title
       ]
-      const told = { onFailure: ({ message }: PageError.PageError) => message, onSuccess: () => "done" }
-      return yield* Effect.forEach(tries, (act) => Effect.match(act, told), { concurrency: 1 })
+      const ends = { onFailure: ({ message }: PageError.PageError) => message, onSuccess: () => "done" }
+      return yield* Effect.forEach(tries, (act) => Effect.match(act, ends), { concurrency: 1 })
     }).pipe(Effect.provide(Page.layer), on(`<button>Go</button>`)),
     wanted: [
       `Couldn't click text "Go": the tab was closed.`,

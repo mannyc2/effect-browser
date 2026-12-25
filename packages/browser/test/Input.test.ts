@@ -3,6 +3,7 @@ import { Input, TestCdp } from "@effect-browser/cdp"
 import { assert, it } from "@effect/vitest"
 import * as Array from "effect/Array"
 import * as Deferred from "effect/Deferred"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Stream from "effect/Stream"
@@ -65,6 +66,12 @@ const typed = Effect.map(TestCdp.sent, (all) =>
     const { text } = trusted<{ readonly text?: string }>(params)
     return text === undefined ? [] : [text]
   }))
+/** What the mouse did, and where. */
+const pointed = Effect.map(TestCdp.sent, (all) =>
+  Array.flatMap(all, ({ params }) => {
+    const { type, x, y } = trusted<{ readonly type?: string; readonly x: number; readonly y: number }>(params)
+    return type === undefined ? [] : [[type, x, y]]
+  }))
 const quiet = Effect.repeat(Effect.yieldNow, { times: 100 })
 
 it.effect("a text is typed letter by letter, but for line breaks and letters without a key, a long one at once", () =>
@@ -109,6 +116,34 @@ it.effect("nothing is pressed at a point where something else is by now", () =>
     assert.deepStrictEqual(sent, ["mouseMoved"])
   }).pipe(Effect.provide(TestCdp.layer([]))))
 
+it.effect("a text goes to a point only where a field gets the cursor by it, and a button isn't even pressed", () =>
+  Effect.gen(function*() {
+    const on = { x: 1, y: 2 }
+    const why = (says: Record<string, unknown>) => Effect.flip(act(fill("a b"), { on, says: { ...field, ...says } }))
+    const wrong = new NotUsable({ target: `textbox "Name"`, because: "wrong kind" })
+    assert.deepStrictEqual([yield* why({ unfit: "wrong kind" }), yield* pointed], [wrong, []])
+    assert.deepStrictEqual([yield* why({ focus: "wrong kind" }), yield* typed], [wrong, []])
+  }).pipe(Effect.provide(TestCdp.layer([]))))
+
+it.effect("the wheel turns where the page says, and not where the pointer is", () =>
+  Effect.gen(function*() {
+    yield* act(click)
+    const scroll = Act.cases.Scroll.make({ url, by: { x: 0, y: 300 } })
+    const order = yield* act(scroll, { says: { wheelAt: { x: 640, y: 360 } } })
+    assert.deepStrictEqual(order, ["wheelAt", "judged"])
+    assert.deepStrictEqual(Array.takeRight(yield* pointed, 1), [["mouseWheel", 640, 360]])
+  }).pipe(Effect.provide(TestCdp.layer([]))))
+
+it.live("a click that is given up while the page takes the press lets go, and doesn't wait for that page", () =>
+  Effect.gen(function*() {
+    const says = { ...field, place: { ...field.place, leaves: true } }
+    const [took] = yield* Effect.timed(Effect.timeoutOption(act(click, { says }), "50 millis"))
+    assert.isBelow(Duration.toMillis(took), 2000)
+    assert.deepStrictEqual(Array.takeRight(yield* pointed, 2), [["mousePressed", 110, 55], ["mouseReleased", 110, 55]])
+  }).pipe(Effect.provide(TestCdp.layer([
+    TestCdp.reply(Input.dispatchMouseEvent, ({ type }) => type === "mousePressed" ? Effect.never : Effect.void)
+  ]))))
+
 it.effect("shown typing keeps its pace, though Chrome answers nothing", () =>
   Effect.gen(function*() {
     const byLetter = (text: string) => Stream.tap(Stream.fromIterable(text), () => Effect.sleep("100 millis"))
@@ -137,11 +172,7 @@ it.live("a drag that is given up leaves the window with what it holds, and lets 
     )
     yield* Deferred.await(there)
     yield* Fiber.interrupt(dragging)
-    const sent = Array.flatMap(yield* TestCdp.sent, ({ params }) => {
-      const { type, x, y } = trusted<{ readonly type?: string; readonly x: number; readonly y: number }>(params)
-      return type === undefined ? [] : [[type, x, y]]
-    })
-    assert.deepStrictEqual(Array.takeRight(sent, 4), [
+    assert.deepStrictEqual(Array.takeRight(yield* pointed, 4), [
       ["mouseMoved", 300, 55],
       ["mouseMoved", -1, -1],
       ["dragCancel", -1, -1],
