@@ -16,7 +16,7 @@ import * as String from "effect/String"
 import * as TestClock from "effect/testing/TestClock"
 import { makeSessions } from "../src/internal/sessions.ts"
 import { speaking } from "../src/internal/speaking.ts"
-import { heard, lines, quiet } from "./targets.ts"
+import { appear, heard, lines, quiet } from "./targets.ts"
 
 const never = TestCdp.reply(Runtime.evaluate, () => Effect.never)
 const evaluate = Runtime.evaluate({ expression: "1" })
@@ -165,6 +165,19 @@ it.effect("a word that isn't JSON ends the connection, as nothing after it can b
     )
     assert.match(why.message, /^There is no connection to Chrome: .*JSON/)
   }))
+it.effect("fails what is sent to a tab that has gone before it ran its first line", () =>
+  Effect.gen(function*() {
+    const tabs = yield* Queue.unbounded<Cdp.SessionService>()
+    yield* Cdp.forEachTarget(() =>
+      Effect.andThen(Effect.flatMap(Cdp.Session, (tab) => Queue.offer(tabs, tab)), Effect.never)
+    )
+    yield* appear("tab", { isHeld: true })
+    const tab = yield* Queue.take(tabs)
+    yield* ends.closed
+    yield* heard
+    const why = yield* Effect.flip(Effect.provideService(Page.enable(), Cdp.Session, tab))
+    assert.strictEqual(why.message, "The target was closed.")
+  }).pipe(Effect.scoped, chrome))
 it.effect("a tab that comes when nobody waits for it any more is closed", () =>
   Effect.gen(function*() {
     const created = yield* Deferred.make<{ readonly targetId: string }>()

@@ -39,6 +39,7 @@ export class State {
   }
   /** A tab that its opener can't reach has no process while it is held: it does what it is told, but answers only later. */
   get isMute(): boolean {
-    return this.isHeld && this.told?.targetInfo.type === "page" && !this.told.targetInfo.canAccessOpener
+    return this.isHeld && this.over === undefined && this.told?.targetInfo.type === "page" &&
+      !this.told.targetInfo.canAccessOpener
   }
 }

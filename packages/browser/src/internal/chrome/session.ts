@@ -19,6 +19,10 @@ const asFailure = (error: Cdp.Failure): Failure => {
   return new PageGone({ because: error.because === "crashed" ? "crashed" : "closed" })
 }
 
+/** What Chrome waits for an answer to that only a program can give. `onDialog` has the dialogs. */
+const isQuestion =
+  /^(Debugger\.paused|DeviceAccess\.deviceRequestPrompted|FedCm\.dialogShown|Fetch\.(authRequired|requestPaused))$/
+
 /** The session of the browser, or of a tab. */
 export type Session = Effect.Success<typeof here>
 export const here = /*#__PURE__*/ Effect.map(Cdp.Session, (session) => ({
@@ -40,8 +44,14 @@ export const here = /*#__PURE__*/ Effect.map(Cdp.Session, (session) => ({
     ),
   tell: <R>(commands: Effect.Effect<unknown, Cdp.Failure, R>): Effect.Effect<void, never, Exclude<R, Cdp.Session>> =>
     Effect.provideService(Cdp.tell(commands), Cdp.Session, session),
+  /** Whoever follows one of Chrome's questions by its name answers it by name too. */
   on: <A>(event: Cdp.Event<string, A>): Stream.Stream<A, Failure> =>
-    Stream.unwrap(Effect.map(Cdp.subscribe(event), Stream.fromQueue)).pipe(
+    Stream.unwrap(
+      Effect.map(
+        isQuestion.test(event.method) ? Cdp.hold({ ...event, isQuestion: true }) : Cdp.subscribe(event),
+        Stream.fromQueue
+      )
+    ).pipe(
       Stream.provideService(Cdp.Session, session),
       Stream.mapError(asFailure)
     ),

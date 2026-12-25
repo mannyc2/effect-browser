@@ -1,5 +1,5 @@
 /** What a browser and its tabs say to Chrome, over a made-up one. */
-import { Input, Inspector, Page, Runtime, Target, TestCdp } from "@effect-browser/cdp"
+import { Debugger, Input, Inspector, Page, Runtime, Target, TestCdp } from "@effect-browser/cdp"
 import * as Cdp from "@effect-browser/cdp/Cdp"
 import { assert, it } from "@effect/vitest"
 import * as Array from "effect/Array"
@@ -52,7 +52,10 @@ it.live("live pictures can be given up, though Chrome answers nothing while a pa
     assert.deepStrictEqual(yield* asked, ["Page.startScreencast", "Page.stopScreencast"])
   }).pipe(
     Effect.scoped,
-    Effect.provide(TestCdp.layer([TestCdp.reply(Page.startScreencast, () => Effect.never)]))
+    Effect.provide(TestCdp.layer([
+      TestCdp.reply(Page.startScreencast, () => Effect.never),
+      TestCdp.reply(Page.stopScreencast, () => Effect.never)
+    ]))
   ))
 
 it.effect("live pictures are on the program's clock, however late each one comes", () =>
@@ -366,6 +369,35 @@ it.effect("a tab that is closed already can be closed, and one that crashed is n
     assert.deepStrictEqual([before, (yield* browser.pages).length], [1, 0])
   }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([...chrome, closes])))
 })
+
+it.effect("nobody waits for ever for a tab that ends while it is set up", () =>
+  Effect.gen(function*() {
+    const browser = yield* Chrome.make
+    yield* browser.onPage(() => Effect.never)
+    const opening = yield* Effect.forkScoped(browser.newPage, { startImmediately: true })
+    yield* quiet
+    yield* TestCdp.emit(Target.detachedFromTarget, { sessionId: "with tab 1" })
+    const tab = yield* Fiber.join(opening)
+    assert.strictEqual((yield* Effect.flip(tab.send("Page.enable"))).reason._tag, "PageGone")
+  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([]))))
+
+it.effect("a program that follows what Chrome waits for by its name answers it by name too", () =>
+  Effect.gen(function*() {
+    const browser = yield* Chrome.make
+    const tab = yield* browser.newPage
+    const pauses = yield* Queue.unbounded<string>()
+    const pause = TestCdp.emit(Debugger.paused, { callFrames: [], reason: "other" }, "with tab 1")
+    const resumed = Effect.andThen(quiet, Effect.map(asked, Array.filter((method) => method === "Debugger.resume")))
+    yield* tab.on("Debugger.paused").pipe(
+      Stream.runForEach(({ reason }) => Queue.offer(pauses, reason)),
+      Effect.forkScoped({ startImmediately: true })
+    )
+    yield* pause
+    assert.strictEqual(yield* Queue.take(pauses), "other")
+    assert.deepStrictEqual(yield* resumed, [])
+    yield* tab.send("Debugger.resume", {})
+    assert.deepStrictEqual(yield* resumed, ["Debugger.resume"])
+  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([]))))
 
 it.effect("a connection that has gone silent holds up each end for three seconds at most", () =>
   Effect.gen(function*() {
