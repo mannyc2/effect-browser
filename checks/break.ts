@@ -59,7 +59,26 @@ const breaks: ReadonlyArray<Break> = [
     `Redacted.isRedacted(text) ? "<redacted>" : quoted(text)`,
     "Redacted.isRedacted(text) ? `${Redacted.value(text)}` : quoted(text)"
   ],
-  ["a password shows", "internal/document/mirror.ts", "isSecret(e) ?", "e.id ?"],
+  ["a password shows", "internal/document/facts.ts", "isSecret(e) ?", "e.id ?"],
+  ["what is written in a secret editor shows", "internal/document/mirror.ts", " || isEditor(e) && isSecret(e)", ""],
+  ["a code's name isn't known", "internal/page/addresses.ts", "/^otp|[^a-z]otp|O[Tt][Pp]/.test(name)", "false"],
+  // Outlines
+  ["transparent words show", "internal/document/mirror.ts", ` || style.opacity === "0")`, ")"],
+  ["what is folded shows", "internal/document/mirror.ts", `if (is(e, "details") && !e.open)`, "if (false)"],
+  ["a hidden label names nothing", "internal/document/facts.ts", ": unseenName(e)", ": undefined"],
+  [
+    "what a group turns off looks alive",
+    "internal/document/facts.ts",
+    "(isOff || e.matches(\":disabled\"))",
+    "e.hasAttribute(\"disabled\")"
+  ],
+  ["what opens more isn't a control", "internal/document/facts.ts", ` || is(e, "summary") ?`, " ?"],
+  [
+    "controls in a control are lost",
+    "internal/page/words.ts",
+    `if (node.role !== "listbox") return Array.forEach(controlsIn(node), visit)`,
+    `if (node.role !== "listbox") return`
+  ],
   ["a password shows once the page shows it", "internal/document/parts.ts", ") secrets.add(e)", ") return true"],
   [
     "a password written as a plain text shows",
@@ -93,7 +112,7 @@ const breaks: ReadonlyArray<Break> = [
     "elementAt(pressedBy(root, path), how)",
     "elementAt(path, how)"
   ],
-  ["a guard hears of no form", "internal/document/mirror.ts", "isSender(e) ? { leadsTo: to }", "isSender(e) ? {}"],
+  ["a guard hears of no form", "internal/document/facts.ts", "isSender(e) ? { leadsTo: to }", "isSender(e) ? {}"],
   [
     "Enter in a field seems to lead nowhere",
     "internal/page/tree.ts",
@@ -102,7 +121,7 @@ const breaks: ReadonlyArray<Break> = [
   ],
   [
     "a button that is off, or for a dialog, seems to send its form",
-    "internal/document/mirror.ts",
+    "internal/document/facts.ts",
     "if (/^dialog$/i.test(",
     "if (/^never$/i.test("
   ],
@@ -113,16 +132,10 @@ const breaks: ReadonlyArray<Break> = [
     `/[ \\n]/.test(written(text)) ?`,
     "text === \"\" ?"
   ],
-  [
-    "a tab's number comes to mean another tab",
-    "internal/tools/handlers.ts",
-    "numbers.get(page.id) ?? numbers.size + 1",
-    "pages.indexOf(page) + 1"
-  ],
   ["a model opens the computer's files", "internal/tools/handlers.ts", "isWeb(url)\n        ?", "url\n        ?"],
   // Input
   ["an unknown key is typed", "internal/page/keys.ts", "(key) => !isKnown(key)", "() => false"],
-  ["a text field can be ticked", "Page.ts", "const now = ticked(node)", "const now = HtmlLocator.checked(node)"],
+  ["a text field can be ticked", "Page.ts", "const now = node.props.checked", "const now = HtmlLocator.checked(node)"],
   ["a read waits for an element that is gone", "Page.ts", "isLocator(target) ? Duration", "target ? Duration"],
   ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
   ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],

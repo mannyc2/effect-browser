@@ -6,7 +6,7 @@ import type { Node } from "./outlineTypes.ts"
 import { quoted, tidy, titled } from "./text.ts"
 
 /** Controls with a line of their own, so that a change to one doesn't repeat the others. */
-const fields = new Set([
+const alone = new Set([
   "textbox",
   "searchbox",
   "combobox",
@@ -15,21 +15,36 @@ const fields = new Set([
   "radio",
   "switch",
   "slider",
-  "spinbutton"
+  "spinbutton",
+  "treeitem"
 ])
 export const controls: ReadonlySet<string> = new Set([
-  ...fields,
+  ...alone,
   "button",
   "link",
   "tab",
   "menuitem",
   "menuitemcheckbox",
   "menuitemradio",
-  "treeitem",
   "progressbar"
 ])
 const announced = new Set(["dialog", "alertdialog", "alert"])
 const states = ["disabled", "readonly", "aria-expanded", "aria-selected", "aria-pressed"]
+/** The outermost controls in an element, itself not among them. */
+const controlsIn = (node: Node): ReadonlyArray<Node> =>
+  Array.flatMap(node.children, (child) => {
+    if (child.tag === undefined) return []
+    return controls.has(child.role) ? [child] : controlsIn(child)
+  })
+/** The words of a branch of a tree, without those of the branches in it. */
+const branch = ({ children }: Node): string =>
+  Array.join(
+    Array.map(children, (child) => {
+      if (child.tag === undefined) return child.text
+      return child.role === "group" ? "" : branch(child)
+    }),
+    ""
+  )
 
 const stateOf = (name: string): string => name === "aria-expanded" ? "open" : String.replace(name, "aria-", "")
 /** What a control holds: a tick, or a value. */
@@ -39,7 +54,8 @@ const held = ({ props: { checked, value } }: Node): string => {
 }
 /** A control: `[e12 textbox "Email" = "me@example.com"]`. */
 const control = (node: Node): string => {
-  const { attrs, name, props, ref, role } = node
+  const { attrs, props, ref, role } = node
+  const name = role === "treeitem" ? attrs["aria-label"] ?? branch(node) : node.name
   const shown = name || (props.value === undefined ? Locators.textOf(node) : "") || attrs["placeholder"] ||
     attrs["title"]
   const on = Array.filter(states, (name) => attrs[name] !== undefined && attrs[name] !== "false")
@@ -77,20 +93,20 @@ export const lines = (root: Node): ReadonlyArray<string> => {
       if (i > 0) end()
       line += part
     })
+  const ids = new Set(Array.map(Locators.elements(root), ({ attrs }) => attrs["id"]))
+  const isLabel = (node: Node) => {
+    const id = node.attrs["for"]
+    return node.tag === "label" && (id === undefined ? Array.isReadonlyArrayNonEmpty(controlsIn(node)) : ids.has(id))
+  }
   const visit = (node: Node): void => {
-    if (node.attrs["hidden"] !== undefined || node.attrs["aria-hidden"] === "true") return
+    if (node.attrs["aria-hidden"] === "true") return
     if (controls.has(node.role)) {
-      write(fields.has(node.role) ? `\n${control(node)}\n` : ` ${control(node)} `)
-      // Of the controls, only a list has insides worth reading too.
-      if (node.role !== "listbox") return
+      write(alone.has(node.role) ? `\n${control(node)}\n` : ` ${control(node)} `)
+      // It says its own words, but for a list. There may be controls in it, as what closes a tab.
+      if (node.role !== "listbox") return Array.forEach(controlsIn(node), visit)
     }
     // A field says its label itself.
-    if (node.tag === "label") {
-      return Array.forEach(
-        Array.filter(Locators.elements(node), (inner) => inner !== node && controls.has(inner.role)),
-        visit
-      )
-    }
+    if (isLabel(node)) return Array.forEach(controlsIn(node), visit)
     if (announced.has(node.role)) write(`\n${titled(node.role, node.name)}:\n`)
     line += opening(node)
     Array.forEach(node.children, (child) => child.tag === undefined ? write(child.text) : visit(child))

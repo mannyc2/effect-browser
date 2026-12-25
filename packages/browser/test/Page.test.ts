@@ -11,6 +11,7 @@ import { flow } from "effect/Function"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
+import * as String from "effect/String"
 
 const news = TestBrowser.layer({
   "https://news.example": `<title>News</title>
@@ -94,6 +95,16 @@ const form = TestBrowser.layer({
     <label>Off <input disabled></label><label>Fixed <input value="as is" readonly></label>
     <button type="button">Plain</button></form>`
 })
+const folded = TestBrowser.layer({
+  "https://folded.example": `<p style="opacity:0">clear notice <button>Hover</button></p>
+    <details><summary>More</summary><p>folded words</p></details><details open><summary>Less</summary><p>open words</p></details>
+    <label for="q" style="display:none">Query</label><input id="q" placeholder="Type here">
+    <div role="textbox" contenteditable autocomplete="one-time-code" aria-label="Seed">twelve words</div>
+    <div role="tab" aria-selected="true">Mail <button aria-label="Close mail">x</button></div>
+    <div inert><button>Behind</button></div>
+    <div aria-disabled="true"><button>Grouped</button></div><div role="switch" aria-checked="true">Wifi</div>
+    <ul role="tree"><li role="treeitem">Fruit<ul role="group"><li role="treeitem">Fig</li></ul></li></ul>`
+})
 const values = Page.evaluate(
   Schema.Array(Schema.Union([Schema.String, Schema.Boolean])),
   () =>
@@ -102,6 +113,30 @@ const values = Page.evaluate(
       return field instanceof HTMLSelectElement ? field.value : field.textContent
     })
 )
+
+describe("an outline", () => {
+  it.effect("says what a person sees, and names what can be pressed", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://folded.example")
+      const outline = yield* Page.outline
+      assert.notMatch(Outline.text(outline), /twelve|folded|clear/)
+      const said = String.replace(Outline.format(outline), /\be\d+ /g, "")
+      assert.deepStrictEqual(Array.drop(String.split(said, "\n"), 1), [
+        `[button "Hover"]`,
+        `[button "More"]`,
+        `[button "Less" (open)]`,
+        "open words",
+        `[textbox "Query" = ""]`,
+        `[textbox "Seed" = "••••"]`,
+        `[tab "Mail Close mail" (selected)] [button "Close mail"]`,
+        `[button "Behind" (disabled)]`,
+        `[button "Grouped" (disabled)]`,
+        `[switch "Wifi" ticked]`,
+        `[treeitem "Fruit"]`,
+        `[treeitem "Fig"]`
+      ])
+    }).pipe(Effect.provide(folded)))
+})
 
 describe("input", () => {
   it.effect("fills fields of every kind, and shows no secret", () =>

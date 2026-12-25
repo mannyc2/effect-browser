@@ -25,7 +25,7 @@ const isLoad = Act.isAnyOf(["Goto", "Back", "Reload"])
  */
 type Unrest = Map<string, { readonly times: number; readonly at: number }>
 
-const states = ["disabled", "aria-expanded", "aria-checked", "aria-selected", "aria-pressed"]
+const states = ["disabled", "aria-expanded", "aria-selected", "aria-pressed"]
 const stateOf = ({ attrs }: Node): string => {
   const on = Array.filter(states, (name) => attrs[name] !== undefined)
   return Array.join(Array.map(on, (name) => tidy(`${String.replace(name, "aria-", "")} ${attrs[name]}`)), ", ") ||

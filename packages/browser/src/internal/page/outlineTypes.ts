@@ -34,6 +34,7 @@ export interface Node extends Locators.Node {
   readonly props: {
     /** What a field holds. Of a field for a secret, only that it holds something: `••••`. */
     readonly value?: string
+    /** Whether a box or a switch is on, and nothing of what is neither. */
     readonly checked?: boolean
     readonly isSecret?: boolean
     /** Where a press on it leads: a link's address, or where a button sends its form. */
@@ -65,7 +66,7 @@ export class Element
     ref: Ref,
     role: Schema.String,
     name: Schema.String,
-    /** What it sits in, such as `row "Bitcoin", column "Price"` or `dialog "Cookies"`. */
+    /** What it sits in, such as `row "Bitcoin"` or `dialog "Cookies" in region "Shop"`. */
     within: Schema.String,
     /** Where a link leads, or where a form is sent: by a press on a button, or by Enter in a field. */
     leadsTo: Schema.optional(Address),

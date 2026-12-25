@@ -41,18 +41,23 @@ export const parts = () => {
     if (box.width > 1 && box.height > 1 && style.visibility === "visible" && style.opacity !== "0") return e
     return [...e.labels ?? []].find((label) => label.getBoundingClientRect().height > 1) ?? e
   }
-  /** Where a frame's document lies in the viewport of the page. */
-  const offset = (e: Element): readonly [x: number, y: number] => {
+  /** Where the document of an element lies in the viewport of the page, and how many times a style enlarges its frame. */
+  const offset = (e: Element): readonly [x: number, y: number, by: number] => {
     const frame = e.ownerDocument.defaultView?.frameElement
-    if (!frame || e.ownerDocument === document) return [0, 0]
-    const [x, y] = offset(frame)
-    const box = frame.getBoundingClientRect()
-    return [x + box.x + frame.clientLeft, y + box.y + frame.clientTop]
+    if (!frame || e.ownerDocument === document) return [0, 0, 1]
+    const { width, x, y } = boxOf(frame)
+    const by = "offsetWidth" in frame && Number(frame.offsetWidth) > 0 ? width / Number(frame.offsetWidth) : 1
+    return [x + by * frame.clientLeft, y + by * frame.clientTop, by]
   }
   const boxOf = (e: Element, { height, width, x, y }: DOMRect = e.getBoundingClientRect()): Box => {
-    const [dx, dy] = offset(e)
-    return { x: x + dx, y: y + dy, width, height }
+    const [dx, dy, by] = offset(e)
+    return { x: dx + by * x, y: dy + by * y, width: by * width, height: by * height }
   }
+
+  /** Controls that a space or a line break presses. */
+  const pressed =
+    "button, summary, a[href], select, input, [role=button], [role=link], [role=checkbox], [role=radio], " +
+    "[role=switch], [role=tab], [role=option], [role^=menuitem]"
 
   const secrets = new WeakSet<Element>()
   const forSecrets = /(^|\s)(current-password|new-password|one-time-code|cc-(number|csc|exp(-month|-year)?))(\s|$)/i
@@ -73,12 +78,19 @@ export const parts = () => {
     isText,
     isRoot,
     isEditable,
+    parentOf,
     holds,
     textIn,
     styleOf,
     drawnBy,
-    offset,
     boxOf,
+    pressed,
+    /** The document in a frame, and the point of it that is at a point of the page. */
+    within: (frame: HTMLIFrameElement, x: number, y: number): readonly [Document | null, number, number] => {
+      const inner = frame.contentDocument
+      const [dx, dy, by] = inner?.documentElement ? offset(inner.documentElement) : [0, 0, 1]
+      return [inner, (x - dx) / by, (y - dy) / by]
+    },
     isSecret,
     /** The fields that held a secret once. */
     secrets,

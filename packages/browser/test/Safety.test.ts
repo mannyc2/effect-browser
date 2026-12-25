@@ -84,6 +84,10 @@ describe("an address", () => {
       "https://a.example/#/in?next=https%3A%2F%2Fb.example%3Ftoken%3Dabc%26lang%3Dno",
       "%3Ftoken%3D<redacted>%26lang%3Dno"
     ],
+    [
+      "https://a.example/in?user_otp_1=12&emailOtpValue=9&laptops=x",
+      "in?user_otp_1=<redacted>&emailOtpValue=<redacted>&laptops=x"
+    ],
     ["data:text/html,<a href='?token=abc'>x</a>", "?token=abc"]
   ] as const
   it.effect("goes without its secrets into words and data, but not to a program", () =>
