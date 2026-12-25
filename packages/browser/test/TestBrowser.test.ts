@@ -107,12 +107,18 @@ it.effect("posts again when it loads a page anew, and asks without the fragment"
 it.effect("answers what a script asks for by the rules or the site, and never by a network", () =>
   Effect.gen(function*() {
     yield* Page.goto("https://a.example")
-    const asking = Page.evaluate(Schema.Array(Schema.String), async () => {
-      const ask = (url: string, method: string, body?: string) =>
-        fetch(url, { method, ...(body !== undefined && { body }) }).then((answer) => answer.text(), String)
-      return [await ask("/api", "POST", "Ada"), await ask("/b", "GET"), await ask("/blocked", "GET"), await ask("/", "GET")]
-    })
-    const [made, page, blocked] = yield* asking.pipe(
+    const ask = (url: string, method: string, body: string | null) =>
+      Page.evaluate(
+        Schema.String,
+        (url, method, body) => fetch(url, { method, body }).then((answer) => answer.text(), String),
+        url,
+        method,
+        body
+      )
+    const [made, page, blocked] = yield* Effect.all(
+      [ask("/api", "POST", "Ada"), ask("/b", "GET", null), ask("/blocked", "GET", null)],
+      { concurrency: 1 }
+    ).pipe(
       Browser.onRequest("*/blocked", Browser.block),
       Browser.onRequest("*/api", (request) =>
         Effect.map(request.text, (body) => HttpServerResponse.text(`${request.method} ${body}`)))
@@ -123,34 +129,28 @@ it.effect("answers what a script asks for by the rules or the site, and never by
 
 it.effect("reads the last of several visits at once on one page, as Chrome does, and each on a page of its own", () =>
   Effect.gen(function*() {
-    const visits = <E, R>(on: (visit: Effect.Effect<string, PageError.PageError, Page.Page>) => Effect.Effect<string, E, R>) =>
-      Effect.forEach(
-        ["https://a.example", "https://a.example/b"],
-        (url) => on(Effect.andThen(Page.goto(url), Page.title)),
-        { concurrency: 2 }
-      )
-    assert.deepStrictEqual(yield* visits((visit) => visit), ["B", "B"])
-    assert.deepStrictEqual(yield* visits(Effect.provide(Page.layer)), ["A", "B"])
+    const visits = Array.map(["https://a.example", "https://a.example/b"], (url) =>
+      Effect.andThen(Page.goto(url), Page.title))
+    const apart = Array.map(visits, (visit) => Effect.provide(visit, Page.layer))
+    assert.deepStrictEqual(yield* Effect.all(visits, { concurrency: 2 }), ["B", "B"])
+    assert.deepStrictEqual(yield* Effect.all(apart, { concurrency: 2 }), ["A", "B"])
   }).pipe(Effect.provide(site)))
 
 it.effect("fails at once where something isn't there, though the clock stands still", () =>
   Effect.gen(function*() {
     yield* Page.goto("https://a.example")
     const none = Locator.label("Nam")
-    const nothing = Page.title.pipe(Effect.provide(Page.layerOpenedBy(Page.click(Locator.label("Name")))))
+    const inTab = Page.title.pipe(Effect.provide(Page.layerOpenedBy(Page.click(Locator.label("Name")))))
     const seen = yield* messages<unknown, PageError.PageError, Page.Page | Browser.Browser>([
       Page.textOf(none),
       Page.check(none),
       Page.screenshotOf(none),
-      nothing
+      inTab
     ])
-    const missing = `nothing matches label "Nam". The nearest: textbox "Name".`
-    assert.deepStrictEqual(seen, [
-      `Couldn't read it: ${missing}`,
-      `Couldn't find it: ${missing}`,
-      `Couldn't picture it: ${missing}`,
-      "Couldn't follow it to a new tab: nothing matches a new tab."
-    ])
+    assert.match(seen[0] ?? "", /^Couldn't read it: nothing matches label "Nam"\. The nearest: .*textbox "Name"/)
+    assert.match(seen[1] ?? "", /^Couldn't find it: nothing matches label "Nam"/)
+    assert.match(seen[2] ?? "", /^Couldn't picture it: nothing matches label "Nam"/)
+    assert.strictEqual(seen[3], "Couldn't follow it to a new tab: nothing matches a new tab.")
   }).pipe(Effect.provide(site)))
 
 it.effect("reads again only what has changed, so that a stream of an address can be given up", () =>

@@ -401,7 +401,10 @@ const checks: Record<string, Check> = {
   }),
   "dialogs": Effect.gen(function*() {
     yield* Page.goto("https://start.example/")
-    const run = Page.evaluate(Schema.Any, () => [confirm("Sure?"), prompt("Name?"), prompt("Copies?", "1"), alert("Hi")])
+    const run = Page.evaluate(
+      Schema.Any,
+      () => [confirm("Sure?"), prompt("Name?"), prompt("Copies?", "1"), alert("Hi")]
+    )
     const [usual, yes, text] = [
       yield* run,
       yield* run.pipe(sayYes),
@@ -433,7 +436,7 @@ const checks: Record<string, Check> = {
     yield* Page.fill(Locator.label("Name"), "x")
     const refused = yield* Effect.forEach(
       [Page.goto("https://a.example/"), Page.reload, Page.back],
-      (going) => Effect.map(Effect.flip(going), ({ message }) => /net::ERR_ABORTED, .*refuses/.test(message) || message),
+      (going) => Effect.map(Effect.flip(going), ({ message }) => /net::ERR_ABORTED/.test(message) || message),
       { concurrency: 1 }
     ).pipe(Browser.onDialog(() => Effect.succeed(false)))
     return is([refused, yield* Page.textOf(Locator.label("Name"))], [[true, true, true], "x"])

@@ -421,7 +421,8 @@ const checks: Record<string, Check> = {
   }).pipe(on(
     "Boxes",
     `<label><input type="checkbox" onclick="return false"> Kept</label><label><input type="radio" checked> Post</label>
-    <div role="switch" aria-checked="false" aria-label="Later" onclick="setTimeout(() => this.ariaChecked = 'true', 400)">Off</div>
+    <div role="switch" aria-checked="false" aria-label="Later"
+      onclick="setTimeout(() => this.ariaChecked = 'true', 400)">Off</div>
     <label><input type="checkbox" onclick="this.closest('label').remove()"> Done</label>`
   )),
   "a field in a row, by the head of its column": Effect.gen(function*() {

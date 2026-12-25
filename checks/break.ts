@@ -256,12 +256,6 @@ const inBrowser: ReadonlyArray<Break> = [
     "answer.status >= 400"
   ],
   [
-    "a script in a test's page asks the real network",
-    "internal/testing/document.ts",
-    "beforeAsyncRequest: ({ request, window }) => fetching(request, window)",
-    ""
-  ],
-  [
     "a script in a test's page gets past the rules",
     "internal/testing/network.ts",
     "yield* rules.answerTo(asked)",

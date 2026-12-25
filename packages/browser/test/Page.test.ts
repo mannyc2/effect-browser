@@ -269,14 +269,11 @@ it.effect("finds a field in a row by a label from outside of that", () =>
     const row = Locator.role("row").pipe(Locator.showing("Widget"))
     yield* Page.fill(Locator.label("Quantity Widget").pipe(Locator.inside(row)), "3")
     yield* Page.fill(Locator.role("textbox", { name: /^Price/ }).pipe(Locator.inside(row)), "4")
-    const [, widget] = yield* Page.find(Locator.role("row"))
-    assert.deepStrictEqual(
-      Array.map(Locator.all(widget ?? {}, Locator.role("textbox")), ({ props }) => props?.["value"]),
-      ["3", "4"]
-    )
+    assert.deepStrictEqual(yield* values, ["3", "4"])
   }).pipe(Effect.provide(TestBrowser.layer({
     "https://stock.example": `<table><tr><th>Name</th><th id="q">Quantity</th><th id="p">Price</th></tr>
-      <tr><td id="w">Widget</td><td><input aria-labelledby="q w"></td><td><input aria-labelledby="p w"></td></tr></table>`
+      <tr><td id="w">Widget</td><td><input aria-labelledby="q w"></td><td><input aria-labelledby="p w"></td></tr>
+      </table>`
   }))))
 
 it.effect("takes no picture of a part that is nowhere", () =>
