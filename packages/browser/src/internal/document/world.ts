@@ -4,6 +4,7 @@
  * itself.
  */
 import type { World } from "./documentTypes.ts"
+import type { facts } from "./facts.ts"
 import type { hear } from "./hear.ts"
 import type { mirror } from "./mirror.ts"
 import type { parts } from "./parts.ts"
@@ -13,6 +14,7 @@ import type { see } from "./see.ts"
 export const makeWorld = (
   notice: string,
   makeParts: typeof parts,
+  makeFacts: typeof facts,
   makeMirror: typeof mirror,
   makeHearing: typeof hear,
   makeReach: typeof reach,
@@ -57,7 +59,7 @@ export const makeWorld = (
   addEventListener("resize", changed)
   addEventListener("load", changed)
 
-  const mirrored = makeMirror(own, watch)
+  const mirrored = makeMirror(own, makeFacts(own), watch)
   const hearing = makeHearing(own)
   const { arrival, expect } = hearing
   const { cursor, deepest, frame, place, unfit } = makeReach(own, hearing)

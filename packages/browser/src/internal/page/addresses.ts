@@ -18,7 +18,7 @@ const secret = /*#__PURE__*/ new RegExp(
 const perhaps = /^(code|key|session|sid|ticket)$/
 const isSecret = (name: string, value: string): boolean => {
   const bare = String.toLowerCase(String.replace(name, /%[\da-f]{2}|[^a-z\d]/gi, ""))
-  return value !== "" && (secret.test(bare) || /^eyJ[\w-]+\./.test(value) ||
+  return value !== "" && (secret.test(bare) || /^otp|[^a-z]otp|O[Tt][Pp]/.test(name) || /^eyJ[\w-]+\./.test(value) ||
     perhaps.test(bare) && value.length >= 16 && /\d/.test(value) && /[a-z]/i.test(value))
 }
 const withhold = (address: string, between: RegExp, parameter: RegExp): string =>

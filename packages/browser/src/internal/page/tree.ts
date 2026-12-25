@@ -118,10 +118,6 @@ interface Naming {
   readonly point?: Point | undefined
   readonly isEnter?: boolean
 }
-/** Whether a box is ticked, and nothing where it is no box: Effect's `HtmlLocator.checked` says `false` of any input. */
-export const ticked = ({ attrs, props }: Node): boolean | undefined =>
-  props.checked ?? (attrs["aria-checked"] === undefined ? undefined : attrs["aria-checked"] === "true")
-
 /** One element in words, as acts and changes name it, or by another name than its own. The root is all of the page. */
 export const elementAt = (path: Path, { isEnter = false, name, point, ref }: Naming = {}): Element => {
   const [node, ...around] = path
@@ -129,7 +125,7 @@ export const elementAt = (path: Path, { isEnter = false, name, point, ref }: Nam
   const within = Array.take(Array.filter(around, ({ role }) => surroundings.has(role)), 2)
   const leads = isEnter && node.props.enterLeadsTo || leadsTo(path)
   const at = point && placeOn(node, point)
-  const isTicked = ticked(node)
+  const isTicked = node.props.checked
   return new Element({
     ref: ref ?? node.ref,
     role: node.role || (isPage ? "page" : node.tag),

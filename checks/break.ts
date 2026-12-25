@@ -59,7 +59,7 @@ const breaks: ReadonlyArray<Break> = [
     `Redacted.isRedacted(text) ? "<redacted>" : quoted(text)`,
     "Redacted.isRedacted(text) ? `${Redacted.value(text)}` : quoted(text)"
   ],
-  ["a password shows", "internal/document/mirror.ts", "isSecret(e) ?", "e.id ?"],
+  ["a password shows", "internal/document/facts.ts", "isSecret(e) ?", "e.id ?"],
   ["a password shows once the page shows it", "internal/document/parts.ts", ") secrets.add(e)", ") return true"],
   [
     "a password written as a plain text shows",
@@ -93,7 +93,7 @@ const breaks: ReadonlyArray<Break> = [
     "elementAt(pressedBy(root, path), how)",
     "elementAt(path, how)"
   ],
-  ["a guard hears of no form", "internal/document/mirror.ts", "isSender(e) ? { leadsTo: to }", "isSender(e) ? {}"],
+  ["a guard hears of no form", "internal/document/facts.ts", "isSender(e) ? { leadsTo: to }", "isSender(e) ? {}"],
   [
     "Enter in a field seems to lead nowhere",
     "internal/page/tree.ts",
@@ -102,7 +102,7 @@ const breaks: ReadonlyArray<Break> = [
   ],
   [
     "a button that is off, or for a dialog, seems to send its form",
-    "internal/document/mirror.ts",
+    "internal/document/facts.ts",
     "if (/^dialog$/i.test(",
     "if (/^never$/i.test("
   ],
@@ -122,7 +122,7 @@ const breaks: ReadonlyArray<Break> = [
   ["a model opens the computer's files", "internal/tools/handlers.ts", "isWeb(url)\n        ?", "url\n        ?"],
   // Input
   ["an unknown key is typed", "internal/page/keys.ts", "(key) => !isKnown(key)", "() => false"],
-  ["a text field can be ticked", "Page.ts", "const now = ticked(node)", "const now = HtmlLocator.checked(node)"],
+  ["a text field can be ticked", "Page.ts", "const now = node.props.checked", "const now = HtmlLocator.checked(node)"],
   ["a read waits for an element that is gone", "Page.ts", "isLocator(target) ? Duration", "target ? Duration"],
   ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
   ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],

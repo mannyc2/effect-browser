@@ -115,6 +115,7 @@
             // Our script in the page is sent there as source, so it has the page's own APIs and no Effect.
             "include": [
               "**/packages/browser/src/internal/document/parts.ts",
+              "**/packages/browser/src/internal/document/facts.ts",
               "**/packages/browser/src/internal/document/mirror.ts",
               "**/packages/browser/src/internal/document/reach.ts",
               "**/packages/browser/src/internal/document/see.ts",
