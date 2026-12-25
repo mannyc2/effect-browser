@@ -19,11 +19,19 @@ const packed = readdirSync(join(root, "dist")).map((file) => {
 const folder = mkdtempSync(join(tmpdir(), "effect-browser-packed-"))
 const isWritten = (path: string) => !/node_modules|generated|package\.json|\.test\./.test(path)
 cpSync(join(root, "checks"), join(folder, "checks"), { recursive: true, filter: isWritten })
-cpSync(join(root, "packages/browser/test/model.ts"), join(folder, "packages/browser/test/model.ts"))
+for (const used of ["packages/browser/test/model.ts", "packages/cdp/checks/breaks.ts"]) {
+  cpSync(join(root, used), join(folder, used))
+}
 cpSync(join(root, "tsconfig.base.json"), join(folder, "tsconfig.base.json"))
 writeFileSync(
   join(folder, "package.json"),
-  JSON.stringify({ private: true, type: "module", dependencies: Object.fromEntries([...needed, ...packed]) })
+  JSON.stringify({
+    private: true,
+    type: "module",
+    dependencies: Object.fromEntries([...needed, ...packed]),
+    // They need each other in versions that npm doesn't have yet.
+    overrides: Object.fromEntries(packed)
+  })
 )
 try {
   await $`bun install`.cwd(folder).quiet()

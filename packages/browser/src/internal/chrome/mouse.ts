@@ -1,4 +1,5 @@
 /** The mouse of a tab: it goes to what an act is for, and presses, drags or turns the wheel there. */
+import * as Input from "@effect-browser/cdp/Input"
 import type { Protocol } from "devtools-protocol"
 import * as Array from "effect/Array"
 import * as Duration from "effect/Duration"
@@ -7,7 +8,7 @@ import * as Fiber from "effect/Fiber"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
 import { Page, Patience } from "../../Page.ts"
-import { NotUsable } from "../../PageError.ts"
+import { NotUsable, type Reason } from "../../PageError.ts"
 import { Path, Scrolling } from "../../Presentation.ts"
 import type { Ability } from "../document/documentTypes.ts"
 import * as Keys from "../page/keys.ts"
@@ -16,8 +17,8 @@ import { PageEvent, type Tab } from "../page/pageTypes.ts"
 import type { Tell } from "../page/performing.ts"
 import { titled } from "../page/text.ts"
 import { Held } from "../page/turns.ts"
-import type { Session } from "./cdp.ts"
 import type { Document } from "./document.ts"
+import type { Session } from "./session.ts"
 
 type MouseEvent = Protocol.Input.DispatchMouseEventRequest
 /** What an act is done to: an element, and a point where that was asked for instead. */
@@ -52,7 +53,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
   const mouse = (type: MouseEvent["type"], more?: Partial<MouseEvent>) =>
     Effect.flatMap(
       Held,
-      (held) => session.send("Input.dispatchMouseEvent", { type, ...pointer, modifiers: Keys.modifiers(held), ...more })
+      (held) => session.input(Input.dispatchMouseEvent({ type, ...pointer, modifiers: Keys.modifiers(held), ...more }))
     )
   const moveTo = (box: Box, more?: Partial<MouseEvent>) =>
     Effect.flatMap(Path, (way) =>
@@ -85,7 +86,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
    * the page can change between them. But a field that loses the cursor by it may complain, and so move what is pressed. Then
    * the pointer goes `after` that, to let go there.
    */
-  const press = (button: keyof typeof pressed, count: number, reached: Effect.Effect<void>, after?: Aimed) => {
+  const press = (button: keyof typeof pressed, count: number, reached: Effect.Effect<void, Reason>, after?: Aimed) => {
     const all = Array.flatMap(Array.range(1, count), (clickCount) => [
       mouse("mousePressed", { button, buttons: pressed[button], clickCount }),
       ...(after === undefined ? [] : [follow(after)]),
@@ -96,12 +97,12 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
       Effect.all(all, { concurrency: after === undefined ? all.length : 1, discard: true })
     )
   }
-  const drag = Effect.fnUntraced(function*(from: Aimed, to: Aimed, reached: Effect.Effect<void>) {
+  const drag = Effect.fnUntraced(function*(from: Aimed, to: Aimed, reached: Effect.Effect<void, Reason>) {
     yield* goTo(from, "drag")
     yield* reached
-    yield* Effect.addFinalizer(() => session.tell("Input.setInterceptDrags", { enabled: false }))
-    yield* session.send("Input.setInterceptDrags", { enabled: true })
-    const caught = yield* Effect.forkScoped(Stream.runHead(session.on("Input.dragIntercepted")), {
+    yield* Effect.addFinalizer(() => session.tell(Input.setInterceptDrags({ enabled: false })))
+    yield* session.send(Input.setInterceptDrags({ enabled: true }))
+    const caught = yield* Effect.forkScoped(Stream.runHead(session.on(Input.dragIntercepted)), {
       startImmediately: true
     })
     yield* mouse("mousePressed", { ...left, clickCount: 1 })
@@ -112,7 +113,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
       const dragged = yield* Effect.timeoutOption(Fiber.join(caught), "50 millis")
       if (Option.isNone(dragged) || Option.isNone(dragged.value)) return
       const { data } = dragged.value.value
-      yield* Effect.forEach(drags, (type) => session.send("Input.dispatchDragEvent", { type, ...pointer, data }), {
+      yield* Effect.forEach(drags, (type) => session.input(Input.dispatchDragEvent({ type, ...pointer, data })), {
         concurrency: 1,
         discard: true
       })
@@ -123,7 +124,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
     yield* mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 })
     if (Option.isNone(box)) return yield* unusable(to.element, "hidden")
   }, Effect.scoped)
-  const scroll = Effect.fnUntraced(function*(by: Point, over: Aimed | undefined, reached: Effect.Effect<void>) {
+  const scroll = Effect.fnUntraced(function*(by: Point, over: Aimed | undefined, reached: Effect.Effect<void, Reason>) {
     if (over !== undefined) {
       const { height, width, x, y } = (yield* place(over, "show")).box
       pointer = { x: x + width / 2, y: y + height / 2 }

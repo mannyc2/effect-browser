@@ -84,6 +84,10 @@ describe("an address", () => {
       "https://a.example/#/in?next=https%3A%2F%2Fb.example%3Ftoken%3Dabc%26lang%3Dno",
       "%3Ftoken%3D<redacted>%26lang%3Dno"
     ],
+    [
+      "https://a.example/in?user_otp_1=12&emailOtpValue=9&laptops=x",
+      "in?user_otp_1=<redacted>&emailOtpValue=<redacted>&laptops=x"
+    ],
     ["data:text/html,<a href='?token=abc'>x</a>", "?token=abc"]
   ] as const
   it.effect("goes without its secrets into words and data, but not to a program", () =>
@@ -123,15 +127,13 @@ describe("an act that a guard lets pass", () => {
       `<button id="pay">Pay €10</button><div id="tip" data-testid="tip">Tip €1</div><table><tr><td>Coin</td><td id="price" data-testid="price">64,123.50</td>
       <td><button id="buy">Buy</button></td></tr></table><ul><li><b id="who">Ada</b> <button id="delete">Delete</button></li></ul>`
   })
-  /** Clicks, while a slow guard lets the page change. */
+  /** Clicks, while the page changes under a guard. */
   const clicking = (target: Locator.Locator, change: () => void) =>
     Effect.gen(function*() {
       yield* Page.goto("https://shop.example")
-      yield* Page.click(target).pipe(
-        Act.guard(() => Effect.andThen(Page.evaluate(Schema.Void, change), Effect.sleep("150 millis")))
-      )
+      yield* Page.click(target).pipe(Act.guard(() => Page.evaluate(Schema.Void, change)))
     })
-  it.live("is not done to something else", () =>
+  it.effect("is not done to something else", () =>
     Effect.gen(function*() {
       const failures = yield* Effect.forEach(
         [
@@ -147,26 +149,91 @@ describe("an act that a guard lets pass", () => {
       )
       const at = "at https://shop.example/"
       assert.deepStrictEqual(failures, [
-        `Couldn't click "Pay €10": button "Pay €10" ${at} changed while a guard decided, to button "Pay €1000" ${at}.`,
-        `Couldn't click "Tip €1": div "Tip €1" ${at} changed while a guard decided, to div "Tip €100" ${at}.`,
-        `Couldn't click "Delete": button "Delete" in listitem "Ada Delete" ${at} changed while a guard decided, to ` +
+        `Couldn't click "Pay €10": button "Pay €10" ${at} changed after a guard judged it, to button "Pay €1000" ${at}.`,
+        `Couldn't click "Tip €1": div "Tip €1" ${at} changed after a guard judged it, to div "Tip €100" ${at}.`,
+        `Couldn't click "Delete": button "Delete" in listitem "Ada Delete" ${at} changed after a guard judged it, to ` +
         `button "Delete" in listitem "Bob Delete" ${at}.`,
-        `Couldn't click "Buy": button "Buy" in row "Coin 64,123.50 Buy" ${at} changed while a guard decided, to ` +
+        `Couldn't click "Buy": button "Buy" in row "Coin 64,123.50 Buy" ${at} changed after a guard judged it, to ` +
         `button "Buy" in row "Coin 64,123.50 Buy" ${at}other.`
       ])
       assert.strictEqual(Array.filter(yield* TestBrowser.acts, String.startsWith("click")).length, 0)
     }).pipe(Effect.provide(site)))
 
-  it.live("is done though a price beside it moves, or the element is drawn anew", () =>
+  it.effect("is done though a price beside it moves, its row shows a button, or the element is drawn anew", () =>
     Effect.gen(function*() {
       const price = () => document.querySelector("#price")?.replaceChildren("64,125.10")
       yield* clicking(Locator.text("Buy"), price)
       yield* clicking(Locator.testId("price"), price)
+      yield* clicking(Locator.text("Delete"), () => document.querySelector("li")?.prepend("Edit"))
       yield* clicking(Locator.text("Buy"), () => {
         const buy = document.querySelector("#buy")
         buy?.replaceWith(buy.cloneNode(true))
       })
       assert.strictEqual(Array.filter(yield* TestBrowser.acts, (act) => act === `click "Buy"`).length, 2)
+    }).pipe(Effect.provide(site)))
+})
+
+describe("a guard", () => {
+  const site = TestBrowser.layer({
+    "https://shop.example/cart":
+      `<form action="/pay"><input name="card" aria-label="Card"><input aria-label="Name"><button>Pay</button>
+        <button formaction="https://other.example/later"><b>Later</b></button><button type="reset">Clear</button>
+        <button formmethod="dialog">Close</button><div role="button">Help</div><button type="button">Add</button>
+        <label><i>Agree</i> <input type="checkbox"></label><label for="news"><i>News</i></label><input type="checkbox" id="news" checked></form>
+      <form id="search" action="/find"><input aria-label="Search"></form><button form="search">Find</button>
+      <form method="dialog"><input aria-label="Note"><button>Done</button></form><input aria-label="Alone">
+      <form><input aria-label="One"><input aria-label="Two"></form><a href="?page=2"><i>Next</i></a>`
+  })
+  it.effect("hears of the control that the words are in, or of the field that they label", () =>
+    Effect.gen(function*() {
+      const heard: Array<string> = []
+      yield* Page.goto("https://shop.example/cart")
+      for (const text of ["Later", "Next", "Agree", "News"]) {
+        yield* Page.click(Locator.text(text)).pipe(
+          Act.guard((act) => {
+            if (act._tag !== "Click") return Effect.void
+            heard.push(`${act.element.role} ${act.element.name} ${act.element.isTicked ?? ""}`)
+            return Act.refuse("no")
+          }),
+          Effect.flip
+        )
+      }
+      assert.deepStrictEqual(heard, ["button Later ", "link Next ", "checkbox Agree false", "checkbox News true"])
+    }).pipe(Effect.provide(site)))
+
+  it.effect("hears where a press or Enter sends a form", () =>
+    Effect.gen(function*() {
+      const heard: Record<string, string> = {}
+      const asking = Act.guard((act) => {
+        if ("element" in act) heard[act.element.name] = act.element.leadsTo ?? "nowhere"
+        return Act.refuse("no")
+      })
+      yield* Page.goto("https://shop.example/cart")
+      for (const text of ["Pay", "Later", "Clear", "Close", "Help", "Add", "Find", "Done", "Next"]) {
+        yield* Effect.flip(asking(Page.click(Locator.text(text))))
+      }
+      for (const label of ["Card", "Search", "Note", "Alone", "One"]) {
+        yield* Page.click(Locator.label(label))
+        yield* Effect.flip(asking(Page.type("4")))
+        assert.strictEqual(heard[label], "nowhere")
+        yield* Effect.flip(asking(Page.press("Enter")))
+      }
+      assert.deepStrictEqual(heard, {
+        Pay: "https://shop.example/pay",
+        Later: "https://other.example/later",
+        Clear: "nowhere",
+        Close: "nowhere",
+        Help: "nowhere",
+        Add: "nowhere",
+        Find: "https://shop.example/find",
+        Done: "nowhere",
+        Next: "https://shop.example/cart?page=2",
+        Card: "https://shop.example/pay",
+        Search: "https://shop.example/find",
+        Note: "nowhere",
+        Alone: "nowhere",
+        One: "nowhere"
+      })
     }).pipe(Effect.provide(site)))
 })
 

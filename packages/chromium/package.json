@@ -34,6 +34,9 @@
     "prepack": "rm -rf dist && tsc -p tsconfig.build.json && cp ../../LICENSE .",
     "tarball": "bun pm pack --destination ../../dist"
   },
+  "dependencies": {
+    "@effect-browser/cdp": "workspace:*"
+  },
   "devDependencies": {
     "effect-browser": "workspace:*"
   },

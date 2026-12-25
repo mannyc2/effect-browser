@@ -2,6 +2,8 @@
  * Starts a Chromium on this machine for as long as the program runs. Each time one of these layers is provided, it starts
  * another. To share one, provide it once around all that use it.
  */
+import { close } from "@effect-browser/cdp/Browser"
+import * as Cdp from "@effect-browser/cdp/Cdp"
 import * as Browser from "effect-browser/Browser"
 import type * as Page from "effect-browser/Page"
 import * as Array from "effect/Array"
@@ -133,18 +135,14 @@ const isShort = (path: string) => String.length(path) <= 50
  * Asks Chromium to close, and waits until it has. A signal ends its helpers too, and they write down what pages stored only
  * now and then.
  */
-const closed = Effect.fnUntraced(
-  function*(address: string, chromium: ChildProcessSpawner.ChildProcessHandle) {
-    const socket = yield* Socket.makeWebSocket(address)
-    yield* socket.reader
-    const writer = yield* socket.writer
-    yield* writer.write(`{"id":1,"method":"Browser.close"}`)
-    yield* chromium.exitCode
-  },
-  Effect.scoped,
-  Effect.interruptible,
-  Effect.timeout("10 seconds")
-)
+const closed = (address: string, chromium: ChildProcessSpawner.ChildProcessHandle) =>
+  Layer.build(Cdp.layerWebSocket(address)).pipe(
+    Effect.flatMap((chrome) => Effect.provideContext(Cdp.tell(close()), chrome)),
+    Effect.andThen(chromium.exitCode),
+    Effect.scoped,
+    Effect.interruptible,
+    Effect.timeout("10 seconds")
+  )
 
 /** The provider itself, for `Browser.layer`: a socket to the Chromium that a command starts. */
 export const socket = (command: ChildProcess.Command): Browser.Provider<ChromiumError, Needs> =>

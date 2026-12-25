@@ -1,9 +1,11 @@
 /** One tab of a running Chrome, as a `Page`. */
+import * as Cdp from "@effect-browser/cdp/Cdp"
+import * as Emulation from "@effect-browser/cdp/Emulation"
+import * as Targets from "@effect-browser/cdp/Target"
 import type { Protocol } from "devtools-protocol"
 import * as DateTime from "effect/DateTime"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
 import * as PubSub from "effect/PubSub"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
@@ -13,25 +15,22 @@ import type { Target } from "../page/actTypes.ts"
 import * as Changes from "../page/changes.ts"
 import { couldnt } from "../page/couldnt.ts"
 import { isLocator, isPoint, one } from "../page/find.ts"
-import type { Outline, Point } from "../page/outlineTypes.ts"
-import { type Dialog, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
+import { type Dialog, type Events as Told, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import * as Performing from "../page/performing.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
-import { type Gate, makeTurns } from "../page/turns.ts"
-import type { Session } from "./cdp.ts"
+import type { Gate } from "../page/turns.ts"
 import * as Document from "./document.ts"
 import * as Events from "./events.ts"
 import * as Input from "./input.ts"
 import * as Pictures from "./pictures.ts"
+import { here, named, type Session } from "./session.ts"
 import * as Waiting from "./waiting.ts"
 
 /** What Chrome says of a new tab, and what it shares with the others. */
 export interface Options {
-  readonly session: Session
   readonly browser: Session
   readonly info: Protocol.Target.TargetInfo
-  readonly isHeld: boolean
   readonly gate: Gate
   readonly last: Document.Last
   readonly answer: (dialog: Dialog) => Effect.Effect<boolean | string>
@@ -43,36 +42,41 @@ export interface Open {
   readonly tell: Performing.Tell
 }
 
-export const make: (options: Options) => Effect.Effect<Open, never, Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
-  function*({ answer, browser, gate, info, isHeld, last, session }) {
+/** On the session of the tab. */
+export const make: (
+  options: Options
+) => Effect.Effect<Open, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
+  function*({ answer, browser, gate, info, last }) {
+    const session = yield* here
     const { openerId, targetId } = info
     const id = Id.make(targetId)
     const events = yield* PubSub.unbounded<PageEvent>()
     const tell: Performing.Tell = (event) =>
       Effect.flatMap(DateTime.now, (at) => PubSub.publish(events, event({ at, page: id })))
-    yield* Events.follow(session, targetId, tell, answer)
+    yield* Events.follow(targetId, tell, answer)
     // A tab that another one covers draws nothing and hardly takes input, unless it seems to be in front.
-    yield* session.tell("Emulation.setFocusEmulationEnabled", { enabled: true })
-    const document = yield* Document.follow(session, targetId, last)
-    const { addInitScript, running, send, start } = Waiting.make(session, info, isHeld)
-    const pictures = yield* Pictures.make(session, document, running)
-    const turns = makeTurns(gate)
+    yield* Cdp.tell(Emulation.setFocusEmulationEnabled({ enabled: true }))
+    const document = yield* Document.follow(targetId, last)
+    const { addInitScript, running, send, start } = yield* Waiting.make(targetId)
+    const pictures = yield* Pictures.make(document, running)
+    const turns = gate.page()
     let lastAct: Changes.Done | undefined
 
-    /** An element of the page, or all of the page where there is none such. */
-    const elementOf = (ref: string | undefined, { root, url }: Outline, point?: Point) => {
-      const path = ref === undefined ? Option.none() : Tree.pathTo(root, Tree.refOf(ref))
-      return Tree.elementAt(Option.getOrElse(path, (): Tree.Path => [root]), url, { point })
-    }
-    const aim = Effect.fnUntraced(function*(target: Target | "cursor") {
+    const aim = Effect.fnUntraced(function*(target: Target | "cursor" | "enter") {
       // What the page names now is in every later outline, unless it has gone.
-      if (target === "cursor") return elementOf(yield* document.focused, yield* document.read)
-      if (isPoint(target)) return elementOf(yield* document.at(target), yield* document.read, target)
+      if (target === "cursor" || target === "enter") {
+        const ref = yield* document.focused
+        return Tree.meant(yield* document.read, ref, { isEnter: target === "enter" })
+      }
+      if (isPoint(target)) {
+        const ref = yield* document.at(target)
+        return Tree.meant(yield* document.read, ref, { point: target })
+      }
       // An element has to be there now. Only a locator can wait for one that is still to come.
       const outlines = isLocator(target) ? document.seen : Stream.fromEffect(document.read)
       const patience = Duration.toMillis(yield* Patience)
       const [outline, { ref }] = yield* one({ outlines, settled: document.settled }, target, patience)
-      return elementOf(ref, outline)
+      return Tree.meant(outline, ref, { ref })
     })
 
     const reading = <A, E extends Reason>(tried: string, effect: Effect.Effect<A, E>) =>
@@ -105,14 +109,15 @@ export const make: (options: Options) => Effect.Effect<Open, never, Scope.Scope>
       events: Stream.fromPubSub(events),
       // One that is closed while it waits would leave its opener waiting for ever.
       close: running.pipe(
-        Effect.andThen(browser.send("Target.closeTarget", { targetId })),
+        Effect.andThen(browser.send(Targets.closeTarget({ targetId }))),
         Effect.andThen(Effect.flip(session.ended)),
         Effect.mapError(couldnt("close the tab")),
         Effect.asVoid
       ),
       addInitScript: (source) => Effect.mapError(addInitScript(source), couldnt("add an init script")),
-      send: (method, ...params) => Effect.mapError(send(method, ...params), couldnt(`send ${method}`)),
-      on: (event) => Stream.mapError(session.on(event), couldnt(`follow ${event}`))
+      send: (method, ...params) => send(named(method)(...params)).pipe(Effect.mapError(couldnt(`send ${method}`))),
+      on: <K extends keyof Told>(event: K) =>
+        Stream.mapError(session.on(Cdp.event<K, Told[K][0]>(event)), couldnt(`follow ${event}`))
     }
     return { page, start, tell }
   }

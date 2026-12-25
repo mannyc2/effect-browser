@@ -20,7 +20,7 @@ program never names it, and one that needs another puts it in its place.
 | Folder in `packages/browser/src` | What it does                                                                                             |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | the folder itself                | What users see, and nothing else                                                                         |
-| `internal/chrome`                | One tab of a real Chrome over its own protocol: the connection, tabs, input, pictures, requests          |
+| `internal/chrome`                | One tab of a real Chrome over its own protocol: tabs, input, pictures, requests                          |
 | `internal/document`              | Our script in each page: its tree, what covers what, when it is quiet. Sent as source                    |
 | `internal/page`                  | What every kind of browser shares: acts and their guards, turns, outlines in words, changes, keys, rules |
 | `internal/testing`               | One tab over happy-dom, with the same script                                                             |
@@ -29,9 +29,12 @@ program never names it, and one that needs another puts it in its place.
 `bun run size` says how large each is. `packages/chromium` starts a Chrome on this machine. `release` has npm publish the
 packages.
 
+The protocol itself is a package of its own, [`@effect-browser/cdp`](packages/cdp/README.md), for whoever needs Chrome's own
+commands and nothing else. It knows nothing of this library.
+
 ## What Effect does inside
 
-`Socket` is the connection. `PubSub` and `Stream` carry events, `Deferred` replies. A `Semaphore` with one permit keeps a tab's
+A session of Chrome's is a service, so what sets a tab up runs on the tab at hand. `PubSub` and `Stream` carry events. A `Semaphore` with one permit keeps a tab's
 acts in the order asked, guards included. `SubscriptionRef` holds what a page shows, so a slow reader gets the newest. Effect's
 own locators find elements. `Context.Reference` holds the parts that have a default, `Scope` closes tabs and the browser, and
 `LayerRef` changes a browser under a running program. A request rule answers with an `HttpServerResponse`, as a route of
@@ -75,9 +78,12 @@ ours. Every public function that does something is a span.
 - **A secret shows nowhere in words:** not in outlines, acts, errors, logs or a test's list of acts. That holds for a `Redacted`,
   for what is written in a field for a password, a card or a code, and for the tokens in an address. A program still has every
   address whole; `Address` leaves the secrets out when it is encoded.
-- **What a guard let pass is what is done.** If it took its time, the act is planned again, and fails if its page, name, place
-  or link has changed. A number in a row may move, as prices do. That guards against accidents, not against a page that means
-  harm, which can do anything when it is clicked.
+- **What a guard let pass is what is done.** Right before the press, with the pointer there already, the page is read once more,
+  and the act fails if its page, name, place or link has changed. A number in a row may move, as prices do, and a row may show
+  buttons of its own under the pointer. That guards against accidents, not against a page that means harm, which can do anything
+  when it is clicked.
+- **A guard hears of the control, whatever was named.** A click at a point, or on the words in a button, is judged as one on the
+  button or link around it, or on the field of a label, with the address where that leads or sends its form.
 - **A walk stops rather than guesses.** An act is done again only to an element of the same role, name and surroundings, on the
   same site, and a secret goes only into a field for one. A number in a row counts as well, since it may be all that tells that
   row from the others. A caller who knows better says so with `Walk.Likeness`, or lets a model go on from there.

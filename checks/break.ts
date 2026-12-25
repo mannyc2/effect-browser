@@ -6,24 +6,41 @@ import { $ } from "bun"
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
 import { basename, join } from "node:path"
+import { breaks as inCdp } from "../packages/cdp/checks/breaks.ts"
 
 type Break = readonly [what: string, file: string, from: string, to: string]
-const breaks: ReadonlyArray<Break> = [
+const inBrowser: ReadonlyArray<Break> = [
   // Turns
   [
     "acts don't take turns",
     "internal/page/turns.ts",
-    "turn.withPermit(owning(turn, gate.hold)(whole))",
-    "owning(turn, gate.hold)(whole)"
+    "!Array.some(underWay, isHere) &&",
+    "true ||"
   ],
-  ["a read doesn't wait for acts", "internal/page/turns.ts", "own.has(turn) ? Effect.void : last", "Effect.void"],
+  ["acts come in any order", "internal/page/turns.ts", " && other.nth < turn.nth", " && other.nth > turn.nth"],
+  ["a read doesn't wait for acts", "internal/page/turns.ts", "isHere(turn) && turn.nth < before &&", "false &&"],
   [
-    "pauseUntil stops nothing",
+    "a read waits for a person",
     "internal/page/turns.ts",
-    "acting.take(EVERYONE)",
-    "Effect.sync(() => open.openUnsafe())"
+    "(holder === undefined || turn.rank > 0 || Array",
+    "(true || Array"
   ],
-  ["a person's own acts wait too", "internal/page/turns.ts", "own.has(gate.hold) ? inTurn(whole) : ", ""],
+  ["pauseUntil stops nothing", "internal/page/turns.ts", "once(isFree, () => ({ holder }))", "once(isFree)"],
+  ["a person's own acts wait too", "internal/page/turns.ts", "rank: isHolder ? 2", "rank: isHolder ? 0"],
+  [
+    "a pause doesn't wait for the act under way",
+    "internal/page/turns.ts",
+    "Array.isReadonlyArrayEmpty(underWay)",
+    "true"
+  ],
+  ["a pause waits for itself", "internal/page/turns.ts", "if (isHolder) return yield* effect", ""],
+  ["a guard's pause waits for its own act", "internal/page/turns.ts", "Array.difference(underWay, acts)", "underWay"],
+  [
+    "a guard that gives up a pause loses its act",
+    "internal/page/turns.ts",
+    "Effect.onInterrupt(() => change(goOn))",
+    "Effect.onInterrupt(() => Effect.void)"
+  ],
   // Guards
   ["guards run outside in", "internal/page/performing.ts", "yield* Hooks", "Array.reverse(yield* Hooks)"],
   ["a guard sees its own acts", "internal/page/performing.ts", "Array.drop(hooks, i + 1)", "hooks"],
@@ -43,7 +60,26 @@ const breaks: ReadonlyArray<Break> = [
     `Redacted.isRedacted(text) ? "<redacted>" : quoted(text)`,
     "Redacted.isRedacted(text) ? `${Redacted.value(text)}` : quoted(text)"
   ],
-  ["a password shows", "internal/document/mirror.ts", "isSecret(e) ?", "e.id ?"],
+  ["a password shows", "internal/document/facts.ts", "isSecret(e) ?", "e.id ?"],
+  ["what is written in a secret editor shows", "internal/document/mirror.ts", " || isEditor(e) && isSecret(e)", ""],
+  ["a code's name isn't known", "internal/page/addresses.ts", "/^otp|[^a-z]otp|O[Tt][Pp]/.test(name)", "false"],
+  // Outlines
+  ["transparent words show", "internal/document/mirror.ts", ` || style.opacity === "0")`, ")"],
+  ["what is folded shows", "internal/document/mirror.ts", `if (is(e, "details") && !e.open)`, "if (false)"],
+  ["a hidden label names nothing", "internal/document/facts.ts", ": unseenName(e)", ": undefined"],
+  [
+    "what a group turns off looks alive",
+    "internal/document/facts.ts",
+    "(isOff || e.matches(\":disabled\"))",
+    "e.hasAttribute(\"disabled\")"
+  ],
+  ["what opens more isn't a control", "internal/document/facts.ts", ` || is(e, "summary") ?`, " ?"],
+  [
+    "controls in a control are lost",
+    "internal/page/words.ts",
+    `if (node.role !== "listbox") return Array.forEach(controlsIn(node), visit)`,
+    `if (node.role !== "listbox") return`
+  ],
   ["a password shows once the page shows it", "internal/document/parts.ts", ") secrets.add(e)", ") return true"],
   [
     "a password written as a plain text shows",
@@ -67,8 +103,28 @@ const breaks: ReadonlyArray<Break> = [
   [
     "an act goes on though what it was for has changed",
     "internal/page/performing.ts",
-    "Array.isReadonlyArrayEmpty(hooks) || isSame(act, now)",
-    "true"
+    "(now) => isSame(act, now),",
+    "() => true,"
+  ],
+  ["a price that is higher is the same one", "internal/page/approval.ts", ` && !/\\d/.test(between)`, ""],
+  [
+    "a guard hears of an icon only",
+    "internal/page/tree.ts",
+    "elementAt(pressedBy(root, path), how)",
+    "elementAt(path, how)"
+  ],
+  ["a guard hears of no form", "internal/document/facts.ts", "{} : { leadsTo: to }", "{} : {}"],
+  [
+    "Enter in a field seems to lead nowhere",
+    "internal/page/tree.ts",
+    "isEnter && node.props.enterLeadsTo",
+    "undefined"
+  ],
+  [
+    "a button that is off, or for a dialog, seems to send its form",
+    "internal/document/facts.ts",
+    "if (/^dialog$/i.test(",
+    "if (/^never$/i.test("
   ],
   ["a price that moves stops an act", "internal/page/approval.ts", "return moves ? words : name", "return name"],
   [
@@ -80,7 +136,7 @@ const breaks: ReadonlyArray<Break> = [
   ["a model opens the computer's files", "internal/tools/handlers.ts", "isWeb(url)\n        ?", "url\n        ?"],
   // Input
   ["an unknown key is typed", "internal/page/keys.ts", "(key) => !isKnown(key)", "() => false"],
-  ["a text field can be ticked", "Page.ts", "const now = ticked(node)", "const now = HtmlLocator.checked(node)"],
+  ["a text field can be ticked", "Page.ts", "const now = node.props.checked", "const now = HtmlLocator.checked(node)"],
   ["a read waits for an element that is gone", "Page.ts", "isLocator(target) ? Duration", "target ? Duration"],
   ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
   ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],
@@ -106,18 +162,23 @@ const breaks: ReadonlyArray<Break> = [
   ],
   [
     "a command that answers is only told",
-    "internal/chrome/waiting.ts",
+    "internal/chrome/session.ts",
     "(?!NetworkConditionsByRule)",
     ""
   ],
-  ["cookies are set without waiting", "internal/chrome/waiting.ts", "|Cookie$", ""],
+  ["cookies are set without waiting", "internal/chrome/session.ts", "|Cookie$", ""],
   [
     "live pictures can't be given up",
     "internal/chrome/pictures.ts",
-    `yield* session.send("Page.startScreencast", { ...jpeg, everyNthFrame: 1 })`,
-    `yield* Effect.uninterruptible(session.send("Page.startScreencast", { ...jpeg, everyNthFrame: 1 }))`
+    "yield* send(Page.startScreencast({ ...jpeg, everyNthFrame: 1 }))",
+    "yield* Effect.uninterruptible(send(Page.startScreencast({ ...jpeg, everyNthFrame: 1 })))"
   ],
-  ["a command fails between two pages", "internal/chrome/cdp.ts", "while: isBetweenPages", "while: () => false"],
+  [
+    "a request goes on when Chrome doesn't take its answer",
+    "internal/chrome/requests.ts",
+    `Effect.catchCause(() => Fetch.failRequest({ requestId: event.requestId, errorReason: "Failed" })),`,
+    ""
+  ],
   [
     "a page that hasn't drawn yet has no picture",
     "internal/chrome/pictures.ts",
@@ -131,6 +192,12 @@ const breaks: ReadonlyArray<Break> = [
     "Effect.andThen(Effect.never)"
   ],
   ["live pictures are on Chrome's clock", "internal/chrome/pictures.ts", "shown + shortest", "shown"],
+  [
+    "an input that closed its tab failed",
+    "internal/chrome/session.ts",
+    "error.unanswered !== undefined",
+    "false"
+  ],
   // Requests
   ["the outermost rule answers first", "internal/page/requests.ts", "of Array.reverse(rules)", "of rules"],
   [
@@ -164,6 +231,7 @@ const breaks: ReadonlyArray<Break> = [
     "if (isMiss(act, reason)) reachedPage = false",
     ""
   ],
+  ["rules answer for Chrome's own extensions", "internal/chrome/requests.ts", `"chrome-extension:"`, `"nothing"`],
   // Changes and presentation
   ["changes don't name their act", "internal/page/changes.ts", "lastAct(), unrest", "undefined, unrest"],
   ["a feed is an act's doing", "internal/page/changes.ts", "|| times > 1", ""],
@@ -212,34 +280,45 @@ interface Report {
 }
 const here = join(import.meta.dir, "..")
 const root = mkdtempSync(join(tmpdir(), "broken-"))
-const one = async ([what, file, from, to]: Break, i: number) => {
+// One copy at the start, so that the library can be worked on meanwhile.
+const whole = join(root, "whole")
+for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
+  // Another check may be building `dist`, and nothing here reads it.
+  const filter = (path: string) => basename(path) !== "dist"
+  cpSync(join(here, part), join(whole, part), { recursive: true, verbatimSymlinks: true, filter })
+}
+/** The breaks of each package, and where its tests are. */
+const breaks = [
+  ...inCdp.map((it) => ({ it, source: "packages/cdp/src", tests: ["packages/cdp"] })),
+  ...inBrowser.map((it) => ({ it, source: "packages/browser/src", tests: ["packages/browser", "checks"] }))
+]
+const one = async ({ it: [what, file, from, to], source, tests }: typeof breaks[number], i: number) => {
   const copy = join(root, `${i}`)
-  for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
-    // Another check may be building `dist`, and nothing here reads it.
-    const filter = (path: string) => basename(path) !== "dist"
-    cpSync(join(here, part), join(copy, part), { recursive: true, verbatimSymlinks: true, filter })
-  }
+  cpSync(whole, copy, { recursive: true, verbatimSymlinks: true })
   symlinkSync(join(here, "node_modules"), join(copy, "node_modules"))
-  const path = join(copy, "packages/browser/src", file)
+  const path = join(copy, source, file)
   const text = readFileSync(path, "utf8")
   const places = text.split(from).length - 1
   if (places !== 1) return `NOT FOUND ${what} (${places} places)`
   writeFileSync(path, text.replace(from, () => to))
   const out = join(copy, "out.json")
-  await $`bun --bun node_modules/.bin/vitest run --testTimeout 3000 --reporter=json --outputFile=${out}`.cwd(copy)
-    .quiet().nothrow()
+  // The first test that fails is enough. The cache would be shared with whatever else runs, which may empty it.
+  const options = ["--testTimeout=3000", "--bail=1", "--fsModuleCache=false", "--reporter=json", `--outputFile=${out}`]
+  await $`bun --bun node_modules/.bin/vitest run ${tests} ${options}`.cwd(copy).quiet().nothrow()
   if (!existsSync(out)) return `DIDN'T RUN ${what}`
   const { testResults }: Report = JSON.parse(readFileSync(out, "utf8"))
-  const failed = testResults.flatMap(({ assertionResults, message }) => {
-    const names = assertionResults.filter(({ status }) => status === "failed").map(({ fullName }) => fullName)
-    return names.length > 0 || message === "" ? names : [message.slice(0, 200)]
-  })
   rmSync(copy, { recursive: true })
-  return failed.length === 0 ? `UNNOTICED ${what}` : `noticed   ${what}: ${failed.join(" | ")}`
+  const failed = testResults.flatMap(({ assertionResults }) =>
+    assertionResults.filter(({ status }) => status === "failed").map(({ fullName }) => fullName)
+  )
+  if (failed.length > 0) return `noticed   ${what}: ${failed.join(" | ")}`
+  // A file that couldn't run has noticed nothing: the break left no code, or something else is wrong.
+  const broken = testResults.find(({ assertionResults, message }) => assertionResults.length === 0 && message !== "")
+  return broken === undefined ? `UNNOTICED ${what}` : `DIDN'T RUN ${what}: ${broken.message.slice(0, 200)}`
 }
 
 const chosen = process.argv.slice(2)
-const queue = breaks.filter(([what]) => chosen.length === 0 || chosen.some((part) => what.includes(part)))
+const queue = breaks.filter(({ it: [what] }) => chosen.length === 0 || chosen.some((part) => what.includes(part)))
 const results: Array<string> = []
 let next = 0
 const few = Math.max(2, Math.min(4, Math.floor(availableParallelism() / 2)))

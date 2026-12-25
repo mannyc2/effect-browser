@@ -159,8 +159,12 @@ await runAll({
     return is(new Set(yield* Effect.all([id, mine, mine], { concurrency: 3 })).size, 3)
   }),
   "a new one before the old one goes": Effect.gen(function*() {
+    let opened = 0
     const id = Effect.map(Page.Page, ({ id }) => id)
-    const browsers = yield* Browser.keep(local)
+    const browsers = yield* Browser.keep(Layer.tap(local, () =>
+      Effect.sync(() => {
+        opened++
+      })))
     const [started, refreshed] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
     const old = yield* Effect.forkChild(
       Effect.gen(function*() {
@@ -177,7 +181,16 @@ await runAll({
     const second = yield* id.pipe(Effect.provide(browsers.get))
     yield* Deferred.succeed(refreshed, undefined)
     const [first, two] = yield* Fiber.join(old)
-    return first !== second && two === 2 ? undefined : `${first} ${second} ${two}`
+    // The end of the old one, or of one that nobody uses, does nothing to the new one.
+    yield* Effect.sleep("300 millis")
+    const third = yield* id.pipe(Effect.provide(browsers.get))
+    const before = opened
+    yield* browsers.refresh
+    yield* Effect.sleep("300 millis")
+    yield* id.pipe(Effect.provide(browsers.get))
+    return first !== second && two === 2
+      ? is([second === third, before, opened], [true, 2, 3])
+      : `${first} ${second} ${two}`
   }).pipe(Effect.scoped),
   "one that runs already": Effect.gen(function*() {
     const { layer, own } = yield* attached

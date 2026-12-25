@@ -36,6 +36,7 @@
     "tarball": "bun pm pack --destination ../../dist"
   },
   "dependencies": {
+    "@effect-browser/cdp": "workspace:*",
     "devtools-protocol": "0.0.1781925"
   },
   "peerDependencies": {

@@ -4,7 +4,7 @@ import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { createRequire } from "node:module"
-import { answersNothing } from "../src/internal/chrome/waiting.ts"
+import { answersNothing } from "../src/internal/chrome/session.ts"
 
 const Answer = Schema.Struct({ optional: Schema.optional(Schema.Boolean) })
 const Command = Schema.Struct({ name: Schema.String, returns: Schema.optional(Schema.Array(Answer)) })

@@ -1,4 +1,6 @@
 /** What a tab looks like, once or live. */
+import * as Cdp from "@effect-browser/cdp/Cdp"
+import * as Page from "@effect-browser/cdp/Page"
 import * as Clock from "effect/Clock"
 import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
@@ -13,8 +15,8 @@ import { NotFound, NotUsable } from "../../PageError.ts"
 import type { Box, Ref } from "../page/outlineTypes.ts"
 import { Screenshot } from "../page/pageTypes.ts"
 import { next } from "../page/streams.ts"
-import type { Failure, Session } from "./cdp.ts"
 import type { Document } from "./document.ts"
+import { type Failure, here } from "./session.ts"
 
 export interface Pictures {
   readonly screenshot: (
@@ -37,17 +39,17 @@ const isBlank = (error: Failure): boolean =>
 
 /** `running` waits until the tab can be pictured. */
 export const make: (
-  session: Session,
   document: Pick<Document, "ask" | "begun">,
   running: Effect.Effect<void>
-) => Effect.Effect<Pictures, never, Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
-  function*(session, document, running) {
+) => Effect.Effect<Pictures, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
+  function*(document, running) {
+    const { ended, send } = yield* here
     /** The whole window. Chrome never answers for a document that goes away meanwhile, so it is asked again in the next. */
     const taken = (quality: number): Effect.Effect<string, Failure> =>
       document.begun(Effect.void).pipe(
         Effect.andThen(Effect.suspend(() => taken(quality))),
         Effect.raceFirst(
-          session.send("Page.captureScreenshot", { ...jpeg, quality }).pipe(
+          send(Page.captureScreenshot({ ...jpeg, quality })).pipe(
             Effect.retry({ while: isBlank, schedule: Schedule.spaced("20 millis"), times: 100 }),
             Effect.map(({ data }) => data)
           )
@@ -72,23 +74,21 @@ export const make: (
     let shortest = Infinity
     const frames = Stream.callback<Screenshot, Failure>(Effect.fnUntraced(function*(queue) {
       yield* running
-      yield* session.listen(
-        "Page.screencastFrame",
-        Effect.fnUntraced(function*({ data, metadata, sessionId }) {
+      // Chrome makes the next picture once this is done with one.
+      yield* send(Cdp.answer(
+        Page.screencastFrame,
+        Effect.fnUntraced(function*({ data, metadata }) {
           const now = yield* Clock.currentTimeMillis
           const shown = metadata.timestamp === undefined ? now : metadata.timestamp * 1000
           shortest = Math.min(shortest, now - shown)
           const box = { x: 0, y: 0, width: metadata.deviceWidth, height: metadata.deviceHeight }
           yield* Queue.offer(queue, yield* picture(data, box, DateTime.makeUnsafe(shown + shortest)))
-          yield* session.tell("Page.screencastFrameAck", { sessionId })
         })
-      )
-      // While a page is on its way, Chrome answers neither. So one who gives up mustn't wait for them.
-      yield* Effect.addFinalizer(() => session.tell("Page.stopScreencast"))
-      yield* session.send("Page.startScreencast", { ...jpeg, everyNthFrame: 1 })
+      ))
+      yield* send(Page.startScreencast({ ...jpeg, everyNthFrame: 1 }))
     }))
     const screencast = yield* frames.pipe(
-      Stream.interruptWhen(session.ended),
+      Stream.interruptWhen(ended),
       Stream.share({ capacity: 1, strategy: "sliding", replay: 1 })
     )
     return {

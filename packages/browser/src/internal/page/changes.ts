@@ -25,7 +25,7 @@ const isLoad = Act.isAnyOf(["Goto", "Back", "Reload"])
  */
 type Unrest = Map<string, { readonly times: number; readonly at: number }>
 
-const states = ["disabled", "aria-expanded", "aria-checked", "aria-selected", "aria-pressed"]
+const states = ["disabled", "aria-expanded", "aria-selected", "aria-pressed"]
 const stateOf = ({ attrs }: Node): string => {
   const on = Array.filter(states, (name) => attrs[name] !== undefined)
   return Array.join(Array.map(on, (name) => tidy(`${String.replace(name, "aria-", "")} ${attrs[name]}`)), ", ") ||
@@ -87,7 +87,7 @@ export const between = (
     // What a page does once it has opened is its own doing.
     const followed = recent === undefined || isLoad(recent) || times > 1 ? undefined : recent
     if (followed === undefined) unrest.set(what, { times: last === now ? times : times + 1, at: now })
-    const element = Tree.elementAt(path, after.url, { name: kind === "changed" ? caption(path) : undefined })
+    const element = Tree.elementAt(path, { name: kind === "changed" ? caption(path) : undefined })
     return new Change({ kind, element, ...texts, at, times: 1, ...(followed !== undefined && { followed }) })
   }
   const changed = (path: Tree.Path, before: string, after: string) =>

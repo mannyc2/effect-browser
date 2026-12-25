@@ -19,7 +19,7 @@ import { vi } from "vitest"
 import { packages, program, providers } from "../alchemy.run.ts"
 
 vi.stubEnv("GITHUB_TOKEN", "made-up")
-const [browser, chromium] = packages
+const [cdp, browser, chromium] = packages
 
 interface World {
   /** Whether the owner ticks the box that has npm ask nothing for five minutes. */
@@ -80,7 +80,7 @@ const outside = (world: World) => {
       happened.push(`npm trusts release.yml for ${decodeURIComponent(trusting)}`)
       const claims = { repository: "mannyc2/effect-browser", environment: "npm", workflow_ref: { file: "release.yml" } }
       const added = { id: "1", type: "github", claims, permissions: ["createStagedPackage"] }
-      return [200, trusting === browser?.name ? [added] : added]
+      return [200, trusting === cdp?.name ? [added] : added]
     }
     const [, approved] = /^\/-\/stage\/of%20([^/]+)\/approve$/.exec(path) ?? []
     if (approved !== undefined && method === "POST") {
@@ -124,7 +124,7 @@ const outside = (world: World) => {
         return [200, { workflow_run_id: 7, run_url: "", html_url: "" }]
       case "GET actions/runs/7":
         if (runs++ === 0) return [200, run("in_progress")]
-        packages.forEach(({ name, version }, index) => staged.set(name, { version, looksLeft: 3 - 2 * index }))
+        packages.forEach(({ name, version }, index) => staged.set(name, { version, looksLeft: 5 - 2 * index }))
         return [200, run("completed")]
       case "GET releases":
         return [200, []]
@@ -181,7 +181,7 @@ const outside = (world: World) => {
 const signIn = "The owner sees /login"
 const confirm = "The owner sees /auth/cli/confirm"
 
-it.effect("asks the owner twice, and has both packages out in order", () =>
+it.effect("asks the owner twice, and has all packages out in order", () =>
   Effect.gen(function*() {
     const { release } = outside({ ticks: true, ci: "success", present: () => true })
     const first = yield* release
@@ -189,9 +189,11 @@ it.effect("asks the owner twice, and has both packages out in order", () =>
     assert.deepStrictEqual(first.happened, [
       signIn,
       confirm,
+      `npm trusts release.yml for ${cdp?.name}`,
       `npm trusts release.yml for ${browser?.name}`,
       `npm trusts release.yml for ${chromium?.name}`,
       "GitHub builds main",
+      `npm publishes ${cdp?.name}@${cdp?.version}`,
       `npm publishes ${browser?.name}@${browser?.version}`,
       `npm publishes ${chromium?.name}@${chromium?.version}`,
       `GitHub releases v${browser?.version}`
@@ -214,14 +216,14 @@ it.effect("opens one page at a time for an owner who wants to be asked each time
       what === signIn || what === confirm ? "page" : what.split(" ").slice(0, 2).join(" ")
     )
     assert.deepStrictEqual(asked, [
-      ...["page", "page", "npm trusts", "page", "npm trusts", "GitHub builds"],
-      ...["page", "npm publishes", "page", "npm publishes", "GitHub releases"]
+      ...["page", "page", "npm trusts", "page", "npm trusts", "page", "npm trusts", "GitHub builds"],
+      ...["page", "npm publishes", "page", "npm publishes", "page", "npm publishes", "GitHub releases"]
     ])
   }))
 
 it.effect("goes on where it stopped when the owner went away", () =>
   Effect.gen(function*() {
-    const { release } = outside({ ticks: false, ci: "success", present: (page) => page !== 5 })
+    const { release } = outside({ ticks: false, ci: "success", present: (page) => page !== 7 })
     const first = yield* release
     assert.include(first.failure, "Nobody used npm's page")
     assert.deepStrictEqual(first.happened.slice(-2), [`npm publishes ${browser?.name}@${browser?.version}`, confirm])

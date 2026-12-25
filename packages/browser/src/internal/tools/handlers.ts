@@ -2,6 +2,7 @@
 import * as Prompt from "effect/ai/Prompt"
 import * as Array from "effect/Array"
 import * as Context from "effect/Context"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
@@ -15,7 +16,7 @@ import { Patience } from "../../Page.ts"
 import type { PageError } from "../../PageError.ts"
 import { withoutSecrets } from "../page/addresses.ts"
 import type { Point, Ref } from "../page/outlineTypes.ts"
-import { Browser, type Id, Page, type Tab } from "../page/pageTypes.ts"
+import { Browser, type Id, Page, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import { next } from "../page/streams.ts"
 import { quoted } from "../page/text.ts"
 import { unlessSet } from "../page/unlessSet.ts"
@@ -31,23 +32,37 @@ export const ScreenshotSize = /*#__PURE__*/ Context.Reference<number>("effect-br
 /** Where a model may go by itself. Other addresses open files of this computer, or pages of Chrome's own. */
 const isWeb = (url: string) => /^(https?:|data:|about:blank$)/i.test(url)
 
+/** A box that the page put up, and what was done about it. */
+const boxed = ({ answer, kind, message }: Extract<PageEvent, { readonly _tag: "DialogAnswered" }>): string => {
+  if (kind === "alert") return `A box said ${quoted(message)}.`
+  const asked = kind === "beforeunload" ? "whether to leave the page" : quoted(message)
+  const said = answer === "true" ? "OK" : answer === "false" ? "Cancel" : quoted(answer)
+  return `A box asked ${asked}, and the answer was ${said}.`
+}
+
 /** The tools on the browser at hand, and the page that follows the model from tab to tab. */
 export const make = /*#__PURE__*/ Effect.gen(function*() {
   const browser = yield* Browser
   const tab = yield* SubscriptionRef.make(yield* Page)
   const page = following(tab)
   const calls = yield* Semaphore.make(1)
-  const outline = next(page.outlines)
+  /** Fails after a while, as a script of the page may never end. */
+  const outline = Effect.timeoutOrElse(next(page.outlines), {
+    duration: "10 seconds",
+    orElse: () => Effect.fail("The page doesn't answer. It may be busy: wait for it, or go elsewhere.")
+  })
   /** Pixels of the page for each pixel of the picture that the model saw last. */
   let zoom = 1
   const larger = ({ x, y }: Point): Point => ({ x: x * zoom, y: y * zoom })
   const at = (target: Ref | Point) => Predicate.isString(target) ? target : larger(target)
-  const numberOf = (id: Id) =>
-    Effect.map(
-      browser.pages,
-      (pages) =>
-        Option.match(Array.findFirstIndex(pages, (page) => page.id === id), { onNone: () => 0, onSome: (i) => i + 1 })
-    )
+  /** A tab keeps its number, so that it never means another one. */
+  const numbers = new Map<Id, number>()
+  const numbered = Effect.map(browser.pages, (pages) =>
+    Array.map(pages, (page) => {
+      const number = numbers.get(page.id) ?? numbers.size + 1
+      numbers.set(page.id, number)
+      return { page, number }
+    }))
 
   /** Where the tab of the moment has been closed, goes on in the one that opened it, or in the first. */
   const keepOpen = Effect.gen(function*() {
@@ -76,23 +91,42 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
         Stream.runForEach((page) => Effect.sync(() => opened.push(page))),
         Effect.forkScoped({ startImmediately: true })
       )
-      const changes = yield* during(doing)
-      const [other] = opened
-      yield* other === undefined ? keepOpen : SubscriptionRef.set(tab, other)
-      if (page.id !== from.id) {
-        yield* page.settled
-        const number = yield* numberOf(page.id)
-        const did = other === undefined
-          ? `This closed the tab. You are in tab ${number} now.`
-          : `This opened tab ${number}, where you are now.`
-        return `${did}\n${format(yield* outline)}`
-      }
-      const brief = Array.map(
-        Array.filter(changes, ({ kind }) => kind === "came and went"),
-        ({ after = "" }) => `Shown for a moment: ${quoted(after)}`
+      const boxes: Array<string> = []
+      yield* page.events.pipe(
+        Stream.runForEach((event) =>
+          Effect.sync(() => {
+            if (event._tag === "DialogAnswered") boxes.push(boxed(event))
+          })
+        ),
+        Effect.ignore,
+        Effect.forkScoped({ startImmediately: true })
       )
-      const lines = Array.filter([difference(before, yield* outline), ...brief], String.isNonEmpty)
-      return Array.join(lines, "\n") || "Nothing changed on the page."
+      const done = yield* Deferred.make<void>()
+      const became = Effect.gen(function*() {
+        const changes = yield* during(Effect.tap(doing, Deferred.succeed(done, undefined)))
+        const [other] = opened
+        yield* other === undefined ? keepOpen : SubscriptionRef.set(tab, other)
+        if (page.id !== from.id) {
+          yield* page.settled
+          const number = Array.findFirst(yield* numbered, (tab) => tab.page.id === page.id).pipe(
+            Option.match({ onNone: () => "another tab", onSome: ({ number }) => `tab ${number}` })
+          )
+          const did = other === undefined
+            ? `This closed the tab. You are in ${number} now.`
+            : `This opened ${number}, where you are now.`
+          return [did, format(yield* outline)]
+        }
+        const brief = Array.map(
+          Array.filter(changes, ({ kind }) => kind === "came and went"),
+          ({ after = "" }) => `Shown for a moment: ${quoted(after)}`
+        )
+        return [difference(before, yield* outline), ...brief]
+      })
+      const hangs = Effect.andThen(Deferred.await(done), Effect.sleep("5 seconds")).pipe(
+        Effect.as(["This was done, but the page doesn't answer since. It may be busy: wait for it, or go elsewhere."])
+      )
+      const lines = yield* Effect.raceFirst(became, hangs)
+      return Array.join(Array.filter([...boxes, ...lines], String.isNonEmpty), "\n") || "Nothing changed on the page."
     })))
 
   const handlers = toolkit.of({
@@ -129,11 +163,16 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       })),
     tabs: () =>
       call(Effect.gen(function*() {
-        const lines = yield* Effect.forEach(yield* browser.pages, ({ id, outlines }, i) =>
-          Effect.map(next(outlines), ({ title, url }) =>
-            `${i + 1}. ${title || "Untitled"} (${withoutSecrets(url)})${id === page.id ? ", where you are" : ""}`), {
-          concurrency: 4
-        })
+        const lines = yield* Effect.forEach(yield* numbered, ({ number, page: { id, outlines } }) => {
+          const here = id === page.id ? ", where you are" : ""
+          return next(outlines).pipe(
+            Effect.map(({ title, url }) => `${number}. ${title || "Untitled"} (${withoutSecrets(url)})${here}`),
+            Effect.timeoutOrElse({
+              duration: "3 seconds",
+              orElse: () => Effect.succeed(`${number}. A tab that doesn't answer${here}`)
+            })
+          )
+        }, { concurrency: 4 })
         return Array.join(lines, "\n")
       })),
     goto: ({ url }) =>
@@ -144,9 +183,9 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     switch_tab: (params) =>
       call(Effect.gen(function*() {
         const number = globalThis.Number(String.replace(params.tab, /\D/g, ""))
-        const other = Array.get(yield* browser.pages, number - 1)
+        const other = Array.findFirst(yield* numbered, (tab) => tab.number === number)
         if (Option.isNone(other)) return yield* Effect.fail(`There is no tab ${params.tab}.`)
-        yield* SubscriptionRef.set(tab, other.value)
+        yield* SubscriptionRef.set(tab, other.value.page)
         return format(yield* outline)
       })),
     click: ({ on }) => act(page.perform({ _tag: "Click", on: at(on), button: "left", count: 1 })),

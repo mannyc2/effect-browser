@@ -5,17 +5,17 @@ import type { Hearing } from "./hear.ts"
 import type { Parts } from "./parts.ts"
 
 export const reach = (
-  { boxOf, drawnBy, element, holds, is, isEditable, isFrame, isInput, offset, styleOf, textIn }: Parts,
+  { boxOf, drawnBy, element, holds, is, isEditable, isFrame, isInput, pressed, styleOf, textIn, within }: Parts,
   { expect, isLost }: Hearing
 ) => {
   /** The innermost element at a point, through shadow roots and frames. */
   const deepest = (x: number, y: number): Element | undefined => {
     let e = document.elementFromPoint(x, y)
+    let [innerX, innerY] = [x, y]
     for (let left = 20; e && left > 0; left--) {
-      const box = boxOf(e)
-      const [dx, dy] = isFrame(e) ? [box.x + e.clientLeft, box.y + e.clientTop] : offset(e)
-      const inner = isFrame(e) ? e.contentDocument : e.shadowRoot
-      const next = inner?.elementFromPoint(x - dx, y - dy)
+      let inner: Document | ShadowRoot | null = e.shadowRoot
+      if (isFrame(e)) [inner, innerX, innerY] = within(e, x, y)
+      const next = inner?.elementFromPoint(innerX, innerY)
       if (!next || next === e) break
       e = next
     }
@@ -34,10 +34,6 @@ export const reach = (
   const canFill = (e: Element): boolean =>
     isEditable(e) || is(e, "textarea") ||
     is(e, "input") && !isInput(e, /^(checkbox|radio|file|button|submit|reset|image|hidden)$/)
-  /** Controls that a space or a line break presses. */
-  const pressed =
-    "button, summary, a[href], select, input, [role=button], [role=link], [role=checkbox], [role=radio], " +
-    "[role=switch], [role=tab], [role=option], [role^=menuitem]"
   const unfit = (e: Element, can: Ability) => {
     if (can === "fill" && !canFill(e) || can === "select" && !is(e, "select")) return "wrong kind"
     if (can === "type" && !canFill(e) && e.matches(pressed)) return "wrong kind"

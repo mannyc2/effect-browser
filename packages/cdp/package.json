@@ -1,0 +1,64 @@
+{
+  "name": "@effect-browser/cdp",
+  "version": "0.4.0-alpha.0",
+  "description": "The Chrome DevTools Protocol for Effect: every command typed, no event lost, nothing left hanging",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mannyc2/effect-browser.git",
+    "directory": "packages/cdp"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "bun": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./Cdp": {
+      "bun": "./src/Cdp.ts",
+      "types": "./dist/Cdp.d.ts",
+      "default": "./dist/Cdp.js"
+    },
+    "./TestCdp": {
+      "bun": "./src/TestCdp.ts",
+      "types": "./dist/TestCdp.d.ts",
+      "default": "./dist/TestCdp.js"
+    },
+    "./internal/*": null,
+    "./*": {
+      "bun": "./src/domains/*.ts",
+      "types": "./dist/domains/*.d.ts",
+      "default": "./dist/domains/*.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
+  "scripts": {
+    "bench": "bun bench/compare.ts",
+    "check": "bun checks/run.ts",
+    "generate": "bun scripts/generate.ts",
+    "prepack": "rm -rf dist && tsc -p tsconfig.build.json && cp ../../LICENSE .",
+    "record": "bun checks/record.ts",
+    "tarball": "bun pm pack --destination ../../dist"
+  },
+  "dependencies": {
+    "devtools-protocol": "0.0.1781925"
+  },
+  "peerDependencies": {
+    "effect": "~4.2.2"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.2.2",
+    "@types/chrome-remote-interface": "0.34.1",
+    "chrome-remote-interface": "0.34.0",
+    "puppeteer-core": "26.3.0"
+  }
+}

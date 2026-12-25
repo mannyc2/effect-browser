@@ -42,7 +42,7 @@ import {
 import { call } from "./internal/page/source.ts"
 import { next } from "./internal/page/streams.ts"
 import { tidy } from "./internal/page/text.ts"
-import { closest, describe, ticked } from "./internal/page/tree.ts"
+import { closest, describe } from "./internal/page/tree.ts"
 import { Held } from "./internal/page/turns.ts"
 import { text as textIn } from "./Outline.ts"
 import { NotFound, NotUsable, type PageError, PageGone } from "./PageError.ts"
@@ -205,7 +205,7 @@ export const select = /*#__PURE__*/ Effect.fn("effect-browser/Page/select")(
 /** Ticks a checkbox, a radio button or a switch, or clears it with `false`. Does nothing where it is so already. */
 export const check = /*#__PURE__*/ Effect.fn("effect-browser/Page/check")(function*(field: Target, on = true) {
   const node = yield* located(field, "find")
-  const now = ticked(node)
+  const now = node.props.checked
   if (now === undefined) {
     return yield* couldnt("tick it")(new NotUsable({ target: describe(node), because: "wrong kind" }))
   }

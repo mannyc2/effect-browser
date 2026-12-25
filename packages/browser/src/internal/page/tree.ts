@@ -1,15 +1,15 @@
 /** The outline of what a page mirrors, and its elements in words. */
 import * as Array from "effect/Array"
 import * as Brand from "effect/Brand"
-import * as Url from "effect/http/Url"
+import * as Number from "effect/Number"
 import * as Option from "effect/Option"
 import * as Order from "effect/Order"
-import * as Result from "effect/Result"
 import * as String from "effect/String"
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator"
 import * as Locators from "effect/ui/testing/Locator"
 import { Element, type Node, type Outline, type Point, type Ref, type Text } from "./outlineTypes.ts"
 import { cut, tidy, titled } from "./text.ts"
+import { controls } from "./words.ts"
 
 /** An element as the page's mirror gives it: all of a `Node` but what only the whole tree tells. */
 export interface Mirrored extends Locators.Node {
@@ -56,8 +56,13 @@ export const make = (
   return { url, title, root: build(root) }
 }
 
+const isShare = Number.between({ minimum: 0, maximum: 1 })
 /** Where on an element a point of the viewport is, as a share of its size, so that it still holds once that has changed. */
-const placeOn = ({ box }: Node, { x, y }: Point): Point => ({ x: (x - box.x) / box.width, y: (y - box.y) / box.height })
+const placeOn = ({ box }: Node, point: Point): Point | undefined => {
+  const [x, y] = [(point.x - box.x) / box.width, (point.y - box.y) / box.height]
+  // A label is beside its field, and a made-up page has no layout, so nothing there has a size.
+  return isShare(x) && isShare(y) ? { x, y } : undefined
+}
 /** The point of the viewport that is there on an element. */
 export const pointOn = ({ box }: Node, { x, y }: Point): Point => ({
   x: box.x + x * box.width,
@@ -99,39 +104,30 @@ const surroundings = new Set([
   "menu",
   "search"
 ])
-/** Where a click leads: a link's address, or where the form of a button is sent. */
-const leadsTo = (path: Path, url: string): string | undefined => {
-  const attr = (tag: string, name: string) =>
-    Array.findFirst(path, (node) => node.tag === tag ? Option.fromUndefinedOr(node.attrs[name]) : Option.none())
-  const [node] = path
-  return attr("a", "href").pipe(
-    Option.orElse(() =>
-      node.role === "button" && node.attrs["type"] !== "button" ? attr("form", "action") : Option.none()
-    ),
-    Option.flatMap((to) => Result.getSuccess(Url.fromString(to, url))),
-    Option.map(({ href }) => href),
+/** Where a press on an element leads, or on the link or button that it is in. */
+const leadsTo = (path: Path): string | undefined =>
+  Array.findFirst(path, ({ props, tag }) => props.leadsTo !== undefined || /^(button|input|select)$/.test(tag)).pipe(
+    Option.map(({ props }) => props.leadsTo),
     Option.getOrUndefined
   )
-}
 
-/** What else an element can be known by: another name, or the point where it is meant. */
+/** What else is to be said of an element: another name or ref, the point where it is meant, or that Enter is pressed in it. */
 interface Naming {
+  readonly ref?: Ref
   readonly name?: string | undefined
   readonly point?: Point | undefined
+  readonly isEnter?: boolean
 }
-/** Whether a box is ticked, and nothing where it is no box: Effect's `HtmlLocator.checked` says `false` of any input. */
-export const ticked = ({ attrs, props }: Node): boolean | undefined =>
-  props.checked ?? (attrs["aria-checked"] === undefined ? undefined : attrs["aria-checked"] === "true")
-
 /** One element in words, as acts and changes name it, or by another name than its own. The root is all of the page. */
-export const elementAt = (path: Path, url: string, { name, point }: Naming = {}): Element => {
+export const elementAt = (path: Path, { isEnter = false, name, point, ref }: Naming = {}): Element => {
   const [node, ...around] = path
   const isPage = around.length === 0
   const within = Array.take(Array.filter(around, ({ role }) => surroundings.has(role)), 2)
-  const leads = leadsTo(path, url)
-  const isTicked = ticked(node)
+  const leads = isEnter && node.props.enterLeadsTo || leadsTo(path)
+  const at = point && placeOn(node, point)
+  const isTicked = node.props.checked
   return new Element({
-    ref: node.ref,
+    ref: ref ?? node.ref,
     role: node.role || (isPage ? "page" : node.tag),
     name: name ?? (isPage ? "" : nameOf(node)),
     within: Array.join(
@@ -141,9 +137,27 @@ export const elementAt = (path: Path, url: string, { name, point }: Naming = {})
     ...(leads !== undefined && { leadsTo: leads }),
     ...(node.props.isSecret === true && { isSecret: true }),
     ...(isTicked !== undefined && { isTicked }),
-    // A made-up page has no layout, so nothing there has a size.
-    ...(point !== undefined && node.box.width > 0 && node.box.height > 0 && { at: placeOn(node, point) })
+    ...(at !== undefined && { at })
   })
+}
+
+/** What a press on an element is for: the control that it is in, as a button around an icon, the field of its label, or itself. */
+const pressedBy = (root: Node, path: Path): Path => {
+  const around = Array.dropWhile(path, ({ role, tag }) => !controls.has(role) && role !== "option" && tag !== "label")
+  if (!Array.isReadonlyArrayNonEmpty(around)) return path
+  const [label] = around
+  if (label.tag !== "label") return around
+  const id = label.attrs["for"]
+  const isField = (node: Node) =>
+    id === undefined
+      ? /^(input|select|textarea|button)$/.test(node.tag) && Array.contains(Locators.elements(label), node)
+      : node.attrs["id"] === id
+  return Option.getOrElse(Array.head(pathsTo(root, isField)), () => path)
+}
+/** An element for an act: named by what a press on it is for, as a guard has to know that. No element is all of the page. */
+export const meant = ({ root }: Outline, ref: string | undefined, how: Naming = {}): Element => {
+  const path = Option.getOrElse(ref === undefined ? Option.none() : pathTo(root, refOf(ref)), (): Path => [root])
+  return elementAt(pressedBy(root, path), how)
 }
 
 const isOurs = (node: Locators.Node): node is Node => "ref" in node && "role" in node
@@ -152,7 +166,7 @@ export const like = (was: Element, isLike: (was: Element, now: Element) => boole
   Locators.make(`${titled(was.role, was.name)}${was.within === "" ? "" : ` in ${was.within}`}`, (root) => {
     const page = isOurs(root) ? root : empty
     const ofItsKind = (node: Node) => was.role === (node === page ? "page" : node.role || node.tag)
-    const paths = Array.filter(pathsTo(page, ofItsKind), (path) => isLike(was, elementAt(path, "")))
+    const paths = Array.filter(pathsTo(page, ofItsKind), (path) => isLike(was, elementAt(path)))
     const outer = new Set<Locators.Node>(Array.flatMap(paths, ([, ...around]) => around))
     const found = new Set<Locators.Node>(Array.filter(Array.map(paths, ([node]) => node), (node) => !outer.has(node)))
     return Array.filter(Locators.elements(root), (node) => found.has(node))
