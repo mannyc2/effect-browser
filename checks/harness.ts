@@ -11,7 +11,7 @@ import { join } from "node:path"
 import { web } from "./web.ts"
 
 /** Where these checks and their browsers write what they need for a while. In the end, nothing may be left there. */
-const temporary = mkdtempSync(join(tmpdir(), "effect-browser-checks-"))
+const temporary = mkdtempSync(join(tmpdir(), "checks-")) // short, as the path of Chrome's socket has a limit
 process.env["TMPDIR"] = process.env["MAC_CHROMIUM_TMPDIR"] = temporary
 
 export const is = (a: unknown, b: unknown) =>

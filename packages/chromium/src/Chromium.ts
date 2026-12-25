@@ -124,7 +124,10 @@ const newProfile = /*#__PURE__*/ Effect.gen(function*() {
   return path
 })
 
-/** On Linux, Chrome makes a socket among its temporary files, and doesn't start if the path of that has over 107 characters. */
+/**
+ * On Linux, Chrome makes a socket among its temporary files, and doesn't start if the path of that has over 107 characters. It
+ * adds up to 53, as in `/com.google.chrome.for.testing.XXXXXX/SingletonSocket`.
+ */
 const isShort = (path: string) => String.length(path) <= 50
 /**
  * Asks Chromium to close, and waits until it has. A signal ends its helpers too, and they write down what pages stored only
