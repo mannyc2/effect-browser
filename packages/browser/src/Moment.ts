@@ -14,7 +14,7 @@ import { Address, withoutSecrets } from "./internal/page/addresses.ts"
 import { Change } from "./internal/page/changeTypes.ts"
 import { Page, Screenshot } from "./internal/page/pageTypes.ts"
 import { next } from "./internal/page/streams.ts"
-import type { PageError } from "./PageError.ts"
+import type { CommandFailed, PageError, PageGone } from "./PageError.ts"
 
 /** What happened on a page in one stretch of time. */
 export class Moment extends Schema.Class<Moment, { readonly brand: unique symbol }>("effect-browser/Moment/Moment")({
@@ -49,22 +49,22 @@ export const every = (length: Duration.Input): Stream.Stream<Moment, PageError, 
     )
     const untold: Array<Change> = []
     let last: Uint8Array | undefined
+    /** A page that has gone ends the changes too, unless it follows a model, which goes on in another tab. */
+    const isMissing = ({ message }: CommandFailed | PageGone) =>
+      Effect.as(Effect.logWarning(`A moment has no picture yet: ${message}`), undefined)
     /** None where there is nothing to tell. */
     const moment = Effect.gen(function*() {
       untold.push(...yield* Queue.clear(gathered))
-      const moment = yield* make(untold)
+      const moment = yield* make(untold).pipe(
+        Effect.catchReasons("PageError", { CommandFailed: isMissing, PageGone: isMissing })
+      )
+      if (moment === undefined) return undefined
       untold.length = 0
       const { data } = moment.screenshot
       const drew = last !== undefined && !Equal.equals(last, data)
       last = data
       return Array.isReadonlyArrayNonEmpty(moment.changes) || drew ? moment : undefined
-    }).pipe(
-      Effect.catchReason(
-        "PageError",
-        "CommandFailed",
-        ({ message }) => Effect.as(Effect.logWarning(`A moment has no picture yet: ${message}`), undefined)
-      )
-    )
+    })
     return Stream.fromEffectSchedule(Effect.void, Schedule.fixed(length)).pipe(
       Stream.drop(1),
       Stream.mapEffect(() => moment),

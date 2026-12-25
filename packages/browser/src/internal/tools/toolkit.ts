@@ -12,7 +12,12 @@ const Reply = { success: Schema.String, failure: Schema.String, failureMode: "re
 // Reading
 
 export const Look = /*#__PURE__*/ Tool.make("look", {
-  description: "Read what the tab shows now, with a ref for each control.",
+  description: "Read the whole page as it is now, with a ref for each control. If it was cut, use `from` to read on.",
+  parameters: /*#__PURE__*/ Schema.Struct({
+    from: /*#__PURE__*/ Schema.optional(
+      /*#__PURE__*/ Schema.Finite.annotate({ description: "How many characters to skip" })
+    )
+  }),
   ...Reply
 }).annotate(Tool.Readonly, true)
 /** Its handler shows the picture itself, as the tool's model output. */
@@ -86,8 +91,8 @@ export const Press = /*#__PURE__*/ Tool.make("press", {
   ...Reply
 })
 export const Select = /*#__PURE__*/ Tool.make("select", {
-  description: "Choose an option of a list by its label.",
-  parameters: /*#__PURE__*/ Schema.Struct({ field: Target, option: Schema.String }),
+  description: "Choose in a list, by label. Of a list that takes several, name all that are to be chosen.",
+  parameters: /*#__PURE__*/ Schema.Struct({ field: Target, options: /*#__PURE__*/ Schema.Array(Schema.String) }),
   ...Reply
 })
 export const Scroll = /*#__PURE__*/ Tool.make("scroll", {

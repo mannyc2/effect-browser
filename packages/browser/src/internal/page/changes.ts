@@ -27,11 +27,15 @@ const isLoad = Act.isAnyOf(["Goto", "Back", "Reload"])
 type Unrest = Map<string, { readonly times: number; readonly at: number }>
 
 const states = ["disabled", "aria-expanded", "aria-selected", "aria-pressed"]
+const nameOf = (state: string): string => String.replace(state, "aria-", "")
 const stateOf = ({ attrs }: Node): string => {
   const on = Array.filter(states, (name) => attrs[name] !== undefined)
-  return Array.join(Array.map(on, (name) => tidy(`${String.replace(name, "aria-", "")} ${attrs[name]}`)), ", ") ||
-    "plain"
+  return Array.join(Array.map(on, (name) => tidy(`${nameOf(name)} ${attrs[name]}`)), ", ") || "plain"
 }
+const isState = (text: string | undefined): boolean =>
+  Array.some(["plain", ...Array.map(states, nameOf)], (name) => String.startsWith(`${text} `, `${name} `))
+/** Whether an element's state changed, and not its words. A change is kept as data, so its texts have to tell. */
+export const isOfState = ({ after, before }: Change): boolean => isState(before) && isState(after)
 /** What an element itself shows, without what the elements in it show. */
 const own = ({ children, props: { checked, value } }: Node): string => {
   if (checked !== undefined) return checked ? "ticked" : "clear"

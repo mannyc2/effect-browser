@@ -28,6 +28,49 @@ it.effect("tells the net of what an effect changed", () =>
     assert.deepStrictEqual(yield* Change.during(there), [])
   }).pipe(Effect.provide(site)))
 
+it.effect("tells what a field holds apart from whether it is open", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://city.example")
+    const opens = (value: string, open: string) =>
+      Page.evaluate(
+        Schema.Void,
+        (value, open) => {
+          const field = document.querySelector("input")
+          if (field) field.value = value
+          field?.setAttribute("aria-expanded", open)
+        },
+        value,
+        open
+      )
+    assert.strictEqual(
+      Change.format(yield* Change.during(opens("Oslo", "true"))),
+      `"City" changed from "" to "Oslo"\n"City" changed from "expanded false" to "expanded true"`
+    )
+    const seen = Effect.andThen(opens("Bergen", "false"), opens("Bergen", "true"))
+    assert.strictEqual(Change.format(yield* Change.during(seen)), `"City" changed from "Oslo" to "Bergen"`)
+  }).pipe(Effect.provide(TestBrowser.layer({
+    "https://city.example": `<label>City <input role="combobox" aria-expanded="false"></label>`
+  }))))
+
+it.effect("follows the page no longer once the effect has failed", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://form.example")
+    let following = 0
+    const outlines = (page: Page.Page["Service"]) =>
+      Stream.suspend(() => {
+        following++
+        return page.outlines
+      }).pipe(Stream.ensuring(Effect.sync(() => {
+        following--
+      })))
+    const failed = yield* Effect.fail("no").pipe(
+      Change.during,
+      Effect.flip,
+      Effect.updateService(Page.Page, (page) => ({ ...page, outlines: outlines(page) }))
+    )
+    assert.deepStrictEqual([failed, following], ["no", 0])
+  }).pipe(Effect.provide(site)))
+
 it.effect("tells each change as it comes, with the act it followed", () =>
   Effect.gen(function*() {
     yield* Page.goto("https://form.example")

@@ -184,6 +184,39 @@ const inBrowser: ReadonlyArray<Break> = [
     "text === \"\" ?"
   ],
   ["a model opens the computer's files", "internal/tools/handlers.ts", "isWeb(url)\n        ?", "url\n        ?"],
+  [
+    "a model without a tab stays without one",
+    "internal/tools/handlers.ts",
+    "yield* Scope.provide(browser.newPage, scope)",
+    "now"
+  ],
+  [
+    "a slow server is a page that hangs",
+    "internal/tools/handlers.ts",
+    `if (Option.isSome(yield* Effect.timeoutOption(answers, "3 seconds"))) yield* hangs`,
+    ""
+  ],
+  ["a box that a person answers is a page that hangs", "internal/tools/handlers.ts", " && !asks", ""],
+  [
+    "a model waits for ever for a picture",
+    "internal/tools/handlers.ts",
+    "answered(page.screenshot(shown, 1))",
+    "page.screenshot(shown, 1)"
+  ],
+  ["a model can't read on", "internal/tools/handlers.ts", "String.slice(whole, from)", "whole"],
+  ["a search shows a whole file", "internal/tools/handlers.ts", "line.length <= 1000 ?", "true ?"],
+  [
+    "a model reads first what went",
+    "internal/tools/difference.ts",
+    "const lines = [\n",
+    "const lines = [\n    ...went,\n"
+  ],
+  [
+    "what follows a model ends with its tab",
+    "internal/tools/following.ts",
+    "isGone, () => Stream.never",
+    "() => false, () => Stream.never"
+  ],
   // Input
   ["an unknown key is typed", "internal/page/keys.ts", "(key) => !isKnown(key)", "() => false"],
   ["a text field can be ticked", "Page.ts", "const now = node.props.checked", "const now = HtmlLocator.checked(node)"],
@@ -513,8 +546,15 @@ const inBrowser: ReadonlyArray<Break> = [
     "if (isOnlyIn(old, there) && isOnlyIn(there, old)) return []",
     ""
   ],
-  ["a moment without a picture ends them all", "Moment.ts", `"CommandFailed",`, `"NotFound",`],
+  ["a moment without a picture ends them all", "Moment.ts", "CommandFailed: isMissing, ", ""],
   ["what a moment had no picture of is forgotten", "Moment.ts", "yield* make(untold)", "yield* make(untold.splice(0))"],
+  ["a field's value is lost once it opens", "Change.ts", "isOfState(change) ? state : ref", "ref"],
+  [
+    "the page is read for what has failed long ago",
+    "Change.ts",
+    "Effect.onError(effect, () => Fiber.interrupt(watching))",
+    "effect"
+  ],
   // Walks
   [
     "a walk takes another's element",

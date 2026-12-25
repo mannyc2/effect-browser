@@ -1,7 +1,7 @@
 /** Models on a page: tools of your own, pictures that follow the model, a model in a tab of its own, captions, and MCP. */
 import { Chromium } from "@effect-browser/chromium"
 import { NodeServices } from "@effect/platform-node"
-import { Console, Effect, Layer, Schema, Stream } from "effect"
+import { Console, Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { Browser, BrowserTools, Moment, Page } from "effect-browser"
 import { Chat, LanguageModel } from "effect/ai"
 import { play, ref, type Step } from "../packages/browser/test/model.ts"
@@ -167,13 +167,15 @@ const checks: Record<string, Check> = {
         { tool: "look", params: () => ({}) },
         { tool: "click", params: (last) => ({ on: ref(last, /Count/) }) },
         { tool: "look", params: () => ({}) },
+        { tool: "screenshot", params: () => ({}) },
         { tool: "goto", params: () => ({ url: "https://start.example/two" }) }
       ]).pipe(Effect.provide(BrowserTools.layer))
     )
-    const [, click, look, goto] = answers(lines)
+    const [, click, look, screenshot, goto] = answers(lines)
     const seconds = Number.parseInt(String(took)) / 1e9
-    return is([click, look, goto, seconds < 50], [
+    return is([click, look, screenshot, goto, seconds < 55], [
       "This was done, but the page doesn't answer since. It may be busy: wait for it, or go elsewhere.",
+      "The page doesn't answer. It may be busy: wait for it, or go elsewhere.",
       "The page doesn't answer. It may be busy: wait for it, or go elsewhere.",
       "Two (https://start.example/two)\nFine",
       true
@@ -223,6 +225,55 @@ const checks: Record<string, Check> = {
       `<button onclick="opener.document.querySelector('p').textContent = 'Hello Ada'; window.close()">Allow</button>`
     )
   })),
+  "a window that is closed before the model gets there": Effect.gen(function*() {
+    yield* Page.goto(start)
+    const [, click = ""] = answers(
+      yield* played([
+        { tool: "look", params: () => ({}) },
+        { tool: "click", params: (last) => ({ on: ref(last, /button "Sign in"/) }) }
+      ]).pipe(Effect.provide(BrowserTools.layer))
+    )
+    return is(click, "+ Hello Ada\nThis opened a tab that has closed itself.")
+  }).pipe(pages({
+    "start.example/": html("One", `<button onclick="window.open('/window')">Sign in</button><p></p>`),
+    "start.example/window": html(
+      "Window",
+      `<script>setTimeout(() => { opener.document.querySelector('p').textContent = 'Hello Ada'; window.close() }, 300)</script>`
+    )
+  })),
+  "what follows a model goes on where its window closes": Effect.gen(function*() {
+    yield* Page.goto(start)
+    const told: Array<string> = []
+    const follow = Page.changes.pipe(
+      Stream.runForEach(({ after = "" }) => Effect.sync(() => told.push(after))),
+      Effect.andThen(Effect.never)
+    )
+    const agent = played([
+      { tool: "look", params: () => ({}) },
+      { tool: "click", params: (last) => ({ on: ref(last, /button "Sign in"/) }) },
+      { tool: "click", params: (last) => ({ on: ref(last, /button "Allow"/) }) },
+      { tool: "click", params: (last) => ({ on: ref(last, /button "Count"/) }) }
+    ])
+    // The pictures are followed too, and either would end the model's run if it failed.
+    yield* watchedAgent(Effect.raceFirst(agent, follow), () => Effect.void)
+    return told.includes("counted") ? undefined : `told ${told}`
+  }).pipe(pages({
+    "start.example/": html(
+      "One",
+      `<button onclick="window.open('/window')">Sign in</button> <button onclick="out.textContent = 'counted'">Count</button><p id="out"></p>`
+    ),
+    "start.example/window": html("Window", `<button onclick="window.close()">Allow</button>`)
+  })),
+  "a model whose only tab crashes": Effect.gen(function*() {
+    yield* Page.goto(start)
+    const seen = yield* Effect.gen(function*() {
+      yield* Effect.ignore(Page.send("Page.crash")).pipe(Effect.timeoutOption("2 seconds"))
+      const isOver = (open: ReadonlyArray<unknown>) => open.length === 0
+      yield* Browser.pages.pipe(Effect.repeat({ until: isOver, schedule: Schedule.spaced("50 millis") }))
+      return answers(yield* played([{ tool: "goto", params: () => ({ url: "https://start.example/two" }) }]))
+    }).pipe(Effect.provide(BrowserTools.layer))
+    return is(seen, ["Two (https://start.example/two)\nFine"])
+  }).pipe(pages({ "start.example/": html("One", ""), "start.example/two": html("Two", "Fine") })),
   "every tool answers": Effect.gen(function*() {
     yield* Page.goto(start)
     const seen = answers(
