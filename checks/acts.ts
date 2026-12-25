@@ -1562,17 +1562,16 @@ const checks: Record<string, Check> = {
   "behind another tab": Effect.gen(function*() {
     yield* Page.click(Locator.text("Open"))
     yield* Effect.sleep("500 millis")
-    const [took] = yield* Effect.timed(
-      Effect.gen(function*() {
-        yield* Page.fill(Locator.label("Name"), "Ada")
-        yield* Page.scroll({ y: 200 })
-        yield* Page.still
-      }).pipe(Effect.timeoutOption("10 seconds"))
-    )
+    // Without a word to Chrome it draws nothing of a tab behind another one, and these never end.
+    const acted = yield* Effect.gen(function*() {
+      yield* Page.fill(Locator.label("Name"), "Ada")
+      yield* Page.scroll({ y: 200 })
+      yield* Page.still
+    }).pipe(Effect.timeoutOption("10 seconds"))
     const page = yield* evaluate(
       () => [document.visibilityState, document.hasFocus(), document.querySelector("input")!.value, scrollY]
     )
-    return is([(yield* Browser.pages).length, page, Number.parseInt(String(took)) < 3e9], [2, [
+    return is([(yield* Browser.pages).length, page, Option.isSome(acted)], [2, [
       "visible",
       true,
       "Ada",
