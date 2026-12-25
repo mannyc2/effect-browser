@@ -10,6 +10,7 @@ import { another as local, is, runAll } from "./harness.ts"
 import { run as keepGoing } from "./programs/11-keep-going.ts"
 import { tenTabs } from "./programs/swaps.ts"
 import { station } from "./programs/t9-station.ts"
+import { heldBack, opened, senders, share } from "./servers.ts"
 import { web } from "./web.ts"
 
 const Any = Schema.Any
@@ -209,6 +210,26 @@ await runAll({
       return is([before, inside, (yield* Browser.pages).length], [1, [["Hello", "Invoice"], 2], 1])
     }).pipe(web, Effect.provide(layer))
   }).pipe(Effect.provide(NodeServices.layer)),
+  "a rule reaches what was open before": Effect.gen(function*() {
+    const { layer, own } = yield* attached
+    const { seen, url } = yield* senders
+    return yield* Effect.gen(function*() {
+      yield* opened(url)
+      const go = Effect.provideService(Page.click(Locator.text("Go")), Page.Page, yield* Page.Page)
+      const from = yield* heldBack(7, go).pipe(Effect.provide(own))
+      const wrong = is([from, seen.filter((path) => path.includes("/from"))], [
+        ["beacon", "frame", "image", "other", "page", "service", "worker"],
+        []
+      ])
+      // Out of reach for Chrome, so a program with a rule doesn't begin, and one without goes on.
+      yield* share
+      const [error, title] = yield* Effect.all([
+        Page.title.pipe(Browser.onRequest("*", Browser.pass), Effect.flip),
+        Page.title
+      ], { concurrency: 1 }).pipe(Effect.provide(own))
+      return wrong ?? is([/the shared worker http:\S+\/shared\.js was there/.test(error.message), title], [true, ""])
+    }).pipe(Effect.provide(layer))
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   "nothing runs there": Effect.gen(function*() {
     const error = yield* Page.title.pipe(
       Effect.provide(Browser.layerUrl("http://127.0.0.1:1")),
