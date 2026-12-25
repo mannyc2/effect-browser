@@ -75,6 +75,7 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     `error.why === "Not attached to an active page"`,
     "false"
   ],
+  ["what is sent to a held tab that has gone seems done", "internal/state.ts", " && this.over === undefined", ""],
   // 2. No event lost, doubled or out of order
   [
     "a queue of events has a limit",

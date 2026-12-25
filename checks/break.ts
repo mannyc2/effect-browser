@@ -421,6 +421,18 @@ const inBrowser: ReadonlyArray<Break> = [
     "internal/page/unlessSet.ts",
     "around.mapUnsafe.has(part.key) ? around : ",
     ""
+  ],
+  [
+    "a tab that ends while it is set up keeps others waiting",
+    "internal/chrome/chrome.ts",
+    "Effect.ensuring(begin)",
+    "Effect.andThen(begin)"
+  ],
+  [
+    "what a program follows by name gets the usual answer",
+    "internal/chrome/session.ts",
+    "isQuestion.test(event.method) ?",
+    "isQuestion.test(\"\") ?"
   ]
 ]
 const inStrokes: ReadonlyArray<Break> = [

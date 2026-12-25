@@ -61,14 +61,21 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
         Effect.forkIn(scope, { startImmediately: true })
       )
       const { id, opener } = tab.page
-      // A set's loop also comes to what is added meanwhile.
-      for (const setup of setups) yield* setup(tab.page).pipe(owning(id))
-      open.isSetUp = true
-      yield* tab.start
-      yield* PubSub.publish(opened, tab.page)
-      for (const { page, tell } of tabs) {
-        if (page.id === opener) yield* tell((on) => PageEvent.cases.OpenedTab.make({ ...on, tab: id }))
-      }
+      const begin = Effect.gen(function*() {
+        open.isSetUp = true
+        yield* tab.start
+        yield* PubSub.publish(opened, tab.page)
+        for (const { page, tell } of tabs) {
+          if (page.id === opener) yield* tell((on) => PageEvent.cases.OpenedTab.make({ ...on, tab: id }))
+        }
+      })
+      yield* Effect.gen(function*() {
+        // A set's loop also comes to what is added meanwhile.
+        for (const setup of setups) yield* setup(tab.page).pipe(owning(id))
+      }).pipe(
+        // Somebody may wait for a tab that ends before it is set up.
+        Effect.ensuring(begin)
+      )
     }),
     { types: ["page"] }
   )
