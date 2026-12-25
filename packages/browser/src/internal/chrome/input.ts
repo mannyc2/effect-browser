@@ -24,6 +24,9 @@ import type { Failure, Session } from "./session.ts"
 const isLoad = /*#__PURE__*/ Act.isAnyOf(["Goto", "Back", "Reload"])
 /** Acts that are nothing unless the page gets what is pressed. A field to fill gets the cursor without that. */
 const isPress = /*#__PURE__*/ Act.isAnyOf(["Click", "Drag", "Type", "Press"])
+/** What Chrome says where the tab stays as it is. The server may have got the request, and done what that asks for. */
+const aborted = "net::ERR_ABORTED"
+const refused = `${aborted}, as where a rule blocks it, the page refuses to be left, or the answer has no page`
 const isWriting = /*#__PURE__*/ Act.isAnyOf(["Fill", "Type"])
 
 /** For how many letters at most keys are pressed. A longer text is put in a field at once, as each key takes the page time. */
@@ -150,21 +153,23 @@ export const make = (
 
   const goto = Effect.fnUntraced(function*(url: string, reached: Effect.Effect<void, Reason>) {
     yield* document.freed
-    const { errorText = "" } = yield* session.send(Page.navigate({ url })).pipe(
-      Effect.catchTag("CommandFailed", ({ message }) => Effect.succeed({ errorText: message })),
+    const { errorText = "", isDownload = false } = yield* session.send(Page.navigate({ url })).pipe(
+      Effect.catchTag("CommandFailed", ({ message }) => Effect.succeed({ errorText: message, isDownload: false })),
       // Without an answer from Chrome, the server may have got the request all the same.
       Effect.tapError(() => reached),
       // The tab would go there still, and until then Chrome asks the page that shows nothing.
       Effect.onInterrupt(() => session.tell(Page.stopLoading()))
     )
-    if (errorText !== "") return yield* new NotLoaded({ url: withoutSecrets(url), why: errorText })
-    yield* reached
+    if (errorText === "" || errorText === aborted) yield* reached
+    if (errorText === "") return
+    const why = errorText === aborted ? refused : errorText
+    return yield* new NotLoaded({ url: withoutSecrets(url), why: isDownload ? "it is a file to download" : why })
   })
   /** Leaves the page for another one that Chrome knows. The page may ask whether to, and a rule for dialogs refuse. */
   const leave = Effect.fnUntraced(function*(url: string, go: Effect.Effect<void, Failure>) {
     yield* document.freed
     if (yield* document.left(go)) return
-    return yield* new NotLoaded({ url: withoutSecrets(url), why: "net::ERR_ABORTED" })
+    return yield* new NotLoaded({ url: withoutSecrets(url), why: refused })
   })
   const back = Effect.fnUntraced(function*(reached: Effect.Effect<void, Reason>) {
     const { currentIndex, entries } = yield* session.send(Page.getNavigationHistory())

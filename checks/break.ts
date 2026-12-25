@@ -187,6 +187,15 @@ const inBrowser: ReadonlyArray<Break> = [
   // Input
   ["an unknown key is typed", "internal/page/keys.ts", "(key) => !isKnown(key)", "() => false"],
   ["a text field can be ticked", "Page.ts", "const now = node.props.checked", "const now = HtmlLocator.checked(node)"],
+  [
+    "a box that a page keeps as it was is ticked",
+    "Page.ts",
+    `if (Option.isNone(turned)) return yield* new`,
+    `if (false) return yield* new`
+  ],
+  ["a radio button is cleared", "Page.ts", ` || node.role === "radio" && !on`, ""],
+  ["a label from outside of a row is lost", "Locator.ts", "if (isOurs(root)) return", "if (false) return"],
+  ["a name from outside of a row is lost", "Locator.ts", "isOurs(root) ? Array", "false ? Array"],
   ["a read waits for an element that is gone", "Page.ts", "isLocator(target) ? Duration", "target ? Duration"],
   ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
   ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],
@@ -234,6 +243,26 @@ const inBrowser: ReadonlyArray<Break> = [
     "postDataEntries: [{ bytes: Base64.encode(body) }]",
     "postDataEntries: []"
   ],
+  [
+    "several visits at once on one page go well in a test",
+    "internal/testing/visits.ts",
+    "      yield* Effect.yieldNow\n",
+    ""
+  ],
+  [
+    "a redirect is an empty page in a test",
+    "internal/testing/visits.ts",
+    "answer.status >= 300",
+    "answer.status >= 400"
+  ],
+  [
+    "a script in a test's page gets past the rules",
+    "internal/testing/network.ts",
+    "yield* rules.answerTo(asked)",
+    `asked.resourceType === "Fetch" ? undefined : yield* rules.answerTo(asked)`
+  ],
+  ["each reading by a script is a change in a test", "internal/testing/tab.ts", " || !isNews(now) ?", " ?"],
+  ["a test waits for what isn't there", "TestBrowser.ts", "      Context.add(Patience, 0),\n", ""],
   ["a link within the page loads it anew", "internal/testing/visits.ts", "if (isWithin && ", "if (false && "],
   ["a script's click on a link leads nowhere", "internal/testing/tab.ts", "Effect.tap(follow)", "Effect.tap(look)"],
   [
@@ -398,6 +427,18 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   // Requests
   [
+    "a rule for a site without a slash is never asked",
+    "internal/page/requests.ts",
+    `String.includes(address, "*") ? address : normal(address)`,
+    "address"
+  ],
+  [
+    "a rule for a path is never asked",
+    "internal/page/requests.ts",
+    `if (String.startsWith(address, "/")) return`,
+    "if (false) return"
+  ],
+  [
     "the outermost rule answers first",
     "internal/page/requests.ts",
     "Array.reverse(rules)",
@@ -456,8 +497,8 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a rule's scope closes before its answer is read",
     "internal/testing/visits.ts",
-    "Effect.scoped(Effect.flatMap(rules.answerTo(asked), read))",
-    "Effect.flatMap(Effect.scoped(rules.answerTo(asked)), read)"
+    `Effect.scoped(Effect.flatMap(answering({ request, resourceType: "Document" }), read))`,
+    `Effect.flatMap(Effect.scoped(answering({ request, resourceType: "Document" })), read)`
   ],
   [
     "a field that can only be read is filled",

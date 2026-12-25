@@ -37,6 +37,9 @@ const empty: Node = {
   children: []
 }
 
+/** Whether a document has no body: not yet, between two pages, or never, as it isn't HTML. */
+export const isBlank = ({ root }: Outline): boolean => root === empty
+
 /** Something that showed after the reading of a page that has this number, and was gone by a later one. */
 export interface Glimpse<out N = Node, out R = Ref> {
   readonly came: number
@@ -188,7 +191,7 @@ export const meant = ({ root }: Outline, ref: string | undefined, how: Naming = 
   return elementAt(pressedBy(root, path), how)
 }
 
-const isOurs = (node: Locators.Node): node is Node => "ref" in node && "role" in node
+export const isOurs = (node: Locators.Node): node is Node => "ref" in node && "role" in node
 /** Finds what is like an element that was there before. Of several inside each other, the innermost. */
 export const like = (was: Element, isLike: (was: Element, now: Element) => boolean): Locators.Locator =>
   Locators.make(`${titled(was.role, was.name)}${was.within === "" ? "" : ` in ${was.within}`}`, (root) => {

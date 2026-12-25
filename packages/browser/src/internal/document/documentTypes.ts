@@ -78,6 +78,8 @@ export interface World {
   readonly focused: (last: number) => string | undefined
   /** Waits until nothing new has shown for this long, or three times as long where text only changes in place. */
   readonly quiet: (ms: number) => Promise<void>
+  /** Waits until all of the document has come, though not its pictures. */
+  readonly parsed: () => Promise<void>
   /** Waits for two frames, and says what became of the last input. */
   readonly painted: () => Promise<Arrival>
   /** What of an element is in the window, once it has been brought into view, or what of a box is, or all of the window. */

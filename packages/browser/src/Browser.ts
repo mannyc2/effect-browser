@@ -102,6 +102,9 @@ export const lost: Effect.Effect<BrowserLost, never, Browser> = /*#__PURE__*/ on
 /**
  * Runs `effect` until it ends, or until the browser is lost. The loss is then the result, even if `effect` failed first
  * because of it. To go on in a new one: `Browser.untilLost, Effect.provide(layer), Effect.forever`, in this order.
+ *
+ * Leave it out for a job that has an end, and retry that where the `reason` is `BrowserLost`. With the loss as its
+ * result, a job that stopped halfway would look done.
  */
 export const untilLost: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A | BrowserLost, E, R | Browser> =
   /*#__PURE__*/ Effect.fn("effect-browser/Browser/untilLost")(function*<A, E, R>(effect: Effect.Effect<A, E, R>) {

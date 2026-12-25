@@ -51,13 +51,15 @@ export const follow = /*#__PURE__*/ Effect.fnUntraced(
       ({ errorText, requestId }) =>
         tell((on) => cases.RequestFailed.make({ ...on, request: requestId, why: errorText }))
     )
-    yield* Cdp.answer(Page.javascriptDialogOpening, ({ message, type }) =>
+    yield* Cdp.answer(Page.javascriptDialogOpening, ({ defaultPrompt, message, type }) =>
       Effect.gen(function*() {
         const given = yield* answer({ kind: type, message, page: Id.make(targetId) })
         yield* tell((on) => cases.DialogAnswered.make({ ...on, kind: type, message, answer: globalThis.String(given) }))
+        // OK gives the text that the prompt proposes, which Chrome doesn't do by itself.
+        const text = given === true ? defaultPrompt : given
         yield* Page.handleJavaScriptDialog({
           accept: given !== false,
-          ...(typeof given === "string" && { promptText: given })
+          ...(typeof text === "string" && { promptText: text })
         })
       }).pipe(Effect.ignore))
   }

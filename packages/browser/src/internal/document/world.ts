@@ -165,6 +165,9 @@ export const makeWorld = (
       await frame()
       return arrival()
     },
+    parsed: async () => {
+      while (document.readyState === "loading") await new Promise((resolve) => setTimeout(resolve, 15))
+    },
     quiet: async (ms) => {
       const from = performance.now()
       for (;;) {

@@ -69,8 +69,8 @@ export interface Document extends Leaving.Leaving {
    */
   readonly stays: Effect.Effect<Effect.Effect<boolean, Failure>>
   /**
-   * Waits until the page has shown what an input did, and if that leads elsewhere, until the new document has begun. Says
-   * what became of the input. One that closed the tab came.
+   * Waits until the page has shown what an input did, and if that leads elsewhere, until all of the new document has
+   * come. Says what became of the input. One that closed the tab came.
    */
   readonly shown: Effect.Effect<Arrival, Failure>
   /** Waits until another document begins. */
@@ -267,8 +267,11 @@ export const follow: (
       at: ({ x, y }) => ask("at", x, y, last.ref),
       focused: Effect.suspend(() => ask("focused", last.ref)),
       shown: Effect.gen(function*() {
+        const before = yield* SubscriptionRef.get(state)
         const arrival = yield* ask("painted")
-        yield* until(({ leaving }) => leaving === undefined ? true : undefined)
+        const { documents } = yield* until((now) => now.leaving === undefined ? now : undefined)
+        // A reading right after a click would find a part of the new page, or nothing while a script in its head loads.
+        if (documents !== before.documents) yield* ask("parsed")
         return arrival
       }).pipe(
         Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed<Arrival>("came") }),

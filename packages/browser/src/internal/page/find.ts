@@ -12,10 +12,13 @@ import * as Tree from "./tree.ts"
 
 export const isPoint = (target: Target): target is Point => !Predicate.isString(target) && "x" in target
 export const isLocator = (target: Target): target is Locator => !Predicate.isString(target) && "all" in target
+const isNode = (target: Target): target is Node => !Predicate.isString(target) && "ref" in target && "tag" in target
 export const inWords = (target: Target): string => {
   if (Predicate.isString(target)) return target
   if (isPoint(target)) return `the point ${target.x}, ${target.y}`
-  return isLocator(target) ? target.description : target.ref
+  if (isLocator(target)) return target.description
+  // A program that found an element never wrote its ref, so that alone would say nothing.
+  return isNode(target) ? `${Tree.describe(target)} (${target.ref})` : target.ref
 }
 
 /** The innermost element at a point, and of those that overlap there, the last. */
@@ -26,7 +29,7 @@ const under = (node: Node, at: Point): Option.Option<Node> => {
     Option.orElse(() => isIn ? Option.some(node) : Option.none())
   )
 }
-const matches = (target: Target, { root }: Outline): ReadonlyArray<Node> => {
+export const matches = (target: Target, { root }: Outline): ReadonlyArray<Node> => {
   if (isLocator(target)) return target.all(root)
   if (isPoint(target)) return [Option.getOrElse(under(root, target), () => root)]
   const ref = Predicate.isString(target) ? target : target.ref
@@ -34,9 +37,25 @@ const matches = (target: Target, { root }: Outline): ReadonlyArray<Node> => {
 }
 
 /**
- * Waits up to `patience` milliseconds until something matches, and fails unless it is one element. It looks once at least,
- * however little patience there is and however long the page takes to answer.
+ * What there is now if it will do, or else the first that will, for up to `patience` milliseconds. It looks once at
+ * least, however little patience there is and however long the page takes to answer.
  */
+export const firstOf = <A, E>(
+  all: Stream.Stream<A, E>,
+  willDo: (one: A) => boolean,
+  patience: number
+): Effect.Effect<Option.Option<A>, E> =>
+  Stream.runHead(all).pipe(
+    Effect.filterOrElse(Option.exists(willDo), () =>
+      all.pipe(
+        Stream.filter(willDo),
+        Stream.runHead,
+        Effect.timeoutOption(patience),
+        Effect.map(Option.flatten)
+      ))
+  )
+
+/** Waits up to `patience` milliseconds until something matches, and fails unless it is one element. */
 export const one = /*#__PURE__*/ Effect.fnUntraced(function*<E>(
   page: { readonly outlines: Stream.Stream<Outline, E>; readonly settled: Effect.Effect<void, E> },
   target: Target,
@@ -47,16 +66,7 @@ export const one = /*#__PURE__*/ Effect.fnUntraced(function*<E>(
     latest = Option.some(outline)
     return { outline, nodes: matches(target, outline) }
   })
-  const isThere = ({ nodes }: { readonly nodes: ReadonlyArray<Node> }) => Array.isReadonlyArrayNonEmpty(nodes)
-  const look = Stream.runHead(looks).pipe(
-    Effect.filterOrElse(Option.exists(isThere), () =>
-      looks.pipe(
-        Stream.filter(isThere),
-        Stream.runHead,
-        Effect.timeoutOption(patience),
-        Effect.map(Option.flatten)
-      ))
-  )
+  const look = firstOf(looks, ({ nodes }) => Array.isReadonlyArrayNonEmpty(nodes), patience)
   let found = yield* look
   if (Option.exists(found, ({ nodes }) => nodes.length > 1)) {
     // Two may show for a moment, while one takes the other's place.

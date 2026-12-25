@@ -262,6 +262,36 @@ const checks: Record<string, Check> = {
     noSignIns,
     pages({ "start.example/": html("Start", `<a href="https://accounts.google.com/signin">Sign in</a>`) })
   ),
+  "what a server may have done isn't safe to do again": Effect.gen(function*() {
+    // The computer of whoever runs this gets no file.
+    yield* Browser.send("Browser.setDownloadBehavior", { behavior: "deny" })
+    yield* Page.goto("https://start.example/")
+    const errors = yield* Effect.forEach(["done", "file", "blocked"], (path) =>
+      Effect.flip(Page.goto(`https://start.example/${path}`)), { concurrency: 1 })
+    const [, file] = errors
+    return is([errors.map(({ isRetryable, reachedPage }) => [isRetryable, reachedPage]), yield* Page.title], [
+      errors.map(() => [false, true]),
+      "Start"
+    ]) ?? (/a file to download/.test(file!.message) ? undefined : file!.message)
+  }).pipe(
+    Browser.onRequest("*/blocked", Browser.block),
+    pages({
+      "start.example/": html("Start", ""),
+      "start.example/done": HttpServerResponse.empty({ status: 204 }),
+      "start.example/file": HttpServerResponse.text("a,b", {
+        contentType: "text/csv",
+        headers: { "content-disposition": "attachment; filename=\"a.csv\"" }
+      })
+    })
+  ),
+  "a rule for a site without its slash, and for a path at any": Effect.gen(function*() {
+    yield* Page.goto("https://start.example/")
+    const name = yield* Page.evaluate(Schema.String, () => fetch("/api/user").then((answer) => answer.text()))
+    return is([yield* Page.title, name], ["Start", "Ada"])
+  }).pipe(
+    Browser.onRequest("https://start.example", html("Start", "")),
+    Browser.onRequest("/api/*", HttpServerResponse.text("Ada"))
+  ),
   "answers, changes, limits": Effect.gen(function*() {
     yield* Page.goto("https://shop.example/")
     return is(
@@ -371,13 +401,20 @@ const checks: Record<string, Check> = {
   }),
   "dialogs": Effect.gen(function*() {
     yield* Page.goto("https://start.example/")
-    const run = Page.evaluate(Schema.Any, () => [confirm("Sure?"), prompt("Name?"), alert("Hi")])
+    const run = Page.evaluate(
+      Schema.Any,
+      () => [confirm("Sure?"), prompt("Name?"), prompt("Copies?", "1"), alert("Hi")]
+    )
     const [usual, yes, text] = [
       yield* run,
       yield* run.pipe(sayYes),
       yield* run.pipe(Browser.onDialog(({ kind }) => Effect.succeed(kind === "prompt" ? "Ada" : false)))
     ]
-    return is([usual, yes, text], [[false, null, null], [true, "", null], [false, "Ada", null]])
+    return is([usual, yes, text], [
+      [false, null, null, null],
+      [true, "", "1", null],
+      [false, "Ada", "Ada", null]
+    ])
   }).pipe(pages({ "start.example/": html("Start", "x") })),
   "leaving a page that asks": Effect.gen(function*() {
     yield* Page.goto("https://start.example/")
@@ -399,10 +436,10 @@ const checks: Record<string, Check> = {
     yield* Page.fill(Locator.label("Name"), "x")
     const refused = yield* Effect.forEach(
       [Page.goto("https://a.example/"), Page.reload, Page.back],
-      (going) => Effect.map(Effect.flip(going), ({ reason }) => reason._tag === "NotLoaded" ? reason.why : reason._tag),
+      (going) => Effect.map(Effect.flip(going), ({ message }) => /net::ERR_ABORTED/.test(message) || message),
       { concurrency: 1 }
     ).pipe(Browser.onDialog(() => Effect.succeed(false)))
-    return is([refused, yield* Page.textOf(Locator.label("Name"))], [refused.map(() => "net::ERR_ABORTED"), "x"])
+    return is([refused, yield* Page.textOf(Locator.label("Name"))], [[true, true, true], "x"])
   }).pipe(
     pages({
       "start.example/": html(

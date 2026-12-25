@@ -16,6 +16,7 @@ import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
 import type { PageError } from "../../PageError.ts"
+import { normal } from "./addresses.ts"
 import type { Browser, RequestPattern } from "./pageTypes.ts"
 
 /** The two answers that aren't responses of their own. */
@@ -50,8 +51,13 @@ const toRegExp = (urlPattern: string): RegExp => {
 }
 /** Chrome loads these three in one way, and holds each of them back for a pattern of any. It tells of them all as the first. */
 const kindOf = (type: Pattern["resourceType"]) => type === "Fetch" || type === "EventSource" ? "XHR" : type
+/** An address as a request has it, such as `https://a.example/`. None begins with `/`: that is a path at any site. */
+const asAsked = (address: string): string => {
+  if (String.startsWith(address, "/")) return `*${address}`
+  return String.includes(address, "*") ? address : normal(address)
+}
 const toRule = (which: RequestPattern, answer: Rule["answer"]): Rule => {
-  const pattern = Predicate.isString(which) ? { urlPattern: String.replace(which, /[?\\]/g, "\\$&") } : which
+  const pattern = Predicate.isString(which) ? { urlPattern: String.replace(asAsked(which), /[?\\]/g, "\\$&") } : which
   const { resourceType, urlPattern = "*" } = pattern
   const url = toRegExp(urlPattern)
   return {

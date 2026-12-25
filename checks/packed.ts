@@ -53,6 +53,8 @@ try {
   }
   const checks = process.argv.length > 2 ? process.argv.slice(2) : ["run"]
   for (const check of checks) await $`node ${`checks/${check}.ts`}`.cwd(folder)
+  // Only tests need this one, so whoever bundles a program may not have it.
+  rmSync(join(folder, "node_modules/happy-dom"), { recursive: true, force: true })
   // In one file, as a server gets it. Its names are short, but its functions keep theirs, which a page knows nothing of.
   const needs = `--banner:js=import{createRequire}from"node:module";const require=createRequire(import.meta.url);`
   const how = ["--minify", "--keep-names", "--platform=node", "--format=esm", needs]

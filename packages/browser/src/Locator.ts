@@ -8,9 +8,11 @@ import * as Formatter from "effect/Formatter"
 import { dual } from "effect/Function"
 import * as Predicate from "effect/Predicate"
 import * as String from "effect/String"
+import type { AriaRole } from "effect/ui/html/Html"
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator"
 import * as Locators from "effect/ui/testing/Locator"
 import { tidy } from "./internal/page/text.ts"
+import { isOurs } from "./internal/page/tree.ts"
 
 /** Whether a text is the one meant. */
 const matching = (
@@ -22,6 +24,7 @@ const matching = (
   const once = new RegExp(meant.source, String.replace(meant.flags, /[gy]/g, ""))
   return (shown) => once.test(shown)
 }
+const isWhole = (shown: string, meant: string) => shown === meant
 const fields = /^(textbox|searchbox|combobox|listbox|checkbox|radio|switch|slider|spinbutton)$/
 
 /**
@@ -29,19 +32,37 @@ const fields = /^(textbox|searchbox|combobox|listbox|checkbox|radio|switch|slide
  * and counts the options of a list in a label as a part of that label.
  */
 export const label = (text: string | RegExp): Locators.Locator => {
-  const isMeant = matching(text, (name, text) => name === text)
+  const isMeant = matching(text, isWhole)
+  const isField = (node: { readonly name: string; readonly role: string }) =>
+    fields.test(node.role) && isMeant(node.name)
   return Locators.make(`label ${Formatter.format(text)}`, (root) => {
+    // On a page each has its name already, from a label that may be outside of what is searched, as a column's head.
+    if (isOurs(root)) return Array.filter(Locators.elements(root), isField)
     const found = new Set(Array.map(
-      Array.filter(HtmlLocator.accessibleElements(root), ({ name, role }) => fields.test(role) && isMeant(name)),
+      Array.filter(HtmlLocator.accessibleElements(root), isField),
       ({ node }) => node
     ))
     return Array.filter(Locators.elements(root), (node) => found.has(node))
   })
 }
 
+/** By role, and by name: `Locator.role("button", { name: "Sign in" })`. */
+export const role = (role: AriaRole, options: HtmlLocator.RoleOptions = {}): Locators.Locator => {
+  const { name, ...others } = options
+  const own = HtmlLocator.role(role, options)
+  if (name === undefined) return own
+  const isMeant = matching(name, isWhole)
+  const ofRole = HtmlLocator.role(role, others)
+  return Locators.make(
+    own.description,
+    (root) => isOurs(root) ? Array.filter(ofRole.all(root), ({ name }) => isMeant(name)) : own.all(root)
+  )
+}
+
 /**
  * Of what a locator finds, only what shows this text among the rest: `Locator.role("row").pipe(Locator.showing("Lisbon"))`.
- * It is how to find a list item, an alert or a dialog, which their text doesn't name.
+ * It is how to find a list item, an alert or a dialog, which their text doesn't name. Here a string may be a part of a
+ * word or a number: "Order 1" is in "Order 12" too, and `/Order 1\b/` isn't.
  */
 export const showing: {
   (text: string | RegExp): (self: Locators.Locator) => Locators.Locator
@@ -56,9 +77,7 @@ export const showing: {
 
 export {
   /** A field by its placeholder. */
-  placeholder,
-  /** By role, and by name: `Locator.role("button", { name: "Sign in" })`. */
-  role
+  placeholder
 } from "effect/ui/html/testing/HtmlLocator"
 export {
   /** An element's children that match, such as `Locator.all(outline.root, Locator.role("row"))`. */
