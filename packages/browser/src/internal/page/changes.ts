@@ -136,8 +136,11 @@ export const between = (
     )
     const [{ ref }] = around
     const isOnlyIn = (all: typeof old, others: typeof old) =>
-      Array.some(all.get(ref)?.[0].children ?? [], (child) =>
-        child.tag !== undefined && child.tag === node.tag && child.role === node.role && !others.has(child.ref))
+      Array.some(
+        all.get(ref)?.[0].children ?? [],
+        (child) =>
+          child.tag !== undefined && child.tag === node.tag && child.role === node.role && !others.has(child.ref)
+      )
     // Where a page puts one in place of another over and over, this is only one more of them.
     if (isOnlyIn(old, there) && isOnlyIn(there, old)) return []
     if (Array.some(brief, (other) => Array.contains(within, other.node.ref))) return []
@@ -158,14 +161,12 @@ export const follow = <E>(
 ): Stream.Stream<Change, E> =>
   Stream.suspend(() => {
     const unrest: Unrest = new Map()
-    return Stream.mapAccumEffect(outlines, () =>
-      Option.none<Outline>(), (before, after) =>
+    return Stream.mapAccumEffect(outlines, () => Option.none<Outline>(), (before, after) =>
       Effect.map(Time.now, (at) => [
         Option.some(after),
         Option.match(before, {
           onNone: () => [],
-          onSome: (before) =>
-            between(before, after, at, lastAct(), unrest)
+          onSome: (before) => between(before, after, at, lastAct(), unrest)
         })
       ]))
   })

@@ -242,8 +242,7 @@ const checks: Record<string, Check> = {
     yield* Page.fill(Locator.label("Name"), "x")
     const refused = yield* Effect.forEach(
       [Page.goto("https://a.example/"), Page.reload, Page.back],
-      (going) =>
-        Effect.map(Effect.flip(going), ({ reason }) => reason._tag === "NotLoaded" ? reason.why : reason._tag),
+      (going) => Effect.map(Effect.flip(going), ({ reason }) => reason._tag === "NotLoaded" ? reason.why : reason._tag),
       { concurrency: 1 }
     ).pipe(Browser.onDialog(() => Effect.succeed(false)))
     return is([refused, yield* Page.textOf(Locator.label("Name"))], [refused.map(() => "net::ERR_ABORTED"), "x"])
