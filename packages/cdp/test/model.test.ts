@@ -97,7 +97,8 @@ const world = Effect.gen(function*() {
     const { id, method, params, sessionId } = command
     const book = first(books, ({ name }) => name === (sessionId ?? ""))
     if (book === undefined) return assert.fail(`${method} went to a session that never was`)
-    assert.isUndefined(book.over, `${method} went to a session that is over`)
+    // Chrome keeps the session of a tab that crashed, so what is on there is to be switched off, and its questions answered.
+    if (book.over !== "crashed") assert.isUndefined(book.over, `${method} went to a session that is over`)
     if (method === "Network.enable") book.isOn = true
     if (method === "Network.disable") book.isOn = false
     if (method === "Runtime.runIfWaitingForDebugger") {
@@ -240,7 +241,7 @@ const world = Effect.gen(function*() {
       }),
     ask: (at) =>
       Effect.sync(() => {
-        const book = pick(alive(), at)
+        const book = pick(Array.filter(books, ({ over }) => over === undefined || over === "crashed"), at)
         const requestId = `request ${book?.name} ${book?.questions.size}`
         book?.questions.set(requestId, 0)
         if (book !== undefined) tell({ sessionId: book.name, method: "Fetch.requestPaused", params: { requestId } })
@@ -304,6 +305,7 @@ const world = Effect.gen(function*() {
       assert.strictEqual(got, ends, `command ${url} after ${done}`)
     }
     for (const { isHeld, isOn, name, over, parts } of books) {
+      if (over === "crashed" && parts === 0) assert.isFalse(isOn, `the network of ${name} after ${done}`)
       if (over !== undefined) continue
       assert.strictEqual(isOn, parts > 0, `the network of ${name} after ${done}`)
       assert.isFalse(isHeld, `${name} is still held after ${done}`)
@@ -337,7 +339,8 @@ it.effect.prop(
       check(Array.join(done, ", "))
       for (const { over, questions } of books) {
         for (const [question, answers] of questions) {
-          if (over === undefined) assert.strictEqual(answers, 1, `${question} after ${Array.join(done, ", ")}`)
+          if (over !== undefined && over !== "crashed") continue
+          assert.strictEqual(answers, 1, `${question} after ${Array.join(done, ", ")}`)
         }
       }
       yield* act["lose"]?.(0) ?? Effect.void

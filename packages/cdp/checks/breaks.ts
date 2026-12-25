@@ -196,6 +196,7 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "Fiber.awaitAll([])"
   ],
   ["one's own session is told of as a new target", "internal/sessions.ts", "state.isOwn = true", ""],
+  ["the targets there seem set up while an attach is under way", "Cdp.ts", "    yield* decided\n", ""],
   // 4. Exactly one answer
   [
     "a question that nobody answers stays open",
@@ -244,6 +245,31 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "questions that a program holds stay open when it is done",
     "internal/speaking.ts",
     "for (const asked of [...open.values()]) pass(state, asked, holder)",
+    ""
+  ],
+  [
+    "a handler that throws ends the connection",
+    "Cdp.ts",
+    "  Effect.suspend(() => whole(handler(params)))",
+    "  whole(handler(params))"
+  ],
+  ["frames of a screencast hide each other", "internal/sessions.ts", "if (!question.repeats) {", "{"],
+  [
+    "a tab that crashed waits for ever when it is loaded again",
+    "internal/sessions.ts",
+    `(state.over !== undefined && state.over.because !== "crashed")`,
+    "state.over !== undefined"
+  ],
+  [
+    "a session that only looks on answers for all",
+    "internal/sessions.ts",
+    "      [state, ...others],\n",
+    "      [state],\n"
+  ],
+  [
+    "two sessions ask the same question twice",
+    "internal/sessions.ts",
+    "if (Array.some(others, ({ open }) => Array.some([...open], (asked) => asked.key === key))) return",
     ""
   ],
   // 5. Switched on, switched off

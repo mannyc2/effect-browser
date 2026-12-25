@@ -7,17 +7,23 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
+import * as Formatter from "effect/Formatter"
+import { constVoid } from "effect/Function"
+import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
+import { makeSessions } from "../src/internal/sessions.ts"
 import { appear, heard, lines, quiet } from "./targets.ts"
 
 const letGo = "Runtime.runIfWaitingForDebugger"
 const evaluating = TestCdp.reply(Runtime.evaluate, () => Effect.succeed({ result: { type: "undefined" } }))
 const chrome = Effect.provide(TestCdp.layer([evaluating]))
 const evaluate = Runtime.evaluate({ expression: "1" })
+/** A handler that throws in place of giving an effect. */
+const throws = () => Option.getOrThrow(Option.none<Effect.Effect<void>>())
 /** How Chrome was told to tell of targets. */
 const attachings = Effect.map(TestCdp.sent, Array.filter(({ method }) => method === "Target.setAutoAttach"))
 /** What was sent on one target. */
@@ -155,7 +161,7 @@ it.effect("the setup of a target that runs already begins in the moment that Chr
 it.effect("a target whose setup fails or dies is let go too, and those below it are still told of", () =>
   Effect.gen(function*() {
     yield* Cdp.forEachTarget(({ targetId }) =>
-      targetId === "fails" ? Effect.fail("no") : targetId === "dies" ? Effect.die("no") : Network.enable()
+      targetId === "fails" ? Effect.fail("no") : targetId === "dies" ? throws() : Network.enable()
     )
     yield* appear("fails", { isHeld: true })
     yield* quiet
@@ -256,3 +262,111 @@ it.effect("a session of one's own is not told of as a new target", () =>
     assert.deepStrictEqual(yield* Queue.takeAll(seen), ["tab"])
     assert.include(yield* lines, "Target.detachFromTarget")
   }).pipe(Effect.scoped, chrome))
+it.effect("one that is there already doesn't hold up the program when its setup throws", () =>
+  Effect.gen(function*() {
+    yield* Cdp.forEachTarget(throws)
+    assert.deepStrictEqual(yield* on("tab"), ["Target.setAutoAttach", letGo])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([
+      TestCdp.reply(Target.setAutoAttach, (_, session) =>
+        session === undefined ? appear("tab", { isHeld: true }) : Effect.void)
+    ]))
+  ))
+it.effect("Chrome ends the sessions with the targets only once it has done what was told there last", () =>
+  Effect.gen(function*() {
+    const done = yield* Deferred.make<void>()
+    yield* Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      yield* Cdp.forEachTarget(() => Effect.addFinalizer(() => Cdp.tell(Page.bringToFront())), { types: ["page"] })
+        .pipe(
+          Effect.provideService(Scope.Scope, scope)
+        )
+      yield* appear("tab")
+      yield* quiet
+      yield* Scope.close(scope, Exit.void)
+      yield* quiet
+      const told = ["Target.setAutoAttach", "Page.bringToFront @ on tab"]
+      assert.deepStrictEqual(yield* lines, told)
+      yield* Deferred.succeed(done, undefined)
+      yield* quiet
+      assert.deepStrictEqual(yield* lines, [...told, "Target.setAutoAttach"])
+    }).pipe(Effect.provide(TestCdp.layer([TestCdp.reply(Page.bringToFront, () => Deferred.await(done))])))
+  }))
+it.effect("the session of an attach that is under way is nobody else's", () =>
+  Effect.gen(function*() {
+    const answered = yield* Deferred.make<void>()
+    const seen: Array<string> = []
+    const slow = TestCdp.reply(Target.attachToTarget, ({ targetId }) =>
+      appear(targetId).pipe(Effect.andThen(Deferred.await(answered)), Effect.as({ sessionId: `on ${targetId}` })))
+    yield* Effect.gen(function*() {
+      const attaching = yield* Effect.forkScoped(Cdp.attach("tab"), { startImmediately: true })
+      yield* quiet
+      const watching = yield* Effect.forkScoped(
+        Cdp.forEachTarget(({ targetId }) =>
+          Effect.sync(() =>
+            seen.push(targetId)
+          )
+        ),
+        { startImmediately: true }
+      )
+      yield* quiet
+      yield* Deferred.succeed(answered, undefined)
+      yield* Fiber.join(attaching)
+      yield* Fiber.join(watching)
+      yield* quiet
+      assert.deepStrictEqual(seen, [])
+    }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([slow])))
+  }))
+it("nothing is kept of the sessions in a session that has gone", () => {
+  const sessions = makeSessions(constVoid)
+  const tell = (method: string, params: object, sessionId?: string) =>
+    sessions.hear(Formatter.formatJson({ method, params, sessionId }))
+  const targetInfo = { targetId: "1", type: "page", canAccessOpener: false }
+  tell("Target.attachedToTarget", { sessionId: "tab", targetInfo, waitingForDebugger: false })
+  tell("Target.attachedToTarget", { sessionId: "frame", targetInfo, waitingForDebugger: false }, "tab")
+  assert.strictEqual(sessions.states.size, 3)
+  tell("Target.detachedFromTarget", { sessionId: "tab" })
+  assert.deepStrictEqual([...sessions.states.keys()], [""])
+})
+it.effect("it is done only once those are set up that an attach has asked for too", () =>
+  Effect.gen(function*() {
+    const [asked, attached, setUp] = [
+      yield* Deferred.make<void>(),
+      yield* Deferred.make<void>(),
+      yield* Deferred.make<void>()
+    ]
+    const seen: Array<string> = []
+    yield* Effect.gen(function*() {
+      const watching = yield* Effect.forkScoped(
+        Cdp.forEachTarget(({ targetId }) =>
+          Effect.andThen(
+            Effect.sync(() => seen.push(targetId)),
+            targetId === "tab" ? Deferred.await(setUp) : Effect.void
+          )
+        ),
+        { startImmediately: true }
+      )
+      const attaching = yield* Effect.forkScoped(Cdp.attach("tab"), { startImmediately: true })
+      yield* quiet
+      assert.deepStrictEqual(yield* lines, ["Target.setAutoAttach", "Target.attachToTarget"])
+      yield* Deferred.succeed(asked, undefined)
+      yield* quiet
+      assert.deepStrictEqual([seen, watching.pollUnsafe()], [["other"], undefined])
+      yield* Deferred.succeed(attached, undefined)
+      yield* Fiber.join(attaching)
+      yield* quiet
+      assert.deepStrictEqual([seen, watching.pollUnsafe()], [["other", "tab"], undefined])
+      yield* Deferred.succeed(setUp, undefined)
+      yield* Fiber.join(watching)
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(TestCdp.layer([
+        TestCdp.reply(Target.setAutoAttach, (_, session) =>
+          session === undefined
+            ? Deferred.await(asked).pipe(Effect.andThen(appear("tab")), Effect.andThen(appear("other")))
+            : Effect.void),
+        TestCdp.reply(Target.attachToTarget, () => Effect.as(Deferred.await(attached), { sessionId: "own" }))
+      ]))
+    )
+  }))

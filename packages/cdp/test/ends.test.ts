@@ -12,6 +12,7 @@ import * as Queue from "effect/Queue"
 import * as Record from "effect/Record"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
+import * as String from "effect/String"
 import * as TestClock from "effect/testing/TestClock"
 import { makeSessions } from "../src/internal/sessions.ts"
 import { speaking } from "../src/internal/speaking.ts"
@@ -48,7 +49,9 @@ for (const [because, end] of Record.toEntries(ends)) {
       const onTab = Effect.provideService(waiting(), Cdp.Session, tab)
       const onFrame = Effect.provideService(waiting(), Cdp.Session, frame)
       const before = yield* Effect.forkChild(Effect.all([onTab, onFrame], { concurrency: 2 }))
-      yield* heard
+      yield* quiet
+      const waits = Array.filter(yield* lines, String.startsWith("Runtime.evaluate"))
+      assert.deepStrictEqual(waits, ["Runtime.evaluate @ on tab", "Runtime.evaluate @ on frame"])
       yield* end
       const all = Array.replicate(because, 5)
       assert.deepStrictEqual(yield* Fiber.join(before), [all, all])

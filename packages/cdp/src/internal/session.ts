@@ -50,6 +50,8 @@ export interface SessionService {
   readonly tell: <A, R>(commands: Effect.Effect<A, never, R>) => Effect.Effect<void, never, R>
   /** @internal Waits until all is done that was told on the sessions in this one. */
   readonly told: Effect.Effect<unknown>
+  /** @internal Waits until it is clear of each target told of so far whether its session is that of an `attach`. */
+  readonly decided: Effect.Effect<void>
   /** @internal */
   readonly send: (command: Sendable, params: object | undefined) => Effect.Effect<unknown, Failure>
   /** @internal Sends `on` with what everybody who has it on asked for, and `off` once nobody has. */

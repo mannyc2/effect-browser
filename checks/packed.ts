@@ -43,6 +43,8 @@ try {
   mkdirSync(hosted)
   writeFileSync(join(hosted, "package.json"), `{ "type": "module", "main": "index.js" }`)
   writeFileSync(join(hosted, "index.js"), `export * from "../../../checks/browserbase.ts"`)
+  const session = readFileSync(join(folder, "node_modules/@effect-browser/cdp/dist/internal/session.d.ts"), "utf8")
+  if (!session.includes("ended") || session.includes("keepOn")) throw new Error("A session shows how Cdp is made.")
   const tsc = join(root, "node_modules/.bin/tsc")
   for (const resolution of ["bundler", "nodenext"]) {
     await $`${tsc} -p checks --customConditions null --moduleResolution ${resolution} --module ${

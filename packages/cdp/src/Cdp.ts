@@ -308,7 +308,7 @@ const below = <R>(
   which: { readonly filter?: Protocol.Target.TargetFilter }
 ): Effect.Effect<void, Failure, R | Session | Scope.Scope> =>
   Effect.gen(function*() {
-    const { tell, told } = yield* Session
+    const { decided, tell, told } = yield* Session
     const attaching = yield* Scope.make()
     // This goes last, as Chrome ends the sessions with it, and forgets what was told on them and isn't done yet.
     yield* Effect.addFinalizer(() => tell(Effect.andThen(told, Scope.close(attaching, Exit.void))))
@@ -343,7 +343,8 @@ const below = <R>(
     yield* autoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true, ...which }).pipe(
       Scope.provide(attaching)
     )
-    // By now Chrome has told of those.
+    // By now Chrome has told of those. One that an `attach` has asked for too is told of only once that has its answer.
+    yield* decided
     const there = first
     first = undefined
     yield* Effect.all(there, { concurrency: 1, discard: true })

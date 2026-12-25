@@ -114,9 +114,10 @@ export const makeSessions = (send: (message: string) => void) => {
     state.parent?.children.delete(state)
   }
 
-  const tellOf = (parent: State, told: Told) => {
-    if (Array.contains(parent.attaching, told.targetInfo.targetId)) parent.undecided = [...parent.undecided, told]
-    else put(parent, newTarget, told)
+  const tellOf = (parent: State, told: Told, decided = Deferred.makeUnsafe<void>()) => {
+    if (Array.contains(parent.attaching, told.targetInfo.targetId)) return parent.undecided.set(told, decided)
+    if (states.get(told.sessionId)?.isOwn === false) put(parent, newTarget, told)
+    Deferred.doneUnsafe(decided, Exit.void)
   }
   const begin = (parent: State, told: Told) => {
     const state = new State(told.sessionId, parent, told)
@@ -129,9 +130,9 @@ export const makeSessions = (send: (message: string) => void) => {
     const state = own === undefined ? undefined : states.get(own)
     if (state !== undefined) state.isOwn = true
     parent.attaching = Array.remove(parent.attaching, parent.attaching.indexOf(targetId))
-    const { undecided } = parent
-    parent.undecided = []
-    for (const told of undecided) if (states.get(told.sessionId)?.isOwn === false) tellOf(parent, told)
+    const undecided = [...parent.undecided]
+    parent.undecided.clear()
+    for (const [told, decided] of undecided) tellOf(parent, told, decided)
     return state
   }
 
