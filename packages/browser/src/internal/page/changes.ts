@@ -76,7 +76,7 @@ export const between = (
     // What a page does once it has opened is its own doing.
     const followed = recent === undefined || isLoad(recent) || restless.has(ref) ? undefined : recent
     if (followed === undefined) restless.add(ref)
-    const element = Tree.elementAt(path, after.url, kind === "changed" ? caption(path) : undefined)
+    const element = Tree.elementAt(path, after.url, { name: kind === "changed" ? caption(path) : undefined })
     return new Change({ kind, element, ...texts, at, times: 1, ...(followed !== undefined && { followed }) })
   }
   const changed = (path: Tree.Path, before: string, after: string) =>

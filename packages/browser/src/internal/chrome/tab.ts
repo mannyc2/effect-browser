@@ -13,7 +13,7 @@ import type { Target } from "../page/actTypes.ts"
 import * as Changes from "../page/changes.ts"
 import { couldnt } from "../page/couldnt.ts"
 import { isLocator, isPoint, one } from "../page/find.ts"
-import type { Outline } from "../page/outlineTypes.ts"
+import type { Outline, Point } from "../page/outlineTypes.ts"
 import { type Dialog, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import * as Performing from "../page/performing.ts"
 import * as Tree from "../page/tree.ts"
@@ -60,14 +60,14 @@ export const make: (options: Options) => Effect.Effect<Open, never, Scope.Scope>
     let lastAct: Changes.Done | undefined
 
     /** An element of the page, or all of the page where there is none such. */
-    const elementOf = (ref: string | undefined, { root, url }: Outline) => {
+    const elementOf = (ref: string | undefined, { root, url }: Outline, point?: Point) => {
       const path = ref === undefined ? Option.none() : Tree.pathTo(root, Tree.refOf(ref))
-      return Tree.elementAt(Option.getOrElse(path, (): Tree.Path => [root]), url)
+      return Tree.elementAt(Option.getOrElse(path, (): Tree.Path => [root]), url, { point })
     }
     const aim = Effect.fnUntraced(function*(target: Target | "cursor") {
       // What the page names now is in every later outline, unless it has gone.
       if (target === "cursor") return elementOf(yield* document.focused, yield* document.read)
-      if (isPoint(target)) return elementOf(yield* document.at(target), yield* document.read)
+      if (isPoint(target)) return elementOf(yield* document.at(target), yield* document.read, target)
       // An element has to be there now. Only a locator can wait for one that is still to come.
       const outlines = isLocator(target) ? document.seen : Stream.fromEffect(document.read)
       const patience = Duration.toMillis(yield* Patience)

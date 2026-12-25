@@ -152,6 +152,31 @@ const breaks: ReadonlyArray<Break> = [
   ],
   // Changes and presentation
   ["changes don't name their act", "internal/page/changes.ts", "lastAct(), restless", "undefined, restless"],
+  // Walks
+  [
+    "a walk takes another's element",
+    "Walk.ts",
+    "was.name === now.name && was.within === now.within",
+    "was.name === now.name"
+  ],
+  ["a walk types wherever the cursor is", "Walk.ts", "isThere && isMeant ?", "isThere ?"],
+  ["a walk goes on at another site", "Walk.ts", "siteOf(was.url) === siteOf(now.url)", "was.url !== \"\""],
+  [
+    "a walk gives a secret to any field",
+    "Walk.ts",
+    "was.isSecret !== true || now.isSecret === true",
+    "was.role !== \"\""
+  ],
+  ["a walk turns a box that is so already", "Walk.ts", "if (isDone(was, now)) return Effect.void", ""],
+  ["a walk leaves what it has done", "Walk.ts", "      done++\n", ""],
+  ["a walk writes the word for a secret", "Walk.ts", "return text === cut", `return text === ""`],
+  [
+    "a walk stays in its first tab",
+    "Walk.ts",
+    "walk.push({ tab: tabs.indexOf(id), act })",
+    "walk.push({ tab: 0, act })"
+  ],
+  ["an act doesn't tell the keys that are held", "internal/page/performing.ts", "&& { holding: held }", "&& {}"],
   [
     "perform overrides one's own part",
     "internal/page/unlessSet.ts",

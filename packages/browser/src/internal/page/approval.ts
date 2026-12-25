@@ -8,7 +8,7 @@ import type { Element } from "./outlineTypes.ts"
 import { titled } from "./text.ts"
 import { controls } from "./words.ts"
 
-const elementsOf = (act: Act): ReadonlyArray<Element> => {
+export const elementsOf = (act: Act): ReadonlyArray<Element> => {
   if (act._tag === "Drag") return [act.element, act.to]
   if (act._tag === "Scroll") return act.over === undefined ? [] : [act.over]
   return "element" in act ? [act.element] : []
@@ -21,9 +21,10 @@ const steady = (role: string, name: string): string => {
   return moves ? words : name
 }
 /** What a guard judged an element by. */
-const judged = ({ leadsTo, name, role, within }: Element) => ({
+const judged = ({ isTicked, leadsTo, name, role, within }: Element) => ({
   role,
   leadsTo,
+  isTicked,
   name: steady(role, name),
   within: Array.map(String.split(within, " in "), (outer) => steady(String.replace(outer, / .*/s, ""), outer))
 })
@@ -38,7 +39,9 @@ export const isSame = (was: Act, now: Act): boolean =>
 export const placeOf = (act: Act): string => {
   const elements = Array.map(elementsOf(act), ({ leadsTo, name, role, within }) => {
     const place = within === "" ? "" : ` in ${within}`
-    return `${titled(role, name)}${place}${leadsTo === undefined ? "" : ` to ${withoutSecrets(leadsTo)}`}`
+    return `${role === "page" ? "the page" : titled(role, name)}${place}${
+      leadsTo === undefined ? "" : ` to ${withoutSecrets(leadsTo)}`
+    }`
   })
   return `${Array.join(elements, " and ") || "the page"} at ${withoutSecrets(act.url)}`
 }

@@ -9,7 +9,8 @@ program never names it, and one that needs another puts it in its place.
 
 1. **The page at hand.** A layer gives it. Each time one of these layers is provided, it gives a new browser or a new tab.
 2. **An act.** How a program's acts are done is what you pipe the program through: `Act.guard`, `Act.transform`,
-   `Act.pauseUntil`, `Presentation.perform`, `Browser.onRequest`. That reaches a model's tool calls too.
+   `Act.pauseUntil`, `Presentation.perform`, `Browser.onRequest`. That reaches a model's tool calls too. A `Walk` is acts in a
+   row, recorded to do again.
 3. **The outline.** What a page shows is a tree of plain data. Locators, words and refs are functions over it.
 4. **A change.** What happened is a stream of `Change`s, each with the act it followed. A `Moment` is some of them and a picture.
 5. **One error.** `PageError` has a `reason`, and says whether trying again is safe.
@@ -66,6 +67,9 @@ ours. Every public function that does something is a span.
 - **What a guard let pass is what is done.** If it took its time, the act is planned again, and fails if its page, name, place
   or link has changed. A number in a row may move, as prices do. That guards against accidents, not against a page that means
   harm, which can do anything when it is clicked.
+- **A walk stops rather than guesses.** An act is done again only to an element of the same role, name and surroundings, on the
+  same site, and a secret goes only into a field for one. A number in a row counts as well, since it may be all that tells that
+  row from the others. A caller who knows better says so with `Walk.Likeness`, or lets a model go on from there.
 - **A model goes to web addresses only.** `Page.goto` opens files too, as a program knows what it asks for.
 - **Every tab believes that it is in front.** An installed Chrome hardly gives input to a tab that another one covers.
 - **Effect's locators are marked experimental.** Using them means one vocabulary for browsers and for Effect's own UI tests, at

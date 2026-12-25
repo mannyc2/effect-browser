@@ -42,7 +42,7 @@ import {
 import { call } from "./internal/page/source.ts"
 import { next } from "./internal/page/streams.ts"
 import { tidy } from "./internal/page/text.ts"
-import { closest, describe } from "./internal/page/tree.ts"
+import { closest, describe, ticked } from "./internal/page/tree.ts"
 import { Held } from "./internal/page/turns.ts"
 import { text as textIn } from "./Outline.ts"
 import { NotFound, NotUsable, type PageError, PageGone } from "./PageError.ts"
@@ -202,9 +202,6 @@ export const scroll = /*#__PURE__*/ Effect.fn("effect-browser/Page/scroll")((
 export const select = /*#__PURE__*/ Effect.fn("effect-browser/Page/select")(
   (field: Target, ...options: ReadonlyArray<string>) => perform({ _tag: "Select", on: field, options })
 )
-/** Whether a box is ticked, and nothing where it is no box: Effect's `HtmlLocator.checked` says `false` of any input. */
-const ticked = ({ attrs, props }: Node): boolean | undefined =>
-  props.checked ?? (attrs["aria-checked"] === undefined ? undefined : attrs["aria-checked"] === "true")
 /** Ticks a checkbox, a radio button or a switch, or clears it with `false`. Does nothing where it is so already. */
 export const check = /*#__PURE__*/ Effect.fn("effect-browser/Page/check")(function*(field: Target, on = true) {
   const node = yield* located(field, "find")

@@ -156,7 +156,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
         return Option.getOrElse(path, (): Tree.Path => [outline.root])
       }
       if (target === "cursor") return Tree.elementAt(pathOf(ask("focused", last.ref)), outline.url)
-      if (isPoint(target)) return Tree.elementAt([outline.root], outline.url)
+      if (isPoint(target)) return Tree.elementAt([outline.root], outline.url, { point: target })
       // Nothing here changes by itself, so what isn't there now never will be.
       const [, { ref }] = yield* one({ outlines: Stream.make(outline), settled: Effect.void }, target, 0)
       return Tree.elementAt(pathOf(ref), outline.url)
