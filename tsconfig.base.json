@@ -7,6 +7,8 @@
     "module": "preserve",
     "moduleResolution": "bundler",
     "moduleDetection": "force",
+    // The packages of this repository are read as their source, not as what was last built.
+    "customConditions": ["bun"],
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": [],
     "strict": true,
@@ -121,7 +123,7 @@
               "**/packages/browser/src/internal/document/parts.ts",
               "**/packages/browser/src/internal/document/mirror.ts",
               "**/packages/browser/src/internal/document/reach.ts",
-              "**/packages/browser/src/internal/document/install.ts",
+              "**/packages/browser/src/internal/document/world.ts",
               "**/packages/browser/src/internal/document/pretend.ts"
             ],
             "options": {

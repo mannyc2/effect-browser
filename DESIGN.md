@@ -25,7 +25,8 @@ program never names it, and one that needs another puts it in its place.
 | `internal/testing`               | One tab over happy-dom, with the same script                                                             |
 | `internal/tools`                 | The tools for a model, and how they follow it from tab to tab                                            |
 
-`bun run size` says how large each is.
+`bun run size` says how large each is. `packages/chromium` starts a Chrome on this machine. `release` has npm publish the
+packages.
 
 The protocol itself is a package of its own, [`@effect-browser/cdp`](packages/cdp/README.md), for whoever needs Chrome's own
 commands and nothing else. It knows nothing of this library.
@@ -54,6 +55,11 @@ ours. Every public function that does something is a span.
   before that. Now none does, and all 30 arrive unless the computer is too busy to keep up. What never holds still is pressed
   all the same, after a second. A press can also move what it presses, as where a field complains once it loses the cursor. The
   pointer then goes after that before it lets go, as a release beside a button is no click.
+- **A press and its release come to the page together.** Chrome makes no click of a press if the page draws the button anew
+  before the release. So the page's script waits until the release is there too, and only then lets the press through. Of 30
+  clicks on a button drawn anew every 60 ms, over a connection that stalled for 30 ms, 7 were clicks before that. Now all are.
+  Where a field complains in between, and its form then draws the button anew, the act fails and says so. It isn't done again
+  by itself, as the press may have done something.
 - **A page is settled** when it has loaded and nothing new has shown for half a second: 5 seconds at most, and one and a half
   where text only changes in place, like a clock.
 - **A locator has to mean one element.** If several match, nothing is done and the error lists them.

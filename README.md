@@ -3,12 +3,10 @@
 Use Chrome from Effect programs, by steps of your own or a language model's. This one searches a site and prints the page:
 
 ```ts
-import { Browserbase } from "@effect-browser/browserbase"
 import { Chromium } from "@effect-browser/chromium"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Console, Effect, FileSystem, Layer, Schema, Stream } from "effect"
 import { Locator, Outline, Page } from "effect-browser"
-import { FetchHttpClient } from "effect/http"
 
 const search = Effect.fn("search")(function*(words: string) {
   yield* Page.goto("https://news.example")
@@ -18,23 +16,20 @@ const search = Effect.fn("search")(function*(words: string) {
   yield* Console.log(Outline.format(yield* Page.outline)) // the page in words, as a model reads it
 }, Effect.timeout("30 seconds"))
 
-const local = search("effect").pipe(Effect.provide(Chromium.layer), Effect.provide(NodeServices.layer))
-const hosted = search("effect").pipe(Effect.provide(Browserbase.layer), Effect.provide(FetchHttpClient.layer))
-NodeRuntime.runMain(local)
+search("effect").pipe(Effect.provide(Chromium.layer), Effect.provide(NodeServices.layer), NodeRuntime.runMain)
 ```
-
-**It isn't on npm yet.** What npm has under this name is the library before this one, from
-[effect-agent-browserbase](https://github.com/mannyc2/effect-agent-browserbase), with another API. To try this one, clone it. It
-needs [Bun](https://bun.sh), and a Chrome or Chromium installed, or `CHROMIUM_PATH` set to where one is.
 
 ```sh
-git clone https://github.com/mannyc2/effect-browser.git && cd effect-browser && bun install
-bun checks/smoke.ts # searches a made-up news site and signs in. Put programs of your own beside it.
+npm install effect-browser@alpha @effect-browser/chromium@alpha effect @effect/platform-node
 ```
 
+It runs under Node and Bun, with a Chrome or Chromium that is installed, or that `CHROMIUM_PATH` names. **This is an early
+version.** npm's `beta` under this name is the library before it, with another API, from
+[effect-agent-browserbase](https://github.com/mannyc2/effect-agent-browserbase).
+
 - **You provide the page.** `Page` functions work on the page at hand, the service `Page.Page`. `Chromium.layer` starts a
-  `Browser.Browser` and gives its first page, each time you provide it. `Browserbase.layer` does so elsewhere, with the key in
-  `BROWSERBASE_API_KEY`. (Its package isn't built yet: the checks use a stand-in with the same layer.)
+  `Browser.Browser` and gives its first page, each time you provide it. A hosted browser will be a layer in its place, from a
+  package that isn't built yet.
 - **You pipe a program through how it's done:** `program.pipe(Browser.onDialog(…))`, `program.pipe(Act.guard(…))`.
 - **Time is yours.** Input waits up to 10 seconds for its target, and `Page.waitFor` for ever. Bound them with `Effect.timeout`.
 
@@ -194,6 +189,7 @@ each address whole, and a screenshot shows what the page does.
 ```ts
 import { Change, Moment, Presentation } from "effect-browser"
 import { LanguageModel, Prompt } from "effect/ai"
+import { FetchHttpClient } from "effect/http"
 import { ChildProcess } from "effect/process"
 // What changed in each minute, and a screenshot of how it ended, as a prompt that holds both.
 const alerts = Moment.every("1 minute").pipe(
@@ -212,12 +208,12 @@ const forDays = <E>(show: Effect.Effect<never, E, Browser.Browser | Page.Page>) 
   show.pipe(
     Browser.untilLost,
     Effect.timeoutOption("2 hours"),
-    Effect.provide(Browserbase.layer),
+    Effect.provide(Chromium.layer),
     Effect.forever
   )
 // Two parts share a browser. Once it is lost, both go on in the next.
 const together = Effect.gen(function*() {
-  const browsers = yield* Browser.keep(Browserbase.layer)
+  const browsers = yield* Browser.keep(Chromium.layer)
   yield* sizes.pipe(Browser.untilLost, Effect.provide(browsers.get), Effect.forever, Effect.forkScoped)
   return yield* alerts.pipe(Browser.untilLost, Effect.provide(browsers.get), Effect.forever)
 })

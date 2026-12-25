@@ -1,7 +1,13 @@
 /** Input of every kind, guards around it, two tabs at once, and what a page tells of itself. */
-import { Clock, Deferred, Duration, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect"
+import { Chromium } from "@effect-browser/chromium"
+import { NodeServices } from "@effect/platform-node"
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Redacted, Schema, Semaphore, Stream } from "effect"
 import { Act, Browser, Change, Locator, Outline, Page, PageEvent, Presentation } from "effect-browser"
 import { HttpServerResponse } from "effect/http"
+import { Socket } from "effect/socket"
+import { once } from "node:events"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { another, type Check, html, is, pages, runAll } from "./harness.ts"
 import {
   approved,
@@ -28,6 +34,27 @@ const on =
   <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.andThen(Page.goto(start), program).pipe(pages({ "start.example/": html(title, body), ...more }))
 const evaluate = <A>(run: () => A) => Page.evaluate(Schema.Any, run) as Effect.Effect<Awaited<A>, unknown, Page.Page>
+/** A connection that stalls for 30 ms before each press and each release. */
+const stalling = Layer.effect(
+  Socket.Socket,
+  Effect.gen(function*() {
+    const { reader, writer } = yield* Socket.Socket
+    const turn = yield* Semaphore.make(1)
+    return Socket.make({
+      reader,
+      writer: Effect.map(writer, ({ write, writeAll }) => ({
+        writeAll,
+        write: (chunk) =>
+          turn.withPermit(Effect.delay(write(chunk), /mouse(Pressed|Released)/.test(String(chunk)) ? 30 : 0))
+      }))
+    })
+  })
+)
+const stalled = Browser.layer.pipe(
+  Layer.provide(stalling),
+  Layer.provide(Layer.unwrap(Effect.map(Chromium.headless, Chromium.socket))),
+  Layer.provide(NodeServices.layer)
+)
 
 const checks: Record<string, Check> = {
   "keys held, chords, two clicks": Effect.gen(function*() {
@@ -434,6 +461,30 @@ const checks: Record<string, Check> = {
     const draw = () => { ul.innerHTML = ["One", "Two", "Three"].map((t) => "<li" + (t === over ? " style='color:red'" : "") + ">" + t).join("") }; draw(); ul.onmouseover = (e) => { if (e.target.textContent !== over) { over = e.target.textContent; draw() } }
     setInterval(() => { div.innerHTML = Math.random() + " <button>Often</button>" }, 60)</script>`
   )),
+  "drawn anew while it is pressed": Effect.gen(function*() {
+    const again = Locator.role("button", { name: "Again" })
+    yield* Page.click(again, { count: 2 })
+    yield* Page.click(again)
+    yield* Page.fill(Locator.label("Email"), "x")
+    const { isRetryable, message } = yield* Effect.flip(Page.click(Locator.text("Send")))
+    const before = yield* Page.title
+    yield* Page.click(Locator.text("Send"))
+    return is([yield* evaluate(() => (globalThis as any).got), message, isRetryable, before, yield* Page.title], [
+      3,
+      `Couldn't click "Send": the page put another in place of button "Send" while it was pressed, so it may have done nothing.`,
+      false,
+      "",
+      "Sent"
+    ])
+  }).pipe(
+    on( // the first is drawn anew as soon as the page gets to it after a press, the second when the field loses the cursor
+      "",
+      `<i></i><label>Email <input></label><p></p><script>got = 0; const { port1, port2 } = new MessageChannel(), [i] = document.getElementsByTagName("i"), [p] = document.getElementsByTagName("p"), [field] = document.getElementsByTagName("input")
+    const draw = () => { i.innerHTML = "<button onclick='got++'>Again</button>" }; draw(); port1.onmessage = draw; i.onpointerdown = () => port2.postMessage(0)
+    const form = () => { p.innerHTML = "<button>Send</button>"; p.firstChild.onclick = () => { document.title = "Sent" } }; form(); field.onblur = form</script>`
+    ),
+    Effect.provide(stalled)
+  ),
   "out of view: a drop, and the wheel": Effect.gen(function*() {
     yield* Page.drag(Locator.text("Card"), Locator.testId("done"))
     yield* Page.drag(Locator.text("Knob"), Locator.testId("end"))
@@ -483,6 +534,36 @@ const checks: Record<string, Check> = {
       }
     )
   ),
+  "what comes later in a window of the same site, and in a frame that was touched before it loaded": Effect.gen(
+    function*() {
+      const later = Effect.gen(function*() {
+        yield* Page.fill(Locator.label("Name"), "Ada")
+        yield* Page.click(Locator.text("Later"))
+        return yield* Page.textOf(Locator.text(/^It came/))
+      })
+      const inWindow = yield* Effect.provide(later, Page.layerOpenedBy(Page.click(Locator.text("Open"))))
+      return is([inWindow, yield* later], ["It came, Ada", "It came, Ada"])
+    }
+  ).pipe(on(
+    "",
+    `<button onclick="window.open('/inner')">Open</button><iframe src="/inner"></iframe><script>document.querySelector("iframe").contentWindow.touched = 1</script>`,
+    {
+      "start.example/inner": html(
+        "Inner",
+        `<label>Name <input></label><button>Later</button><p>-</p><script>document.querySelector("button").onclick = () => setTimeout(() => { document.querySelector("p").textContent = "It came, " + document.querySelector("input").value }, 900)</script>`
+      )
+    }
+  )),
+  "what a frame shows before it has loaded": Effect.gen(function*() {
+    yield* Page.waitFor(Locator.text("Shown")).pipe(Effect.timeout("3 seconds"))
+    return is(true, true)
+  }).pipe(
+    Browser.onRequest(`${start}slow.png`, Effect.delay(Effect.succeed(HttpServerResponse.empty()), "5 seconds")),
+    on("", `<iframe src="/first"></iframe>`, {
+      "start.example/first": html("First", `<script>setTimeout(() => { location.href = "/next" }, 1200)</script>`),
+      "start.example/next": html("Next", `<p>Shown</p><img src="/slow.png">`)
+    })
+  ),
   "an old page of frames": Effect.gen(function*() {
     yield* Page.goto(start)
     const text = yield* Page.text
@@ -505,22 +586,19 @@ const checks: Record<string, Check> = {
   })),
   "a window of Chrome's own over the page": Effect.gen(function*() {
     // A real server, as Chrome asks for a password only where the network itself says that one is needed.
-    const server = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        Bun.serve({
-          port: 0,
-          fetch: ({ url }) =>
-            url.endsWith("/private")
-              ? new Response("Who are you?", { status: 401, headers: { "www-authenticate": `Basic realm="x"` } })
-              : new Response(
-                `<title>Start</title><button onclick="document.title = 'gone'">Go</button><iframe src="/private"></iframe>`,
-                { headers: { "content-type": "text/html" } }
-              )
-        })
-      ),
-      (server) => Effect.promise(() => server.stop(true))
+    const server = createServer(({ url }, answer) =>
+      url === "/private"
+        ? answer.writeHead(401, { "www-authenticate": `Basic realm="x"` }).end("Who are you?")
+        : answer.writeHead(200, { "content-type": "text/html" }).end(
+          `<title>Start</title><button onclick="document.title = 'gone'">Go</button><iframe src="/private"></iframe>`
+        )
     )
-    yield* Page.goto(server.url.href)
+    yield* Effect.acquireRelease(
+      Effect.promise(() => once(server.listen(0, "127.0.0.1"), "listening")),
+      () => Effect.sync(() => server.close().closeAllConnections())
+    )
+    const { port } = server.address() as AddressInfo
+    yield* Page.goto(`http://127.0.0.1:${port}/`)
     const said = yield* Page.click(Locator.text("Go")).pipe(
       Effect.as("clicked"),
       Effect.catch(({ message }) => Effect.succeed(message))

@@ -5,7 +5,7 @@
 import { $ } from "bun"
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { breaks as inCdp } from "../packages/cdp/checks/breaks.ts"
 
 type Break = readonly [what: string, file: string, from: string, to: string]
@@ -177,7 +177,9 @@ const root = mkdtempSync(join(tmpdir(), "broken-"))
 // One copy at the start, so that the library can be worked on meanwhile.
 const whole = join(root, "whole")
 for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
-  cpSync(join(here, part), join(whole, part), { recursive: true, verbatimSymlinks: true })
+  // Another check may be building `dist`, and nothing here reads it.
+  const filter = (path: string) => basename(path) !== "dist"
+  cpSync(join(here, part), join(whole, part), { recursive: true, verbatimSymlinks: true, filter })
 }
 /** The breaks of each package, and where its tests are. */
 const breaks = [

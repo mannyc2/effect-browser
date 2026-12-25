@@ -1,7 +1,6 @@
 {
   "name": "effect-browser",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.4.0-alpha.0",
   "description": "Use Chrome from Effect programs, by steps of your own or a language model's",
   "license": "MIT",
   "repository": {
@@ -12,9 +11,29 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./*": "./src/*.ts",
+    ".": {
+      "bun": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./*": {
+      "bun": "./src/*.ts",
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    },
     "./internal/*": null
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
+  "scripts": {
+    "prepack": "rm -rf dist && tsc -p tsconfig.build.json && cp ../../LICENSE ../../README.md .",
+    "tarball": "bun pm pack --destination ../../dist"
   },
   "dependencies": {
     "@effect-browser/cdp": "workspace:*",

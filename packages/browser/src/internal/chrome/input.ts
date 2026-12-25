@@ -142,5 +142,6 @@ export const make = (
     if (!isPress(act) || act._tag === "Type" && open(act.text) === "") return
     if (arrival === "lost") return yield* Mouse.swallowed(act.element)
     if (arrival === "strayed") return yield* Mouse.unusable(act.element, "moving")
+    if (arrival === "cut" && act._tag === "Click") return yield* Mouse.unusable(act.element, "replaced")
   })
 }

@@ -23,6 +23,13 @@ export const parts = () => {
   const isRoot = (node: Node): node is Document | ShadowRoot => "activeElement" in node
   const isEditable = (node: Node | null): boolean =>
     node !== null && "isContentEditable" in node && node.isContentEditable === true
+  const parentOf = (node: Node): Node | null =>
+    (isElement(node) ? node.assignedSlot : null) ?? node.parentNode ??
+      (isRoot(node) && "host" in node ? node.host : null)
+  const holds = (outer: Element, inner: Node | null): boolean => {
+    for (let node = inner; node; node = parentOf(node)) if (node === outer) return true
+    return false
+  }
   const textIn = (e: Element): string => "innerText" in e && typeof e.innerText === "string" ? e.innerText : ""
 
   const styleOf = (e: Element, part?: string) => (e.ownerDocument.defaultView ?? window).getComputedStyle(e, part)
@@ -66,6 +73,7 @@ export const parts = () => {
     isText,
     isRoot,
     isEditable,
+    holds,
     textIn,
     styleOf,
     drawnBy,

@@ -1,7 +1,6 @@
 {
   "name": "@effect-browser/cdp",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.4.0-alpha.0",
   "description": "The Chrome DevTools Protocol for Effect: every command typed, no event lost, nothing left hanging",
   "license": "MIT",
   "repository": {
@@ -12,17 +11,43 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./Cdp": "./src/Cdp.ts",
-    "./TestCdp": "./src/TestCdp.ts",
+    ".": {
+      "bun": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./Cdp": {
+      "bun": "./src/Cdp.ts",
+      "types": "./dist/Cdp.d.ts",
+      "default": "./dist/Cdp.js"
+    },
+    "./TestCdp": {
+      "bun": "./src/TestCdp.ts",
+      "types": "./dist/TestCdp.d.ts",
+      "default": "./dist/TestCdp.js"
+    },
     "./internal/*": null,
-    "./*": "./src/domains/*.ts"
+    "./*": {
+      "bun": "./src/domains/*.ts",
+      "types": "./dist/domains/*.d.ts",
+      "default": "./dist/domains/*.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
   },
   "scripts": {
     "bench": "bun bench/compare.ts",
     "check": "bun checks/run.ts",
     "generate": "bun scripts/generate.ts",
-    "record": "bun checks/record.ts"
+    "prepack": "rm -rf dist && tsc -p tsconfig.build.json && cp ../../LICENSE .",
+    "record": "bun checks/record.ts",
+    "tarball": "bun pm pack --destination ../../dist"
   },
   "dependencies": {
     "devtools-protocol": "0.0.1781925"

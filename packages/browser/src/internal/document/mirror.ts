@@ -19,8 +19,9 @@ export const mirror = (
       if (given.length > 0) return given
     }
     if (isFrame(e)) {
-      const body = e.contentDocument?.body
-      return body ? [body] : []
+      const { contentDocument } = e
+      if (contentDocument) watch(contentDocument)
+      return contentDocument?.body ? [contentDocument.body] : []
     }
     if (is(e, "textarea")) return []
     if (e.shadowRoot) watch(e.shadowRoot)

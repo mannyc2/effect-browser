@@ -88,19 +88,20 @@ export const follow: (
       next,
       Effect.raceFirst(ended)
     )
-  const navigated = ({ navigations }: State) => ({ leaving: false, navigations: navigations + 1 })
+  const moved = ({ changed }: State) => ({ changed: changed + 1 })
+  const navigated = (now: State) => ({ ...moved(now), leaving: false, navigations: now.navigations + 1 })
 
   yield* Cdp.listen(
     Runtime.executionContextCreated,
     ({ context }) =>
       context.name === Script.name
-        ? updateFor(context.auxData?.frameId, ({ changed }) => ({ world: context.uniqueId, changed: changed + 1 }))
+        ? updateFor(context.auxData?.frameId, (now) => ({ ...moved(now), world: context.uniqueId }))
         : Effect.void
   )
   yield* Cdp.listen(Runtime.executionContextsCleared, () => update(() => ({ world: undefined })))
   yield* Cdp.listen(
     Runtime.bindingCalled,
-    ({ name }) => name === notice ? update(({ changed }) => ({ changed: changed + 1 })) : Effect.void
+    ({ name }) => name === notice ? update(moved) : Effect.void
   )
   yield* Cdp.listen(
     Page.frameRequestedNavigation,
@@ -112,10 +113,10 @@ export const follow: (
     Page.frameStoppedLoading,
     ({ frameId }) => updateFor(frameId, () => ({ leaving: false, loading: false }))
   )
-  yield* Cdp.listen(Page.frameNavigated, ({ frame }) => updateFor(frame.id, navigated))
+  yield* Cdp.listen(Page.frameNavigated, ({ frame }) => update(frame.id === targetId ? navigated : moved))
   yield* Cdp.listen(
     Page.navigatedWithinDocument,
-    ({ frameId }) => updateFor(frameId, (now) => ({ ...navigated(now), changed: now.changed + 1 }))
+    ({ frameId }) => updateFor(frameId, navigated)
   )
   yield* Cdp.listen(
     Network.requestWillBeSent,

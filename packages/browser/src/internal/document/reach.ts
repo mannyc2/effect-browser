@@ -1,18 +1,13 @@
 /** Readies an element for input. Sent as source, so it uses nothing from outside itself. */
 import type { Box } from "../page/outlineTypes.ts"
-import type { Ability, Arrival, Placed } from "./documentTypes.ts"
+import type { Ability, Placed } from "./documentTypes.ts"
+import type { Hearing } from "./hear.ts"
 import type { Parts } from "./parts.ts"
 
 export const reach = (
-  { boxOf, drawnBy, element, is, isEditable, isFrame, isElement, isInput, isRoot, offset, styleOf, textIn }: Parts
+  { boxOf, drawnBy, element, holds, is, isEditable, isFrame, isInput, offset, styleOf, textIn }: Parts,
+  { expect, isLost }: Hearing
 ) => {
-  const parentOf = (node: Node): Node | null =>
-    (isElement(node) ? node.assignedSlot : null) ?? node.parentNode ??
-      (isRoot(node) && "host" in node ? node.host : null)
-  const holds = (outer: Element, inner: Node | null): boolean => {
-    for (let node = inner; node; node = parentOf(node)) if (node === outer) return true
-    return false
-  }
   /** The innermost element at a point, through shadow roots and frames. */
   const deepest = (x: number, y: number): Element | undefined => {
     let e = document.elementFromPoint(x, y)
@@ -79,47 +74,6 @@ export const reach = (
     const height = Math.min(box.y + box.height, innerHeight) - y
     return width < Math.min(box.width, 10) || height < Math.min(box.height, 10) ? box : { x, y, width, height }
   }
-  const isTarget = (target: EventTarget | undefined): target is Element => target !== undefined && "closest" in target
-  let arrival: Arrival = "came"
-  /** What the next press is for, what it will hit there, as that may be right around it, and since when. */
-  let aim: { readonly e: Element; readonly hit: Element; readonly at: number } | undefined
-  const come = () => {
-    if (arrival === "lost") arrival = "came"
-  }
-  /**
-   * Keeps a press from the page that would get to another element, as the page has just moved the one it is for. So it can
-   * be tried again. One that begins a second later is another's, such as of a person who looks on.
-   */
-  const keep = (event: Event) => {
-    if (!aim || !event.isTrusted) return
-    const [got] = event.composedPath()
-    const isRight = got === aim.hit || isTarget(got) && holds(aim.e, got)
-    const isLate = event.type === "pointerdown" && event.timeStamp > aim.at + 1000
-    if (isLate || isRight && arrival !== "strayed") {
-      aim = undefined
-      return
-    }
-    arrival = "strayed"
-    event.preventDefault()
-    event.stopImmediatePropagation()
-  }
-  const listen = (view: Window | null) => {
-    for (const type of ["mousemove", "pointerdown", "keydown", "beforeinput"]) {
-      view?.addEventListener(type, come, { capture: true, passive: true })
-    }
-    for (
-      const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick", "auxclick", "contextmenu"]
-    ) {
-      view?.addEventListener(type, keep, { capture: true })
-    }
-  }
-  listen(window) // before the page's own scripts, which could keep an event from us
-  /** Looks out for an input to an element, unless that is a frame, of which the page may hear nothing. */
-  const expect = (e: Element) => {
-    arrival = isFrame(e) || is(e, "embed", "object") ? "came" : "lost"
-    aim = undefined
-    listen(e.ownerDocument.defaultView)
-  }
   /** Elements that have moved for a second, and go on. */
   const restless = new WeakSet<Element>()
   const usable = async (e: Element, can: Ability, isThere: boolean): Promise<Placed> => {
@@ -130,7 +84,7 @@ export const reach = (
     if (!before.width || !before.height || styleOf(shown).visibility !== "visible") return { because: "hidden" }
     // Where the pointer goes through a word or an icon, what is right around it takes the press. A control takes none then.
     const isThrough = styleOf(shown).pointerEvents === "none"
-    if (isThrough && can === "click" && shown.matches(pressed)) return { because: "disabled" }
+    if (isThrough && /click|drag/.test(can) && shown.matches(pressed)) return { because: "disabled" }
     /** What a press there would hit, if it is in view, and whether that is the element. */
     const look = () => {
       const box = target(shown)
@@ -148,23 +102,16 @@ export const reach = (
     const { hit, hits } = look()
     if (!hit) return { because: "covered" }
     if (!hits) return { because: "covered", by: words(hit) }
-    const placed = { box, came: arrival !== "lost", leaves: leavesField(shown) }
-    expect(hit)
-    aim = { e: shown, hit, at: performance.now() }
+    const placed = { box, came: !isLost(), leaves: leavesField(shown) }
+    expect(hit, { element: shown, hit, isShort: can === "fill" || can === "click" && !placed.leaves })
     return placed
   }
 
   return {
     cursor,
     deepest,
-    holds,
     unfit,
     frame,
-    expect,
-    arrival: () => {
-      aim = undefined
-      return arrival
-    },
     place: async (ref: string, can: Ability, patience: number, isThere: boolean): Promise<Placed> => {
       const from = performance.now()
       for (;;) {

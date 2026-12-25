@@ -52,7 +52,9 @@ export interface Doing {
 /** The page moved or replaced what an act is for, before the act came to it. */
 const isMoving = (reason: Reason) => reason._tag === "NotUsable" && reason.because === "moving"
 /** Whether an act came to nothing at all, so that the page can't have noticed it. A drag may have begun. */
-const isMiss = (act: Act, { _tag }: Reason) => act._tag !== "Drag" && (_tag === "NotFound" || _tag === "NotUsable")
+const isMiss = (act: Act, reason: Reason) =>
+  act._tag !== "Drag" &&
+  (reason._tag === "NotFound" || reason._tag === "NotUsable" && reason.because !== "replaced")
 const pointOf = (target: Target | undefined) => target !== undefined && isPoint(target) ? target : undefined
 const pointsOf = (request: Request): Points => ({
   on: pointOf("on" in request ? request.on : "over" in request ? request.over : undefined),
