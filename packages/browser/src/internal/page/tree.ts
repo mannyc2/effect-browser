@@ -15,7 +15,10 @@ import { controls } from "./words.ts"
 export interface Mirrored extends Locators.Node {
   readonly tag: string
   readonly ref: string
+  /** Here an `id`, and what refers to one, says which shadow root or frame it is in, if any. */
   readonly attrs: Record<string, string>
+  /** The `id` and the `for` that a program knows it by, where those are other ones. */
+  readonly ids?: Record<string, string> | undefined
   readonly props: Node["props"]
   readonly box: Node["box"]
   readonly inView: boolean
@@ -60,8 +63,13 @@ const named = (root: Mirrored): Node => {
   const known = new Map(Array.map(HtmlLocator.accessibleElements(root), (element) => [element.node, element]))
   const build = (node: Mirrored): Node => {
     const { name = "", role = "" } = known.get(node) ?? {}
+    const { ids, ...own } = node
+    const { checked, value } = node.props
+    // Locators name it again, and by these ids alone it could get the label of another.
+    const isLabelled = (value ?? checked ?? node.attrs["aria-labelledby"]) !== undefined && name !== ""
     return {
-      ...node,
+      ...own,
+      attrs: ids === undefined ? node.attrs : { ...node.attrs, ...ids, ...(isLabelled && { "aria-label": name }) },
       ref: refOf(node.ref),
       role,
       name,
@@ -180,7 +188,9 @@ const pressedBy = (root: Node, path: Path): Path => {
     id === undefined
       ? /^(input|select|textarea|button)$/.test(node.tag) && Array.contains(Locators.elements(label), node)
       : node.attrs["id"] === id
-  return Option.getOrElse(Array.head(pathsTo(root, isField)), () => path)
+  // Several shadow roots and frames may each have such an id, so what is around the label comes first.
+  const near = Array.findFirst(around, (outer) => Array.head(pathsTo(outer, isField)))
+  return Option.getOrElse(Option.flatMap(near, ([field]) => pathTo(root, field.ref)), () => path)
 }
 /** An element for an act: named by what a press on it is for, as a guard has to know that. No element is all of the page. */
 export const meant = ({ root }: Outline, ref: string | undefined, how: Naming = {}): Element => {

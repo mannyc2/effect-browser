@@ -4,6 +4,8 @@ import type { Box } from "../page/outlineTypes.ts"
 export const parts = () => {
   const refs = new WeakMap<Element, string>()
   const elements = new Map<string, WeakRef<Element>>()
+  /** What is gone goes from there too, or a page that is drawn anew for days would fill up with names. */
+  const gone = new FinalizationRegistry((ref: string) => elements.delete(ref))
   let last = 0
 
   /** Also right for an element of another document, which `instanceof` isn't. */
@@ -64,7 +66,10 @@ export const parts = () => {
     if (!frame || e.ownerDocument === document) return [0, 0, 1]
     const { width, x, y } = boxOf(frame)
     const by = "offsetWidth" in frame && Number(frame.offsetWidth) > 0 ? width / Number(frame.offsetWidth) : 1
-    return [x + by * frame.clientLeft, y + by * frame.clientTop, by]
+    const { paddingLeft, paddingTop } = styleOf(frame)
+    // A document without styles, as in a test, says nothing of these.
+    const inPixels = (padding: string) => Number.parseFloat(padding) || 0
+    return [x + by * (frame.clientLeft + inPixels(paddingLeft)), y + by * (frame.clientTop + inPixels(paddingTop)), by]
   }
   const boxOf = (e: Element, { height, width, x, y }: DOMRect = e.getBoundingClientRect()): Box => {
     const [dx, dy, by] = offset(e)
@@ -121,6 +126,7 @@ export const parts = () => {
       if (!refs.has(e)) {
         refs.set(e, ref)
         elements.set(ref, new WeakRef(e))
+        gone.register(e, ref)
       }
       return ref
     },

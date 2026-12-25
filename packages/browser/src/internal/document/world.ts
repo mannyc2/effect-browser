@@ -68,6 +68,13 @@ export const makeWorld = (
   addEventListener("resize", changed)
   addEventListener("load", changed)
 
+  let nextLook: ReturnType<typeof setTimeout> | undefined
+  /** Looks now and then, until the page is read again, for what no page says: a value set by a script, or a late shadow root. */
+  const lookOut = () => {
+    clearTimeout(nextLook)
+    if (Reflect.has(globalThis, notice)) nextLook = setTimeout(() => mirrored.isStale() ? changed() : lookOut(), 250)
+  }
+
   const hearing = makeHearing(own)
   const { arrival, conceal, expect, follow, followed, isStrayed, successor } = hearing
   const { arm, at, cursor, frame, place, unfit } = makeReach(own, hearing)
@@ -92,6 +99,7 @@ export const makeWorld = (
       lastRef(last)
       const root = mirrored.page()
       const brief = glimpses.read()
+      lookOut()
       return { url: location.href, title: document.title, root, ...brief, last: lastRef() }
     },
     place,
@@ -170,6 +178,8 @@ export const makeWorld = (
       for (;;) {
         const now = performance.now()
         const quietFor = (at: number) => now - Math.max(from, at) >= ms
+        // Nobody waits longer, and a page that never rests would gather these.
+        if (now - from >= 5000) return
         if (document.readyState === "complete" && quietFor(newsAt) && (quietFor(changedAt) || now - from >= 3 * ms)) {
           return
         }

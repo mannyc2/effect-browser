@@ -68,19 +68,46 @@ export const facts = (
     if (naming.length === 0 || !naming.some(isHidden)) return undefined
     return naming.map(({ textContent }) => textContent).join(" ")
   }
+  /** The shadow roots and frames so far, by number. An id is unique in one only, and names are looked for in all of the page. */
+  const trees = new WeakMap<Node, number>()
+  let treeCount = 0
+  /** What is added to the ids in one of them, so that they are no other's. */
+  const markOf = (e: Element): string => {
+    const root = e.getRootNode()
+    if (root === document) return ""
+    const nth = trees.get(root) ?? ++treeCount
+    trees.set(root, nth)
+    return `@${nth}`
+  }
+  const refers = /^(id|for|aria-labelledby)$/
   /** Its attributes that tell it apart. It may be in something that is turned off. */
   const attrsOf = (e: Element, isOff: boolean): Record<string, string> => {
     const role = e.getAttribute("role") ?? roleOf(e)
     const called = is(e, "option") ? labelOf(e) : unseenName(e)
-    const own = [...e.attributes].filter(({ name }) => kept.test(name) && !(called && name === "aria-labelledby"))
+    // A form with a field named `attributes` has that in place of its own.
+    const own = e.getAttributeNames().filter((name) => kept.test(name) && !(called && name === "aria-labelledby"))
+    const mark = own.some((name) => refers.test(name)) ? markOf(e) : ""
+    const valueOf = (name: string) => {
+      const value = e.getAttribute(name) ?? ""
+      return refers.test(name) ? value.replace(/\S+/g, (id) => `${id}${mark}`) : value
+    }
     const { parentElement: around } = e
     return {
       ...(is(e, "summary") && is(around, "details") && { "aria-expanded": `${around.open}` }),
-      ...Object.fromEntries(own.map(({ name, value }) => [name, value])),
+      ...Object.fromEntries(own.map((name) => [name, valueOf(name)])),
       ...(role && { role }),
       ...(called && { "aria-label": called }),
       ...(isControl(e) && (isOff || e.matches(":disabled")) && { disabled: "" })
     }
+  }
+  /** The ids of an element in a shadow root or a frame as they are written, unless the page has the same one itself. */
+  const idsOf = (e: Element): Mirrored["ids"] => {
+    const own = ["id", "for"].flatMap((name) => {
+      const id = e.getAttribute(name)
+      return id === null || document.getElementById(id) ? [] : [[name, id]]
+    })
+    const isNamed = own.length > 0 || e.hasAttribute("aria-labelledby")
+    return isNamed && markOf(e) !== "" ? Object.fromEntries(own) : undefined
   }
   const holding = (e: Element, value: string): Mirrored["props"] =>
     isSecret(e) ? { value: value && "••••", isSecret: true } : { value }
@@ -161,6 +188,7 @@ export const facts = (
     told,
     addressFor,
     attrsOf,
+    idsOf,
     propsOf: (e: Element): Mirrored["props"] => ({ ...held(e), ...leadOf(e) })
   }
 }

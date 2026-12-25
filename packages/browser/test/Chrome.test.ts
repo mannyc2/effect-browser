@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
+import * as Formatter from "effect/Formatter"
 import * as Layer from "effect/Layer"
 import * as Queue from "effect/Queue"
 import * as Scope from "effect/Scope"
@@ -17,6 +18,7 @@ import * as Chrome from "../src/internal/chrome/chrome.ts"
 import * as Document from "../src/internal/chrome/document.ts"
 import * as Pictures from "../src/internal/chrome/pictures.ts"
 import { here } from "../src/internal/chrome/session.ts"
+import { refOf } from "../src/internal/page/tree.ts"
 import { trusted } from "../src/internal/page/trusted.ts"
 import { holding, Page as Current } from "../src/Page.ts"
 import { type PageError, PageGone } from "../src/PageError.ts"
@@ -88,6 +90,19 @@ it.live("asks for a picture again where the page has drawn nothing yet, or went 
     Effect.provide(TestCdp.layer([
       TestCdp.reply(Page.captureScreenshot, () => answers.shift() ?? Effect.succeed({ data: "/9g=" }))
     ])),
+    Effect.timeout("2 seconds")
+  )
+})
+
+it.live("a picture of an element is none where another page comes meanwhile", () => {
+  const views = [{ box: { x: 0, y: 0, width: 4, height: 3 }, ratio: 1 }, "gone"]
+  const ask = () => Effect.sync(() => trusted<never>(views.shift()))
+  return Effect.gen(function*() {
+    const { screenshot } = yield* Pictures.make({ ask, begun: Effect.sleep("30 millis") }, Effect.void)
+    assert.strictEqual((yield* Effect.flip(screenshot(refOf("e1"), 1)))._tag, "NotFound")
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([TestCdp.reply(Page.captureScreenshot, () => Effect.never)])),
     Effect.timeout("2 seconds")
   )
 })
@@ -186,7 +201,7 @@ it.effect("a tab has left once it is elsewhere or only a frame went, and not whe
     const refused = yield* Effect.forkScoped(left, { startImmediately: true })
     yield* quiet
     yield* TestClock.adjust("1 second")
-    assert.deepStrictEqual([...went, yield* Fiber.join(refused)], [true, true, false])
+    assert.deepStrictEqual([...went, yield* Fiber.join(refused)], [undefined, undefined, "net::ERR_ABORTED"])
   }).pipe(
     Effect.scoped,
     Effect.provide(TestCdp.layer([named, TestCdp.reply(Page.reload, () => answers.shift() ?? Effect.void)]))
@@ -225,6 +240,60 @@ it.effect("a page that hangs on its way elsewhere is stopped once that is given 
     assert.deepStrictEqual([where, onItsWay, waiting, yield* stops], [0, 1, 1, 2])
   }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([named]))))
 
+/** Our script is in the page from now on. */
+const isIn = TestCdp.emit(Runtime.executionContextCreated, {
+  context: { id: 1, origin: "", name: "effectBrowser-", uniqueId: "1", auxData: { frameId: "tab" } }
+})
+
+it.effect("an act is over once its page isn't let go, and nothing that this loads is stopped", () =>
+  Effect.gen(function*() {
+    const tab = yield* Document.follow("tab", "https://a.example/", { ref: 0 })
+    yield* isIn
+    yield* TestCdp.emit(Page.frameRequestedNavigation, {
+      frameId: "tab",
+      reason: "anchorClick",
+      url: "https://b.example/",
+      disposition: "currentTab"
+    })
+    const act = yield* Effect.forkScoped(tab.shown, { startImmediately: true })
+    yield* quiet
+    yield* tab.asking("beforeunload", Effect.succeed(false))
+    assert.strictEqual(yield* Fiber.join(act), "came")
+    yield* quiet
+    yield* TestClock.adjust("30 seconds")
+    yield* quiet
+    assert.notInclude(yield* asked, "Page.stopLoading")
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([
+      named,
+      TestCdp.reply(Runtime.evaluate, () => Effect.succeed({ result: { type: "string", value: "came" } as const }))
+    ]))
+  ))
+
+it.effect("gives what JSON has no word for, and reads a page as text", () => {
+  const seen = { url: "https://a.example/", title: "A", last: 7, reading: 1, glimpses: [] }
+  const answers = [
+    ...Array.map(["-0", "NaN", "-Infinity", "12n"], (unserializableValue) => ({ type: "number", unserializableValue })),
+    { type: "string", value: Formatter.formatJson(seen) }
+  ] as const
+  let asks = 0
+  return Effect.gen(function*() {
+    const last = { ref: 0 }
+    const tab = yield* Document.follow("tab", "https://a.example/", last)
+    yield* isIn
+    const values = yield* Effect.replicateEffect(tab.run("x"), 4, { concurrency: 1 })
+    const { title } = yield* tab.read
+    assert.deepStrictEqual([values, title, last.ref], [[-0, NaN, -Infinity, 12n], "A", 7])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([
+      named,
+      TestCdp.reply(Runtime.evaluate, () => Effect.sync(() => trusted<never>({ result: answers[asks++] })))
+    ]))
+  )
+})
+
 it.effect("a page that hangs is where Chrome last said, and its script is ended before it is left", () => {
   const url = "https://a.example/#b"
   let hangs = true
@@ -248,7 +317,7 @@ it.effect("a page that hangs is where Chrome last said, and its script is ended 
     assert.deepStrictEqual([yield* Fiber.join(left), before.length, after.length], [url, 0, 1])
     // One that waits for the answer to a dialog doesn't hang, however long that takes.
     hangs = true
-    yield* Effect.forkScoped(tab.asking(Effect.sleep("1 minute")), { startImmediately: true })
+    yield* Effect.forkScoped(tab.asking("alert", Effect.as(Effect.sleep("1 minute"), true)), { startImmediately: true })
     const waits = yield* leaves
     yield* quiet
     yield* passes(59_000)

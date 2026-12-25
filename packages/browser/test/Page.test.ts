@@ -154,6 +154,30 @@ describe("an outline", () => {
         `[treeitem "Fig"]`
       ])
     }).pipe(Effect.provide(folded)))
+
+  it.effect("names a field by its label, though other parts of the page have the same ids", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://parts.example")
+      yield* Page.evaluate(Schema.Void, () => {
+        const ids = { Email: "input", Password: "input", Zip: "city" }
+        document.querySelectorAll("x-field").forEach((host, i) => {
+          const [name = "", id = ""] = Object.entries(ids)[i] ?? []
+          host.attachShadow({ mode: "open" }).innerHTML = `<label for="${id}">${name}</label><input id="${id}">`
+        })
+      })
+      const labels = ["Email", "Password", "Zip", "City"]
+      yield* Effect.forEach(labels, (label) => Page.fill(Locator.label(label), `${label}!`), { concurrency: 1 })
+      const said = String.replace(Outline.format(yield* Page.outline), /\be\d+ /g, "")
+      assert.deepStrictEqual(
+        Array.drop(String.split(said, "\n"), 1),
+        Array.map(labels, (label) => `[textbox "${label}" = "${label}!"]`)
+      )
+      const byId = (id: string) => Effect.map(Page.find(Locator.attr("id", id)), Array.map(({ name }) => name))
+      assert.deepStrictEqual([yield* byId("input"), yield* byId("city")], [["Email", "Password"], ["City"]])
+    }).pipe(Effect.provide(TestBrowser.layer({
+      "https://parts.example":
+        `<x-field></x-field><x-field></x-field><x-field></x-field><label for="city">City</label><input id="city">`
+    }))))
 })
 
 describe("input", () => {
@@ -233,6 +257,14 @@ it.effect("says at once that an element is gone", () =>
     const pictured = yield* Effect.flip(Page.screenshotOf(first.ref))
     assert.match(read.message, /^Couldn't read it: nothing matches e\d+\.$/)
     assert.match(pictured.message, /^Couldn't picture it: nothing matches e\d+\.$/)
+  }).pipe(Effect.provide(news)))
+
+it.effect("says of a function that threw that it may have done something before", () =>
+  Effect.gen(function*() {
+    const error = yield* Effect.flip(Page.evaluate(Schema.Void, () => {
+      throw new Error("too late")
+    }))
+    assert.isTrue(error._tag === "PageError" && error.reason._tag === "ScriptThrew" && error.reachedPage)
   }).pipe(Effect.provide(news)))
 
 it.effect("takes no picture of a part that is nowhere", () =>

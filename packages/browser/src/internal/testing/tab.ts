@@ -179,7 +179,11 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
       outlines: Stream.unwrap(Effect.as(turns.acted, outlines)).pipe(Stream.mapError(couldnt("read the page"))),
       settled: reading("wait until the page has settled", Effect.void),
       still: reading("wait until the picture is still", Effect.void),
-      evaluate: (expression) => reading("run a function in the page", evaluate(expression)),
+      evaluate: (expression) => {
+        const tried = "run a function in the page"
+        const runs = Effect.mapError(evaluate(expression), couldnt(tried, true))
+        return Effect.andThen(reading(tried, Effect.void), runs)
+      },
       screenshot: (part) => Effect.mapError(screenshot(part), couldnt("take a screenshot")),
       screencast: Stream.fromEffect(pictured(viewport)).pipe(
         Stream.concat(Stream.drain(outlines)),
