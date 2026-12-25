@@ -36,14 +36,27 @@ export const facts = (
     }
     return false
   }
+  // What is found out once for each reading, as Chrome would go through all of the page again for each of its fields.
+  const labels = new Map<Node, Map<string, Array<Element>>>()
+  const byEnter = new Map<HTMLFormElement, string | undefined>()
+  const labelsOf = (e: Element, root: Document | ShadowRoot): ReadonlyArray<Element> => {
+    // A label around it shows as it does.
+    if (!is(e, "input", "select", "textarea") || e.id === "" || e.closest("label")) return []
+    const all = labels.get(root) ??
+      Map.groupBy(root.querySelectorAll("label[for]"), (label) => label.getAttribute("for") ?? "")
+    labels.set(root, all)
+    return all.get(e.id) ?? []
+  }
   /** What names an element where that doesn't show itself, so that nothing else here has it. */
   const unseenName = (e: Element): string | undefined => {
+    if (e.hasAttribute("aria-label")) return undefined
     const root = e.getRootNode()
+    if (!isRoot(root)) return undefined
     const ids = e.getAttribute("aria-labelledby")?.split(/\s+/) ?? []
-    const naming = ids.flatMap((id) => isRoot(root) && id !== "" ? root.getElementById(id) ?? [] : [])
-    const labels = naming.length === 0 && is(e, "input", "select", "textarea") ? [...e.labels ?? []] : naming
-    if (labels.length === 0 || e.hasAttribute("aria-label") || !labels.every(isHidden)) return undefined
-    return labels.map(({ textContent }) => textContent).join(" ")
+    const named = ids.flatMap((id) => id === "" ? [] : root.getElementById(id) ?? [])
+    const naming = named.length > 0 ? named : labelsOf(e, root)
+    if (naming.length === 0 || !naming.every(isHidden)) return undefined
+    return naming.map(({ textContent }) => textContent).join(" ")
   }
   /** Its attributes that tell it apart. It may be in something that is turned off. */
   const attrsOf = (e: Element, isOff: boolean): Record<string, string> => {
@@ -78,22 +91,33 @@ export const facts = (
   const sentTo = (e: HTMLButtonElement | HTMLInputElement): string | undefined => {
     const { form } = e
     if (!form) return undefined
-    const all = [...form.elements]
-    const by = isSender(e) ? e : all.find(isSender)
+    const by = isSender(e) ? e : [...form.elements].find(isSender)
     // Without a button, Enter sends no form that has several fields to write in.
     const isWritten = (e: Element) => isInput(e, /^(text|search|tel|url|email|password|number|date.*|time|month|week)$/)
-    if (by ? by.disabled : all.filter(isWritten).length > 1) return undefined
+    if (by ? by.disabled : [...form.elements].filter(isWritten).length > 1) return undefined
     if (/^dialog$/i.test(by?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "")) return undefined
     return addressOf(e, by?.getAttribute("formaction") || form.getAttribute("action") || e.ownerDocument.URL)
   }
+  const enterIn = (field: HTMLInputElement, { form } = field): string | undefined => {
+    if (form && !byEnter.has(form)) byEnter.set(form, sentTo(field))
+    return form ? byEnter.get(form) : undefined
+  }
   const leadOf = (e: Element): Mirrored["props"] => {
     if (is(e, "a", "area") && e.hasAttribute("href")) return { leadsTo: addressOf(e, e.getAttribute("href") ?? "") }
-    const to = isSender(e) || isInput(e, /^(?!button|reset|file|hidden)/) ? sentTo(e) : undefined
-    if (to === undefined) return {}
-    return isSender(e) ? { leadsTo: to } : { enterLeadsTo: to }
+    if (isSender(e)) {
+      const to = sentTo(e)
+      return to === undefined ? {} : { leadsTo: to }
+    }
+    const to = isInput(e, /^(?!button|reset|file|hidden)/) ? enterIn(e) : undefined
+    return to === undefined ? {} : { enterLeadsTo: to }
   }
 
   return {
+    /** The page may have changed since the last reading. */
+    begin: () => {
+      labels.clear()
+      byEnter.clear()
+    },
     isEditor,
     isControl,
     isClosed,

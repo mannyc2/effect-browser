@@ -5,7 +5,7 @@ import type { Parts } from "./parts.ts"
 
 export const mirror = (
   { boxOf, drawnBy, is, isElement, isFrame, isSecret, isText, labelOf, refOf, styleOf }: Parts,
-  { attrsOf, isClosed, isControl, isEditor, propsOf }: Facts,
+  { attrsOf, begin, isClosed, isControl, isEditor, propsOf }: Facts,
   watch: (root: Node) => void
 ) => {
   type Child = Mirrored["children"][number]
@@ -89,6 +89,7 @@ export const mirror = (
 
   /** The document's body. */
   return (): Mirrored | undefined => {
+    begin()
     const all = document.body ? visit(document.body, { isClear: false, isOff: false }) : []
     return all.find((child): child is Mirrored => child.tag !== undefined)
   }
