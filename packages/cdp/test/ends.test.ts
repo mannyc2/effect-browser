@@ -59,7 +59,7 @@ it.effect("says of a command without an answer whether it was sent", () =>
   Effect.gen(function*() {
     const tab = yield* Cdp.attach("tab")
     const onTab = Effect.provideService(Effect.flip(evaluate), Cdp.Session, tab)
-    const before = yield* Effect.forkChild(onTab)
+    const before = yield* Effect.forkChild(onTab, { startImmediately: true })
     yield* heard
     yield* ends.closed
     const all = Array.map([yield* Fiber.join(before), yield* onTab], (failure) =>
