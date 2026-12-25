@@ -99,6 +99,8 @@ const folded = TestBrowser.layer({
   "https://folded.example": `<p style="opacity:0">clear notice <button>Hover</button></p>
     <details><summary>More</summary><p>folded words</p></details><details open><summary>Less</summary><p>open words</p></details>
     <label for="q" style="display:none">Query</label><input id="q" placeholder="Type here">
+    <span id="del" style="display:none">Delete</span><b id="ada">Ada</b><button aria-labelledby="del ada">x</button>
+    <label for="s" style="opacity:0">Size</label><input id="s">
     <div role="textbox" contenteditable autocomplete="one-time-code" aria-label="Seed">twelve words</div>
     <div role="tab" aria-selected="true">Mail <button aria-label="Close mail">x</button></div>
     <div inert><button>Behind</button></div>
@@ -127,6 +129,8 @@ describe("an outline", () => {
         `[button "Less" (open)]`,
         "open words",
         `[textbox "Query" = ""]`,
+        `Ada [button "Delete Ada"]`,
+        `[textbox "Size" = ""]`,
         `[textbox "Seed" = "••••"]`,
         `[tab "Mail Close mail" (selected)] [button "Close mail"]`,
         `[button "Behind" (disabled)]`,
@@ -215,6 +219,24 @@ it.effect("says at once that an element is gone", () =>
     const pictured = yield* Effect.flip(Page.screenshotOf(first.ref))
     assert.match(read.message, /^Couldn't read it: nothing matches e\d+\.$/)
     assert.match(pictured.message, /^Couldn't picture it: nothing matches e\d+\.$/)
+  }).pipe(Effect.provide(news)))
+
+it.effect("takes no picture of a part that is nowhere", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://news.example")
+    const box = { x: 1, y: 2, width: 3, height: 4 }
+    const wrong = [{ width: -3 }, { height: 0 }, { width: Infinity }, { y: -Infinity }, { x: NaN }]
+    const said = yield* Effect.forEach(
+      wrong,
+      (part) => Effect.map(Effect.flip(Page.screenshotOf({ ...box, ...part })), ({ message }) => message),
+      { concurrency: 1 }
+    )
+    const places = ["1, 2", "1, 2", "1, 2", "1, -Infinity", "NaN, 2"]
+    assert.deepStrictEqual(
+      said,
+      Array.map(places, (place) => `Couldn't take a screenshot: the part at ${place} is hidden.`)
+    )
+    assert.deepStrictEqual((yield* Page.screenshotOf(box)).box, box)
   }).pipe(Effect.provide(news)))
 
 it.effect("follows a part of the page, each time it changes", () =>

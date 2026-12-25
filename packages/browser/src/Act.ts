@@ -64,7 +64,8 @@ const isPageError = /*#__PURE__*/ Schema.is(PageError)
 /**
  * Asks before every act of a program: `agent.pipe(Act.guard((act) => …))`. If `check` answers `false` or fails, the act is
  * refused before it happens. An act has to pass every guard around it, and keeps its turn meanwhile. The page at hand in
- * `check` is the one the act is for.
+ * `check` is the one the act is for. Where the page has changed what the act is for by the time it would happen, `check` is
+ * asked once more, about how it is now.
  */
 export const guard: {
   <E1 = never, R1 = never>(

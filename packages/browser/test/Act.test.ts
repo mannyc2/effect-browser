@@ -152,6 +152,101 @@ describe("a pause", () => {
     }).pipe(Effect.provide(site)))
 })
 
+describe("what a guard does itself", () => {
+  const fork = Effect.forkChild({ startImmediately: true })
+  /** What clicks do before they are done, where the program at hand does them. */
+  const onClick = (first: Effect.Effect<unknown, PageError.PageError, Page.Page>) =>
+    Act.guard((act) => act._tag === "Click" ? Effect.asVoid(first) : Effect.void)
+  const clicks = Effect.map(TestBrowser.acts, Array.filter(String.startsWith("click")))
+  const inTab = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Page.goto("https://a.example").pipe(Effect.andThen(effect), Effect.provide(Page.layer))
+
+  it.live("may pause twice at once", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      const pause = Act.pauseUntil(Effect.sleep("10 millis"))
+      yield* one.pipe(onClick(Effect.all([pause, pause], { concurrency: 2 })), Effect.timeout("2 seconds"))
+      assert.deepStrictEqual(yield* clicks, [`click "One"`])
+    }).pipe(Effect.provide(site)))
+
+  it.live("may go on after its act, and the tab too", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      const scope = yield* Effect.scope
+      const begun = yield* Deferred.make<void>()
+      const go = yield* Deferred.make<void>()
+      const later = Act.pauseUntil(Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(go)))
+      const act = yield* fork(one.pipe(onClick(Effect.forkIn(later, scope, { startImmediately: true }))))
+      yield* Deferred.await(begun)
+      yield* Deferred.succeed(go, undefined)
+      yield* Fiber.join(act)
+      yield* Effect.all([two, Act.pauseUntil(one)], { concurrency: 1 }).pipe(Effect.timeout("2 seconds"))
+      assert.deepStrictEqual(yield* clicks, [`click "One"`, `click "Two"`, `click "One"`])
+    }).pipe(Effect.scoped, Effect.provide(site)))
+
+  it.live("may read the tab whose act it pauses", () =>
+    inTab(Effect.gen(function*() {
+      const other = yield* Page.Page
+      const there = Effect.provideService(two, Page.Page, other)
+      const asking = Act.pauseUntil(Effect.provideService(Page.title, Page.Page, other))
+      yield* inTab(one.pipe(onClick(there), onClick(asking))).pipe(Effect.timeout("2 seconds"))
+      assert.deepStrictEqual(yield* clicks, [`click "Two"`, `click "One"`])
+    })).pipe(Effect.provide(site)))
+
+  it.live("waits for whoever holds the browser, though it gave up its own pause", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      const { log, note } = notes()
+      const paused = yield* Deferred.make<void>()
+      const givesUp = Effect.timeoutOption(Act.pauseUntil(Effect.never), "20 millis")
+      const guard = onClick(Effect.andThen(Deferred.succeed(paused, undefined), givesUp))
+      const act = yield* fork(Effect.andThen(one.pipe(guard), note("act")))
+      yield* Deferred.await(paused)
+      yield* Act.pauseUntil(Effect.andThen(Effect.sleep("60 millis"), note("person")))
+      yield* Fiber.join(act)
+      assert.deepStrictEqual(log, ["person", "act"])
+    }).pipe(Effect.provide(site)))
+
+  it.live("goes one act after the other", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      const { log, note } = notes()
+      const slow = (name: string) =>
+        Act.transform((perform) =>
+          note(`${name} begins`).pipe(
+            Effect.andThen(Effect.sleep("10 millis")),
+            Effect.andThen(perform),
+            Effect.andThen(note(`${name} ends`))
+          )
+        )
+      const both = Effect.all([two.pipe(slow("first")), one.pipe(slow("second"))], { concurrency: 2 })
+      yield* one.pipe(onClick(both))
+      assert.deepStrictEqual(log, ["first begins", "first ends", "second begins", "second ends"])
+    }).pipe(Effect.provide(site)))
+
+  it.live("may be done in a tab whose own guard acts in this one", () =>
+    inTab(Effect.gen(function*() {
+      const first = yield* Page.Page
+      yield* inTab(Effect.gen(function*() {
+        const second = yield* Page.Page
+        const both = yield* Deferred.make<void>()
+        let guards = 0
+        /** Acts in the other tab once both guards are asked. */
+        const crossing = (other: typeof first) =>
+          onClick(Effect.gen(function*() {
+            if (++guards === 2) yield* Deferred.succeed(both, undefined)
+            yield* Deferred.await(both)
+            yield* Effect.provideService(two, Page.Page, other)
+          }))
+        yield* Effect.all([
+          one.pipe(crossing(second), Effect.provideService(Page.Page, first)),
+          one.pipe(crossing(first), Effect.provideService(Page.Page, second))
+        ], { concurrency: 2 }).pipe(Effect.timeout("2 seconds"))
+      }))
+      assert.sameMembers(yield* clicks, [`click "One"`, `click "One"`, `click "Two"`, `click "Two"`])
+    })).pipe(Effect.provide(site)))
+})
+
 describe("guards", () => {
   it.effect("come one after the other from the inside out, and don't see what they do themselves", () =>
     Effect.gen(function*() {

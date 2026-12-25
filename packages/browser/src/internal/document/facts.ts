@@ -31,8 +31,9 @@ export const facts = (
     return isInput(e, /^file$/) || is(e, "summary") ? "button" : undefined
   }
   const isHidden = (e: Element): boolean => {
+    if (styleOf(e).visibility === "hidden") return true
     for (let node: Node | null = e; node; node = parentOf(node)) {
-      if (isElement(node) && styleOf(node).display === "none") return true
+      if (isElement(node) && (styleOf(node).display === "none" || styleOf(node).opacity === "0")) return true
     }
     return false
   }
@@ -47,7 +48,7 @@ export const facts = (
     labels.set(root, all)
     return all.get(e.id) ?? []
   }
-  /** What names an element where that doesn't show itself, so that nothing else here has it. */
+  /** What names an element where some of that doesn't show itself, so that nothing else here has it whole. */
   const unseenName = (e: Element): string | undefined => {
     if (e.hasAttribute("aria-label")) return undefined
     const root = e.getRootNode()
@@ -55,20 +56,20 @@ export const facts = (
     const ids = e.getAttribute("aria-labelledby")?.split(/\s+/) ?? []
     const named = ids.flatMap((id) => id === "" ? [] : root.getElementById(id) ?? [])
     const naming = named.length > 0 ? named : labelsOf(e, root)
-    if (naming.length === 0 || !naming.every(isHidden)) return undefined
+    if (naming.length === 0 || !naming.some(isHidden)) return undefined
     return naming.map(({ textContent }) => textContent).join(" ")
   }
   /** Its attributes that tell it apart. It may be in something that is turned off. */
   const attrsOf = (e: Element, isOff: boolean): Record<string, string> => {
-    const own = [...e.attributes].filter(({ name }) => kept.test(name)).map(({ name, value }) => [name, value])
     const role = e.getAttribute("role") ?? roleOf(e)
-    const name = is(e, "option") ? labelOf(e) : unseenName(e)
+    const called = is(e, "option") ? labelOf(e) : unseenName(e)
+    const own = [...e.attributes].filter(({ name }) => kept.test(name) && !(called && name === "aria-labelledby"))
     const { parentElement: around } = e
     return {
       ...(is(e, "summary") && is(around, "details") && { "aria-expanded": `${around.open}` }),
-      ...Object.fromEntries(own),
+      ...Object.fromEntries(own.map(({ name, value }) => [name, value])),
       ...(role && { role }),
-      ...(name && { "aria-label": name }),
+      ...(called && { "aria-label": called }),
       ...(isControl(e) && (isOff || e.matches(":disabled")) && { disabled: "" })
     }
   }
@@ -96,7 +97,9 @@ export const facts = (
     const isWritten = (e: Element) => isInput(e, /^(text|search|tel|url|email|password|number|date.*|time|month|week)$/)
     if (by ? by.disabled : [...form.elements].filter(isWritten).length > 1) return undefined
     if (/^dialog$/i.test(by?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "")) return undefined
-    return addressOf(e, by?.getAttribute("formaction") || form.getAttribute("action") || e.ownerDocument.URL)
+    // The page's own place on it changes as it is read, and says nothing of where this leads.
+    const here = e.ownerDocument.URL.replace(/#.*$/s, "")
+    return addressOf(e, by?.getAttribute("formaction") || form.getAttribute("action") || here)
   }
   const enterIn = (field: HTMLInputElement, { form } = field): string | undefined => {
     if (form && !byEnter.has(form)) byEnter.set(form, sentTo(field))

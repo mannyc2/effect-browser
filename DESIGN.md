@@ -21,7 +21,7 @@ program never names it, and one that needs another puts it in its place.
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | the folder itself                | What users see, and nothing else                                                                         |
 | `internal/chrome`                | One tab of a real Chrome over its own protocol: tabs, input, pictures, requests                          |
-| `internal/document`              | Our script in each page: its tree, what covers what, when it is quiet. Sent as source                    |
+| `internal/document`              | Our script in each page: its tree, what covers what, when it is quiet, what showed briefly. As source    |
 | `internal/page`                  | What every kind of browser shares: acts and their guards, turns, outlines in words, changes, keys, rules |
 | `internal/testing`               | One tab over happy-dom, with the same script                                                             |
 | `internal/tools`                 | The tools for a model, and how they follow it from tab to tab                                            |
@@ -34,12 +34,13 @@ commands and nothing else. It knows nothing of this library.
 
 ## What Effect does inside
 
-A session of Chrome's is a service, so what sets a tab up runs on the tab at hand. `PubSub` and `Stream` carry events. A `Semaphore` with one permit keeps a tab's
-acts in the order asked, guards included. `SubscriptionRef` holds what a page shows, so a slow reader gets the newest. Effect's
-own locators find elements. `Context.Reference` holds the parts that have a default, `Scope` closes tabs and the browser, and
-`LayerRef` changes a browser under a running program. A request rule answers with an `HttpServerResponse`, as a route of
-Effect's own server does. `Toolkit` describes the tools for a model, so `Chat`, `McpServer` and `DecisionModel` need no code of
-ours. Every public function that does something is a span.
+A session of Chrome's is a service, so what sets a tab up runs on the tab at hand. `PubSub` and `Stream` carry events. A
+`TxRef` holds whose turn it is, so a tab's acts go in the order asked, guards included. `SubscriptionRef` holds what a
+page shows, so a slow reader gets the newest. Effect's own locators find elements. `Context.Reference` holds the parts
+that have a default, `Scope` closes tabs and the browser, and `LayerRef` changes a browser under a running program. A
+request rule answers with an `HttpServerResponse`, as a route of Effect's own server does. `Toolkit` describes the tools
+for a model, so `Chat`, `McpServer` and `DecisionModel` need no code of ours. Every public function that does something
+is a span.
 
 ## Decisions
 
@@ -72,6 +73,19 @@ ours. Every public function that does something is a span.
   cookies twice and `localStorage` each time, a headless shell the cookies each time.
 - **A change follows an act** if it comes within three seconds, unless that part of the page goes on by itself: its words
   changed twice in the last ten seconds without an act, as a clock's do, or lines came and went, as in a chat.
+- **What shows too briefly to be read is a change too.** A long page is read anew only once it has changed and the computer
+  gets to it, and by then a notice may be gone. So the page's script looks at what comes when it comes, by itself, and the
+  next reading tells of it. The whole page costs one more entry in a set for each element that shows something. Between two
+  readings the script looks at no more than 50 places of up to 50 elements each. Where more comes at once, a page is filling
+  in, and only what the next reading finds is told.
+- **A page on its way elsewhere can be called back.** Until the new document begins, Chrome asks the old one nothing, so a
+  server that never answers would keep the page from being read or clicked. When a `goto` or a click is given up, Chrome is told
+  to stop, as by the browser's stop button, and the page stays as it was. Where a link or a script leads, and nobody gives up,
+  the server has 30 seconds to answer.
+- **A page that hangs can be left.** Chrome would wait until its script is over, and one in an endless loop never is. So when
+  the page says nothing for three seconds, and no dialog of it waits for an answer, that script is ended first.
+- **A page is still** when two pictures of it, half a second apart, are the same and no live one differed in between. That no
+  live picture comes says nothing: the connection may have stalled, and a tab that another covers hardly draws.
 - **A page is settled** when it has loaded and nothing new has shown for half a second: 5 seconds at most, and one and a half
   where text only changes in place, like a clock.
 - **A locator has to mean one element.** If several match, nothing is done and the error lists them.
@@ -82,6 +96,10 @@ ours. Every public function that does something is a span.
   and the act fails if its page, name, place or link has changed. A number in a row may move, as prices do, and a row may show
   buttons of its own under the pointer. That guards against accidents, not against a page that means harm, which can do anything
   when it is clicked.
+- **What a guard let pass is what happens.** Before a press, the element, what is around it and where it leads are compared
+  with what the guards judged. A price beside it may have moved a little, and a row may show buttons of its own. All else is
+  judged once more, and an act whose target has changed again by then fails. A plain number that changes always counts, as it
+  may be what tells one row from the next.
 - **A guard hears of the control, whatever was named.** A click at a point, or on the words in a button, is judged as one on the
   button or link around it, or on the field of a label, with the address where that leads or sends its form.
 - **A walk stops rather than guesses.** An act is done again only to an element of the same role, name and surroundings, on the

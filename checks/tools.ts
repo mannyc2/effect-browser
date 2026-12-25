@@ -166,17 +166,24 @@ const checks: Record<string, Check> = {
       played([
         { tool: "look", params: () => ({}) },
         { tool: "click", params: (last) => ({ on: ref(last, /Count/) }) },
-        { tool: "look", params: () => ({}) }
+        { tool: "look", params: () => ({}) },
+        { tool: "goto", params: () => ({ url: "https://start.example/two" }) }
       ]).pipe(Effect.provide(BrowserTools.layer))
     )
-    const [, click, look] = answers(lines)
+    const [, click, look, goto] = answers(lines)
     const seconds = Number.parseInt(String(took)) / 1e9
-    return is([click, look, seconds < 40], [
+    return is([click, look, goto, seconds < 50], [
       "This was done, but the page doesn't answer since. It may be busy: wait for it, or go elsewhere.",
       "The page doesn't answer. It may be busy: wait for it, or go elsewhere.",
+      "Two (https://start.example/two)\nFine",
       true
     ])
-  }).pipe(pages({ "start.example/": html("Busy", `<button onclick="for (;;);">Count</button>`) })),
+  }).pipe(
+    pages({
+      "start.example/": html("Busy", `<button onclick="for (;;);">Count</button>`),
+      "start.example/two": html("Two", "Fine")
+    })
+  ),
   "a model in a tab of its own": Effect.gen(function*() {
     yield* Page.goto(start)
     const inner = played([{ tool: "goto", params: () => ({ url: "https://start.example/two" }) }, {
