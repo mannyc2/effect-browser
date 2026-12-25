@@ -26,8 +26,8 @@ program never names it, and one that needs another puts it in its place.
 | `internal/testing`               | One tab over happy-dom, with the same script                                                             |
 | `internal/tools`                 | The tools for a model, and how they follow it from tab to tab                                            |
 
-`bun run size` says how large each is. `packages/chromium` starts a Chrome on this machine. `release` has npm publish the
-packages.
+`bun run size` says how large each is. `packages/chromium` starts a Chrome on this machine. `packages/human-strokes`
+has pointer paths that were recorded from people. `release` has npm publish the packages.
 
 The protocol itself is a package of its own, [`@effect-browser/cdp`](packages/cdp/README.md), for whoever needs Chrome's own
 commands and nothing else. It knows nothing of this library.
@@ -97,7 +97,8 @@ ours. Every public function that does something is a span.
 Timeouts, retries, key repeats and delays. Waiting for a condition of your own: `Page.follow` with `Stream.takeUntil`. A
 supervisor: `Browser.untilLost`, `Effect.timeoutOption`, `Effect.forever`. An agent loop and its limits: `Chat.streamText`. A
 policy language: a guard is an effect, so it can ask a rule, a person or a `DecisionModel`. Frame rates and buffers: `Stream`.
-Cookies, downloads, PDF, time zones, other picture formats: one command each, through `Page.send`.
+Cookies, downloads, PDF, time zones, other picture formats: one command each, through `Page.send`. A binding for Yielded: its
+agents take the toolkit as it is, and its runs an effect for what a model sees before each turn.
 
 ## What it is worse at
 
@@ -114,5 +115,4 @@ Cookies, downloads, PDF, time zones, other picture formats: one command each, th
 
 ## Not built yet
 
-The hosted browser (`@effect-browser/browserbase`, in a repository of its own), the host for effect-diagram, the binding for
-Yielded, recorded pointer strokes.
+The hosted browser (`@effect-browser/browserbase`, in a repository of its own), the host for effect-diagram.

@@ -1,0 +1,32 @@
+BOUN Mouse Dynamics Dataset — derived stroke recordings
+
+Original authors: Metehan Yıldırım, Arjen Aykan Kılıç, Emin Anarım
+Dataset version: 2, published 26 March 2021
+Source: https://data.mendeley.com/datasets/w6cxr8yc7p/2
+DOI: https://doi.org/10.17632/w6cxr8yc7p.2
+
+The data in src/internal/recorded.ts, and in what is built from it in dist/internal, is
+licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
+License: https://creativecommons.org/licenses/by/4.0/
+Legal code: https://creativecommons.org/licenses/by/4.0/legalcode
+
+You may share and adapt the data, including commercially, subject to the license,
+including appropriate credit, a link to the license, and an indication of changes.
+No endorsement by the original authors is implied.
+
+Modifications in this distribution:
+- Selected browsing click strokes from three source participants.
+- Trimmed the initial two percent of traveled distance and repeated ending positions.
+- Excluded strokes shorter than 30 pixels, with fewer than four retained samples,
+  with nonpositive duration, or with duration of 5 seconds or more.
+- Made coordinates and times relative to each first retained sample.
+- Of these strokes, excluded those that take more than 2 seconds or travel more than one
+  and a half times the distance between their ends, and selected at most ten for each
+  tenth more distance.
+- Rounded sample times to whole milliseconds, and removed samples less than 16
+  milliseconds before the next one that is kept. Coordinates are unchanged.
+- Written as text, each sample relative to the one before.
+- Omitted participant identifiers and unrelated records.
+
+The software that chooses and fits the strokes is separately licensed under the MIT
+License in LICENSE. This notice applies to the bundled data.
