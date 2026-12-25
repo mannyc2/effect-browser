@@ -145,6 +145,10 @@ export const makeSessions = (send: (message: string) => void) => {
     },
     "Inspector.detached": (state, { reason }: Protocol.Inspector.DetachedEvent) =>
       end(state, new SessionEnded({ because: /closed|gone/.test(reason) ? "closed" : "detached", cause: reason })),
+    // A person may have answered it, or another program. An answer that comes later would go to the next dialog.
+    "Page.javascriptDialogClosed": ({ open }) => {
+      for (const asked of open) if (asked.key === "Page.javascriptDialogOpening") open.delete(asked)
+    },
     "Inspector.targetCrashed": (state) => end(state, new SessionEnded({ because: "crashed" })),
     // A crashed tab that is loaded again goes on in the session it had. To this program it is a new one.
     "Inspector.targetReloadedAfterCrash": (state) => {

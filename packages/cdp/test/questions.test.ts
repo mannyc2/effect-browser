@@ -227,6 +227,16 @@ it.effect("whoever holds a dialog answers it, though Chrome also tells another s
     // Where the handler gives no answer, the usual one goes out once.
     assert.deepStrictEqual(yield* opens([other, one], "pass"), [yes, yes, yes, `${yes} (2)`])
   }).pipe(Effect.scoped, chrome))
+it.effect("a dialog that somebody else answered gets no answer any more", () =>
+  Effect.gen(function*() {
+    const passes = yield* Deferred.make<void>()
+    yield* Cdp.answer(Page.javascriptDialogOpening, () => Deferred.await(passes))
+    yield* TestCdp.emit(Page.javascriptDialogOpening, dialog("confirm"))
+    yield* TestCdp.emit(Page.javascriptDialogClosed, { frameId: "1", result: true, userInput: "" })
+    yield* quiet
+    yield* Deferred.succeed(passes, undefined)
+    assert.deepStrictEqual(yield* answers, [])
+  }).pipe(Effect.scoped, chrome))
 
 const modules: Readonly<Record<string, object>> = Everything
 const isInProtocol = (method: string) => {

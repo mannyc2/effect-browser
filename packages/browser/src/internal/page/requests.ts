@@ -51,7 +51,9 @@ const toRegExp = (urlPattern: string): RegExp => {
 /** Chrome loads these three in one way, and holds each of them back for a pattern of any. It tells of them all as the first. */
 const kindOf = (type: Pattern["resourceType"]) => type === "Fetch" || type === "EventSource" ? "XHR" : type
 const toRule = (which: RequestPattern, answer: Rule["answer"]): Rule => {
-  const pattern = Predicate.isString(which) ? { urlPattern: String.replace(which, /[?\\]/g, "\\$&") } : which
+  // People leave out the slash of a site's first page, which every request for it has.
+  const address = (which: string) => /^https?:\/\/[^/*?#]+$/i.test(which) ? `${which}/` : which
+  const pattern = Predicate.isString(which) ? { urlPattern: String.replace(address(which), /[?\\]/g, "\\$&") } : which
   const { resourceType, urlPattern = "*" } = pattern
   const url = toRegExp(urlPattern)
   return {

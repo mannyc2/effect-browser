@@ -500,6 +500,74 @@ const inBrowser: ReadonlyArray<Break> = [
     "Effect.void"
   ],
   ["a drag that is given up drops what it holds", "internal/chrome/mouse.ts", "pointer = { x: -1, y: -1 }", ""],
+  [
+    "a site without its slash has no rule",
+    "internal/page/requests.ts",
+    "test(which) ? `${which}/` : which",
+    "test(which) ? which : which"
+  ],
+  [
+    "an answer that never ends is read for ever",
+    "internal/chrome/requests.ts",
+    "allowing(response, event), { signal })",
+    "allowing(response, event))"
+  ],
+  // Dialogs, and what else Chrome waits on
+  [
+    "a dialog in somebody else's tab is answered",
+    "internal/chrome/chrome.ts",
+    "isShown && !own.has(dialog.page) ? Effect.never : ",
+    ""
+  ],
+  [
+    "a dialog that nobody can see is left alone",
+    "internal/chrome/chrome.ts",
+    "isShown && !own.has(dialog.page)",
+    "!own.has(dialog.page)"
+  ],
+  [
+    "a late answer goes to the next dialog",
+    "internal/chrome/events.ts",
+    "Effect.as(Queue.take(closed), Option.none())",
+    "Effect.andThen(Effect.never, Effect.as(Queue.take(closed), Option.none()))"
+  ],
+  ["OK empties a prompt", "internal/chrome/events.ts", "? defaultPrompt : value", "? undefined : value"],
+  [
+    "what Chrome waits on is answered before the program can",
+    "internal/chrome/session.ts",
+    "asks.test(event)",
+    `asks.test("")`
+  ],
+  [
+    "the answers to redirects are missing",
+    "internal/chrome/events.ts",
+    "responded(requestId, redirectResponse.status)",
+    "Effect.void"
+  ],
+  [
+    "what a page says encodes with its tokens",
+    "internal/page/addresses.ts",
+    "(address) => withoutSecrets(address)",
+    "(address) => address"
+  ],
+  [
+    "what a prompt got encodes as it is",
+    "internal/page/addresses.ts",
+    `? given : "<redacted>"`,
+    "? given : given"
+  ],
+  [
+    "a tab that its setup closes is waited for",
+    "internal/chrome/chrome.ts",
+    "Effect.ensuring(isThere)",
+    "Effect.andThen(isThere)"
+  ],
+  [
+    "two links followed at once give the same tab",
+    "Page.ts",
+    "yield* turn.withPermit(Effect.gen(",
+    "yield* (Effect.gen("
+  ],
   ["rules answer for Chrome's own extensions", "internal/chrome/requests.ts", `"chrome-extension:"`, `"nothing"`],
   // Changes and presentation
   ["changes don't name their act", "internal/page/changes.ts", "lastAct(), unrest", "undefined, unrest"],

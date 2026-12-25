@@ -272,6 +272,12 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "if (Array.some(others, ({ open }) => Array.some([...open], (asked) => asked.key === key))) return",
     ""
   ],
+  [
+    "a dialog that somebody else answered is answered again",
+    "internal/sessions.ts",
+    `if (asked.key === "Page.javascriptDialogOpening") open.delete(asked)`,
+    "void asked"
+  ],
   // 5. Switched on, switched off
   ["what is on stays on", "internal/speaking.ts", "post(state, off.method, off.params)", "off.method"],
   [

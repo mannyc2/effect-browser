@@ -18,6 +18,18 @@ const site = TestBrowser.layer({
   "https://a.example/b": `<title>B</title>`
 })
 
+it.effect("two links followed at once give each its own tab", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://a.example/two")
+    const titles = yield* Effect.forEach(["One", "Other"], (name) =>
+      Page.title.pipe(Effect.provide(Page.layerOpenedBy(Page.click(Locator.text(name))))), { concurrency: 2 })
+    assert.deepStrictEqual([titles, (yield* Browser.pages).length], [["One", "Other"], 1])
+  }).pipe(Effect.provide(TestBrowser.layer({
+    "https://a.example/two": `<a href="/one" target="_blank">One</a> <a href="/other" target="_blank">Other</a>`,
+    "https://a.example/one": "<title>One</title>",
+    "https://a.example/other": "<title>Other</title>"
+  }))))
+
 describe("onPage", () => {
   it.effect("sets up the tabs that are open, and each new one", () =>
     Effect.gen(function*() {
