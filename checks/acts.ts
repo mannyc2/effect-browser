@@ -700,16 +700,22 @@ const checks: Record<string, Check> = {
     )
   }),
   "what comes to a point right before the press": Effect.gen(function*() {
-    const why = (x: number) =>
-      Page.click({ x, y: 35 }).pipe(
-        Act.guard(() => Effect.void),
-        Effect.flip,
-        Effect.map(({ message }) => /changed .*? to button "\w+"/.exec(message)?.[0] ?? message)
-      )
-    const said = [yield* why(60), yield* why(360)]
+    const heard: Array<string> = []
+    const click = (x: number) =>
+      Page.click({ x, y: 35 }).pipe(Act.guard((act) =>
+        Effect.suspend(() => {
+          const name = "element" in act ? act.element.name : ""
+          heard.push(name)
+          return name === "Delete" ? Act.refuse("it deletes") : Effect.void
+        })
+      ))
+    const refused = [yield* Effect.flip(click(60)), yield* Effect.flip(click(360))]
     yield* Page.click({ x: 600, y: 300 })
-    const changed = `changed after a guard judged it, to button "Delete"`
-    return is([said, yield* evaluate(() => (globalThis as any).got)], [[changed, changed], ["html"]])
+    return is([heard, refused.map(({ reason }) => reason._tag), yield* evaluate(() => (globalThis as any).got)], [
+      ["Keep", "Delete", "", "Delete"],
+      ["Refused", "Refused"],
+      ["html"]
+    ])
   }).pipe(
     on( // it comes in place of a button, and where there was nothing
       "",
