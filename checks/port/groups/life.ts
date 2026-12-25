@@ -49,8 +49,9 @@ const under = (pid: number): ReadonlyArray<number> => {
   visit(pid)
   return all
 }
-const program = (t: Test, what: string, address?: string, chrome = t.chrome): Program => {
-  const folder = mkdtempSync(join(tmpdir(), "effect-browser-port-life-"))
+/** Its folder for temporary files has a short name, as `/tmp` does, unless given another. */
+const program = (t: Test, what: string, address?: string, chrome = t.chrome, name = "port-"): Program => {
+  const folder = mkdtempSync(join(tmpdir(), name))
   const child = spawn(t.library === "old" ? "node" : "bun", [
     ...(t.library === "old" ? ["--no-warnings"] : []),
     fileURLToPath(new URL("../program.ts", import.meta.url)),
@@ -114,6 +115,18 @@ const ends = [
         )
         await leavesNothing(t, one, what)
       }
+    }
+  ),
+  behaviour(
+    "life.leaves-nothing-long-name",
+    "Takes its files away also where the folder for temporary files has a long name",
+    ["A1", "A2"],
+    ["Chromium.test.ts:52"],
+    async (t) => {
+      const one = program(t, "end", undefined, t.chrome, "effect-browser-port-life-")
+      await one.ready()
+      t.ok(await one.ended(), "it ends")
+      await leavesNothing(t, one, "end")
     }
   ),
   behaviour(

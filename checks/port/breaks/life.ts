@@ -18,7 +18,13 @@ export default [
       from: "(browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),",
       to: "() => Effect.void,"
     }],
-    fails: ["life.leaves-nothing", "life.interrupted", "life.canceled-start", "life.stuck-end"]
+    fails: [
+      "life.leaves-nothing",
+      "life.leaves-nothing-long-name",
+      "life.interrupted",
+      "life.canceled-start",
+      "life.stuck-end"
+    ]
   },
   {
     name: "Chrome is a program of its own, spoken to over a port",
