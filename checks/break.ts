@@ -226,8 +226,8 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a request goes on when Chrome doesn't take its answer",
     "internal/chrome/requests.ts",
-    `Effect.catchCause(() => Fetch.failRequest({ requestId: event.requestId, errorReason: "Failed" })),`,
-    ""
+    "cause), refuse(event))",
+    "cause), Effect.void)"
   ],
   [
     "a page that hasn't drawn yet has no picture",
@@ -296,14 +296,62 @@ const inBrowser: ReadonlyArray<Break> = [
     "false"
   ],
   // Requests
-  ["the outermost rule answers first", "internal/page/requests.ts", "of Array.reverse(rules)", "of rules"],
   [
-    "a rule that fails lets a request go on",
-    "Browser.ts",
-    "cause\n                ),\n                block",
-    "cause\n                ),\n                pass"
+    "the outermost rule answers first",
+    "internal/page/requests.ts",
+    "Array.reverse(rules)",
+    "Array.fromIterable(rules)"
   ],
-  ["a route that isn't there blocks", "Browser.ts", "Cause.hasInterruptsOnly(cause) || isNoRoute(cause)", "false"],
+  ["a rule that fails lets a request go on", "Browser.ts", "Effect.logWarning(why, cause), block", "Effect.void, pass"],
+  ["a route that isn't there blocks", "Browser.ts", "if (isNoRoute(cause)) return pass", ""],
+  [
+    "a request goes on when its rule ends without an answer",
+    "Browser.ts",
+    "if (Cause.hasInterruptsOnly(cause)) return block",
+    "if (Cause.hasInterruptsOnly(cause)) return pass"
+  ],
+  [
+    "a request goes on that Chrome held back for a rule that is over",
+    "internal/page/requests.ts",
+    "if (given === undefined) all = undefined",
+    "if (given === undefined) continue"
+  ],
+  [
+    "a rule stays over for good",
+    "internal/page/requests.ts",
+    "return afterwards(Effect.sync(() => rules.delete(rule)))",
+    "return Effect.void"
+  ],
+  [
+    "rules reach only what opens after the first one",
+    "internal/chrome/requests.ts",
+    "send(Fetch.enable({ patterns: [nowhere] }))",
+    "Effect.void"
+  ],
+  [
+    "rules don't reach the tabs that were open before",
+    "internal/chrome/requests.ts",
+    `if (type !== "page" && type !== "iframe" && type !== "service_worker") return`,
+    "return"
+  ],
+  [
+    "a rule that Chrome refuses goes unnoticed",
+    "internal/chrome/requests.ts",
+    `Effect.mapError(couldnt("hold requests back"))`,
+    "Effect.ignore"
+  ],
+  [
+    "a rule lets a request go on whose site wasn't asked",
+    "internal/chrome/requests.ts",
+    "allowed.add(key)",
+    "allowed.delete(key)"
+  ],
+  [
+    "a picked file looks empty",
+    "internal/page/requests.ts",
+    "if (bytes === undefined) return yield* new NotTold({})",
+    "if (bytes === undefined) return new Uint8Array()"
+  ],
   [
     "a rule's scope closes before its answer is read",
     "internal/testing/tab.ts",
@@ -375,6 +423,22 @@ const inBrowser: ReadonlyArray<Break> = [
     ""
   ]
 ]
+const inStrokes: ReadonlyArray<Break> = [
+  ["a stroke leaves the window", "HumanStrokes.ts", "Math.max(size - 1, a, b) }", "Infinity }"],
+  ["a slow page makes a stroke late", "HumanStrokes.ts", "if (early < 0 && at !== end.at) return undefined", ""],
+  ["every way is the same stroke", "HumanStrokes.ts", "Array.drop(strokes, first), choices)", "strokes, 1)"]
+]
+const inDiagram: ReadonlyArray<Break> = [
+  ["a name that means several elements is a part", "DiagramHost.ts", " || others.length > 0", ""],
+  ["a film's picture stays on the page", "DiagramHost.ts", "Page.evaluate(Schema.Unknown, clear), ", "Effect.void, "],
+  ["a page that comes later keeps real time", "DiagramHost.ts", `yield* clock("hold", last)\n      `, ""],
+  ["a film larger than its window is cut off", "DiagramHost.ts", "width > window.width || height > ", "0 > "],
+  ["a camera's turn is lost", "DiagramHost.ts", "down !== 0 || across !== 0 || scale !== tall", "false"],
+  ["poses are lost", "DiagramHost.ts", "poses.length > 0", "false"],
+  ["timers due in one step run in any order", "internal/pageTime.ts", "a.due - b.due", "b.due - a.due"],
+  ["a timer is late by its page's clock", "internal/pageTime.ts", "reach(Math.max(at, next[1].due))", "reach(at)"],
+  ["a page's date goes on while it is held", "internal/pageTime.ts", "isHeld ? epoch + at : ", ""]
+]
 
 interface Report {
   readonly testResults: ReadonlyArray<{
@@ -394,7 +458,9 @@ for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
 /** The breaks of each package, and where its tests are. */
 const breaks = [
   ...inCdp.map((it) => ({ it, source: "packages/cdp/src", tests: ["packages/cdp"] })),
-  ...inBrowser.map((it) => ({ it, source: "packages/browser/src", tests: ["packages/browser", "checks"] }))
+  ...inBrowser.map((it) => ({ it, source: "packages/browser/src", tests: ["packages/browser", "checks"] })),
+  ...inStrokes.map((it) => ({ it, source: "packages/human-strokes/src", tests: ["packages/human-strokes"] })),
+  ...inDiagram.map((it) => ({ it, source: "packages/diagram/src", tests: ["packages/diagram"] }))
 ]
 const one = async ({ it: [what, file, from, to], source, tests }: typeof breaks[number], i: number) => {
   const copy = join(root, `${i}`)

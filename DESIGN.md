@@ -26,8 +26,9 @@ program never names it, and one that needs another puts it in its place.
 | `internal/testing`               | One tab over happy-dom, with the same script                                                             |
 | `internal/tools`                 | The tools for a model, and how they follow it from tab to tab                                            |
 
-`bun run size` says how large each is. `packages/chromium` starts a Chrome on this machine. `release` has npm publish the
-packages.
+`bun run size` says how large each is. `packages/chromium` starts a Chrome on this machine. `packages/human-strokes`
+has pointer paths that were recorded from people. `packages/diagram` lets effect-diagram's films play over a page, and holds
+the page's own time while they are recorded. `release` has npm publish the packages.
 
 The protocol itself is a package of its own, [`@effect-browser/cdp`](packages/cdp/README.md), for whoever needs Chrome's own
 commands and nothing else. It knows nothing of this library.
@@ -48,6 +49,11 @@ is a span.
   1,260 ms with the old library, 752 ms with Playwright and 508 ms with this one. `goto` then also waits for half a second of
   quiet, which makes it 1,124 ms; `Page.Ready` changes that. Request rules reach popups, frames, workers and redirects, which
   Playwright's don't all do.
+- **A request goes on only if every rule about it let it.** One that has no answer when its rule ends is blocked. Chrome can hold
+  back only what opened while there was something to hold back. So it is asked from the start, for an address that nobody goes
+  to, and a tab, frame or service worker from before is asked again on its own session. Where Chrome can't, a program with a
+  rule fails before it begins.
+- **Another site says itself what it allows.** Its permission is made up only for a request that a rule answers.
 - **Nothing counts as done that the page didn't notice.** Chrome reports a click as done even while a window of its own lies
   over the page and swallows it, such as its warning of a leaked password. The page's script listens for the pointer and for
   keys, so such an act fails and says so.
@@ -115,7 +121,8 @@ is a span.
 Timeouts, retries, key repeats and delays. Waiting for a condition of your own: `Page.follow` with `Stream.takeUntil`. A
 supervisor: `Browser.untilLost`, `Effect.timeoutOption`, `Effect.forever`. An agent loop and its limits: `Chat.streamText`. A
 policy language: a guard is an effect, so it can ask a rule, a person or a `DecisionModel`. Frame rates and buffers: `Stream`.
-Cookies, downloads, PDF, time zones, other picture formats: one command each, through `Page.send`.
+Cookies, downloads, PDF, time zones, other picture formats: one command each, through `Page.send`. A binding for Yielded: its
+agents take the toolkit as it is, and its runs an effect for what a model sees before each turn.
 
 ## What it is worse at
 
@@ -124,6 +131,8 @@ Cookies, downloads, PDF, time zones, other picture formats: one command each, th
   `Page.send` and `Page.evaluate` go past it.
 - A picture shows the window and nothing beyond it. To see all of a long page, a program makes the window as long, and the page
   notices that.
+- Chrome can't hold back what a shared worker sends that ran before the program connected, so rules fail there. If the
+  connection breaks, Chrome lets go on what it held back. A rule can't see what is in a picked file, so to read that fails.
 - Of an iframe from another site only the place is known. It takes points, as a page drawn on a canvas does.
 - Tests over happy-dom have no layout and run none of a page's scripts. Covering, hovering, dragging and pictures need Chrome.
 - Every function fails with the same `PageError`, so the type doesn't say which reasons can occur.
@@ -132,5 +141,4 @@ Cookies, downloads, PDF, time zones, other picture formats: one command each, th
 
 ## Not built yet
 
-The hosted browser (`@effect-browser/browserbase`, in a repository of its own), the host for effect-diagram, the binding for
-Yielded, recorded pointer strokes.
+The hosted browser (`@effect-browser/browserbase`, in a repository of its own), a drag in steps that guards see.

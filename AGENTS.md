@@ -16,7 +16,8 @@
 - The README is the whole manual. When a newcomer with nothing else guesses wrong, change the library or the README.
   `bun checks/trial.ts FOLDER` runs ten programs written that way, and the one in `packages/cdp/checks` eight for that library.
 - No model calls and no hosted browsers in checks: models are scripted, and a local Chromium stands in for Browserbase.
-- Release only when the owner asks: a version on npm can't be replaced. Raise `version` in the three `package.json` files, get that
-  onto `main`, and once CI has passed run `bun run release` from there, where the owner's browser is. `release/alchemy.run.ts`
-  says what it does. npm publishes when the owner has signed in on its page and confirmed, which only the owner can.
+- Release only when the owner asks: a version on npm can't be replaced. Raise `version` in every
+  `packages/*/package.json`, get that onto `main`, and once CI has passed run `bun run release` from there, where the owner's
+  browser is. `release/alchemy.run.ts` says what it does. npm publishes when the owner has signed in on its page and confirmed,
+  which only the owner can.
 - Never name the library's users, or commit keys, addresses of sessions or account ids.

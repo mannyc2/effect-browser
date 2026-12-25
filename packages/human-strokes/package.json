@@ -1,0 +1,46 @@
+{
+  "name": "@effect-browser/human-strokes",
+  "version": "0.4.0-alpha.0",
+  "description": "Pointer paths recorded from people, for effect-browser",
+  "license": "(MIT AND CC-BY-4.0)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mannyc2/effect-browser.git",
+    "directory": "packages/human-strokes"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "bun": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./*": {
+      "bun": "./src/*.ts",
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    },
+    "./internal/*": null
+  },
+  "files": [
+    "dist",
+    "src",
+    "LICENSE-data"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
+  "scripts": {
+    "prepack": "rm -rf dist && tsc -p tsconfig.build.json && cp ../../LICENSE .",
+    "tarball": "bun pm pack --destination ../../dist"
+  },
+  "devDependencies": {
+    "effect-browser": "workspace:*"
+  },
+  "peerDependencies": {
+    "effect": "~4.2.2",
+    "effect-browser": "workspace:*"
+  }
+}

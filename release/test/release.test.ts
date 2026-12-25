@@ -19,7 +19,9 @@ import { vi } from "vitest"
 import { packages, program, providers } from "../alchemy.run.ts"
 
 vi.stubEnv("GITHUB_TOKEN", "made-up")
-const [cdp, browser, chromium] = packages
+const [cdp, browser] = packages
+const trusts = packages.map(({ name }) => `npm trusts release.yml for ${name}`)
+const publishes = packages.map(({ name, version }) => `npm publishes ${name}@${version}`)
 
 interface World {
   /** Whether the owner ticks the box that has npm ask nothing for five minutes. */
@@ -189,13 +191,9 @@ it.effect("asks the owner twice, and has all packages out in order", () =>
     assert.deepStrictEqual(first.happened, [
       signIn,
       confirm,
-      `npm trusts release.yml for ${cdp?.name}`,
-      `npm trusts release.yml for ${browser?.name}`,
-      `npm trusts release.yml for ${chromium?.name}`,
+      ...trusts,
       "GitHub builds main",
-      `npm publishes ${cdp?.name}@${cdp?.version}`,
-      `npm publishes ${browser?.name}@${browser?.version}`,
-      `npm publishes ${chromium?.name}@${chromium?.version}`,
+      ...publishes,
       `GitHub releases v${browser?.version}`
     ])
   }))
@@ -216,22 +214,25 @@ it.effect("opens one page at a time for an owner who wants to be asked each time
       what === signIn || what === confirm ? "page" : what.split(" ").slice(0, 2).join(" ")
     )
     assert.deepStrictEqual(asked, [
-      ...["page", "page", "npm trusts", "page", "npm trusts", "page", "npm trusts", "GitHub builds"],
-      ...["page", "npm publishes", "page", "npm publishes", "page", "npm publishes", "GitHub releases"]
+      "page",
+      ...trusts.flatMap(() => ["page", "npm trusts"]),
+      "GitHub builds",
+      ...publishes.flatMap(() => ["page", "npm publishes"]),
+      "GitHub releases"
     ])
   }))
 
 it.effect("goes on where it stopped when the owner went away", () =>
   Effect.gen(function*() {
-    const { release } = outside({ ticks: false, ci: "success", present: (page) => page !== 7 })
+    const { release } = outside({ ticks: false, ci: "success", present: (page) => page !== 1 + 2 * packages.length })
     const first = yield* release
     assert.include(first.failure, "Nobody used npm's page")
-    assert.deepStrictEqual(first.happened.slice(-2), [`npm publishes ${browser?.name}@${browser?.version}`, confirm])
+    assert.deepStrictEqual(first.happened.slice(-2), [publishes.at(-2), confirm])
     assert.deepStrictEqual(yield* release, {
       happened: [
         signIn,
         confirm,
-        `npm publishes ${chromium?.name}@${chromium?.version}`,
+        ...publishes.slice(-1),
         `GitHub releases v${browser?.version}`
       ],
       failure: undefined

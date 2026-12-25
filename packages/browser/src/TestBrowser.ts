@@ -2,6 +2,7 @@
 import * as Array from "effect/Array"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import { identity } from "effect/Function"
 import * as Url from "effect/http/Url"
 import * as Layer from "effect/Layer"
 import * as PubSub from "effect/PubSub"
@@ -37,7 +38,7 @@ export const layer = (site: Readonly<Record<string, string>>): Layer.Layer<Brows
     const { Window } = yield* Effect.promise(() => import("happy-dom"))
     const addressOf = (url: string) =>
       Result.match(Url.fromString(url), { onFailure: () => url, onSuccess: ({ href }) => href })
-    const rules = Requests.make(() => Effect.void)
+    const rules = Requests.make(() => Effect.void, identity)
     const tabs = new Set<Tab>()
     const setups = new Set<Parameters<Browser["Service"]["onPage"]>[0]>()
     const opened = yield* PubSub.unbounded<Tab>()
