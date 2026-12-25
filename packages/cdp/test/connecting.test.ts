@@ -95,7 +95,7 @@ it.live("shows no more of an address than the host, however it fails", () =>
       ]
       for (const nowhere of connecting) {
         const why = yield* Effect.flip(Effect.provide(Browser.getVersion(), nowhere))
-        assert.notInclude(`${why.message} ${Formatter.format(why)} ${JSON.stringify(why)}`, "secret")
+        assert.notInclude(`${why.message} ${Formatter.format(why)} ${Formatter.formatJson(why)}`, "secret")
         if (String.includes(address, "//127.0.0.1:1/")) assert.include(why.message, "//127.0.0.1:1")
       }
     })

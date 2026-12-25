@@ -16,10 +16,10 @@ const portOf = (server: Server) => (server.address() as AddressInfo).port
 export const service = (chrome: number) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
-      const server = createServer((guest) => {
+      const server: Server = createServer((guest) => {
         let head = ""
-        const hear = async (data: Buffer) => {
-          head += data.toString("latin1")
+        const hear = async (data: string | Buffer): Promise<void> => {
+          head += data.toString()
           if (!head.endsWith("\r\n\r\n")) return
           guest.off("data", hear)
           if (!isKnown(head)) return void guest.end(answer("403 Forbidden", ""))
@@ -32,7 +32,7 @@ export const service = (chrome: number) =>
           const inside = connect(chrome, "127.0.0.1")
           inside.on("error", () => guest.destroy())
           guest.on("close", () => inside.destroy())
-          inside.write(head.replace(/^GET \S+/, `GET ${path}`), "latin1")
+          inside.write(head.replace(/^GET \S+/, `GET ${path}`))
           guest.pipe(inside).pipe(guest)
         }
         guest.on("data", hear)

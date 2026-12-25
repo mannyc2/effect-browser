@@ -40,33 +40,41 @@ const plainly = (part: string) => Option.getOrElse(decoded(part), () => part)
  * Node has none, only its one target. What the address has besides the host, such as a key, is for a service in front of Chrome,
  * which wants it each time.
  */
-export const webSocketAt = /*#__PURE__*/ Effect.fnUntraced(function*(address: string, given: Readonly<Record<string, string>>) {
-  const at = yield* parsed(address, "http")
-  const user = `${plainly(at.username)}:${plainly(at.password)}`
-  const headers = Headers.fromInput({
-    ...(user !== ":" && { authorization: `Basic ${Base64.encode(user)}` }),
-    ...given
-  })
-  const get = <A, I>(path: string, schema: Schema.Codec<A, I>) =>
-    HttpClient.get(
-      Url.mutate(at, (url) => {
-        url.pathname = `${String.replace(url.pathname, /\/$/, "")}/json/${path}`
-        url.username = ""
-        url.password = ""
-      }),
-      { headers }
-    ).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
-      Effect.scoped
+export const webSocketAt = /*#__PURE__*/ Effect.fnUntraced(
+  function*(address: string, given: Readonly<Record<string, string>>) {
+    const at = yield* parsed(address, "http")
+    const user = `${plainly(at.username)}:${plainly(at.password)}`
+    const headers = Headers.fromInput({
+      ...(user !== ":" && { authorization: `Basic ${Base64.encode(user)}` }),
+      ...given
+    })
+    const get = <A, I>(path: string, schema: Schema.Codec<A, I>) =>
+      HttpClient.get(
+        Url.mutate(at, (url) => {
+          url.pathname = `${String.replace(url.pathname, /\/$/, "")}/json/${path}`
+          url.username = ""
+          url.password = ""
+        }),
+        { headers }
+      ).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+        Effect.scoped
+      )
+    const { webSocketDebuggerUrl } = yield* get("version", Listening).pipe(
+      Effect.catchTag(
+        "SchemaError",
+        () => Effect.map(get("list", Schema.NonEmptyArray(Listening)), ([first]) => first)
+      ),
+      Effect.mapError(unreached(at))
     )
-  const { webSocketDebuggerUrl } = yield* get("version", Listening).pipe(
-    Effect.catchTag("SchemaError", () => Effect.map(get("list", Schema.NonEmptyArray(Listening)), ([first]) => first)),
-    Effect.mapError(unreached(at))
-  )
-  const url = Url.mutate(yield* parsed(webSocketDebuggerUrl, "ws"), ({ searchParams }) =>
-    at.searchParams.forEach((value, name) => {
-      if (!searchParams.has(name)) searchParams.append(name, value)
-    }))
-  return { headers, url: url.href }
-})
+    const url = Url.mutate(
+      yield* parsed(webSocketDebuggerUrl, "ws"),
+      ({ searchParams }) =>
+        at.searchParams.forEach((value, name) => {
+          if (!searchParams.has(name)) searchParams.append(name, value)
+        })
+    )
+    return { headers, url: url.href }
+  }
+)

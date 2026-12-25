@@ -181,21 +181,23 @@ it.effect("what a tab tells ends with the browser, as do the tabs that are opene
 
 it.effect("once its scope has closed, a browser is lost to whoever waits for it, or uses it later", () => {
   let tabs = 0
-  const one = TestCdp.reply(Target.createTarget, () =>
-    ++tabs === 1 ? Effect.as(appears, { targetId: "tab" }) : Effect.never)
+  const one = TestCdp.reply(
+    Target.createTarget,
+    () => ++tabs === 1 ? Effect.as(appears, { targetId: "tab" }) : Effect.never
+  )
   return Effect.gen(function*() {
     const scope = yield* Scope.make()
     const connection = yield* Layer.buildWithScope(TestCdp.layer([...chrome, one]), scope)
     const browser = yield* Chrome.make.pipe(Effect.provideContext(connection), Scope.provide(scope))
     const tab = yield* browser.newPage
-    const uses: ReadonlyArray<Effect.Effect<unknown, PageError, Scope.Scope>> = [
+    const uses: ReadonlyArray<Effect.Effect<void, PageError, Scope.Scope>> = [
       tab.settled,
       tab.still,
-      tab.evaluate("1"),
+      Effect.asVoid(tab.evaluate("1")),
       Stream.runDrain(tab.outlines),
       Stream.runDrain(tab.screencast),
       Stream.runDrain(tab.changes),
-      browser.newPage
+      Effect.asVoid(browser.newPage)
     ]
     const reasons = Effect.forEach(uses, (use) => Effect.map(Effect.flip(use), ({ reason }) => reason._tag), {
       concurrency: uses.length
@@ -215,7 +217,8 @@ it.effect("a tab that goes before it is set up keeps nobody waiting", () =>
     yield* appears
     yield* quiet
     const tab = yield* Effect.fromOption(Array.head(yield* browser.pages))
-    const reading = yield* Effect.forkChild(Effect.flip(tab.evaluate("1")), { startImmediately: true })
+    const read = Effect.asVoid(tab.evaluate("1"))
+    const reading = yield* Effect.forkChild(Effect.flip(read), { startImmediately: true })
     yield* goes
     assert.deepStrictEqual((yield* Fiber.join(reading)).reason, new PageGone({ because: "closed" }))
   }).pipe(Effect.scoped, Effect.provide(TestCdp.layer(chrome))))
@@ -244,8 +247,7 @@ it.effect("a tab that is closed already can be closed, and one that crashed is n
 it.effect("a connection that has gone silent holds up each end for three seconds at most", () =>
   Effect.gen(function*() {
     const browser = yield* Chrome.make
-    const holds = Effect.flatMap(browser.newPage, (tab) =>
-      Effect.never.pipe(holding("Shift"), Effect.provideService(Current, tab)))
+    const holds = Effect.never.pipe(holding("Shift"), Effect.provideServiceEffect(Current, browser.newPage))
     const running = yield* Effect.forkChild(Effect.scoped(holds), { startImmediately: true })
     yield* quiet
     const ends = yield* Effect.forkChild(Fiber.interrupt(running), { startImmediately: true })

@@ -157,8 +157,7 @@ const closed = ({ reader, writer }: Effect.Success<ReturnType<typeof answering>>
  * waits for the end of what it reads, which comes when this program has ended, however that was. It gives Chromium ten seconds
  * then. On a system without a shell, such as Windows, the folder stays.
  */
-const afterwards =
-  `read -r _; for _ in 1 2 3 4 5 6 7 8 9; do kill -0 "$1" && sleep 1; done; sleep 1; rm -rf "$0"`
+const afterwards = `read -r _; for _ in 1 2 3 4 5 6 7 8 9; do kill -0 "$1" && sleep 1; done; sleep 1; rm -rf "$0"`
 const removing = (folder: string, { chrome }: Started) =>
   Effect.ignore(
     ChildProcess.make("sh", ["-c", afterwards, folder, `${chrome.pid}`], { stdout: "ignore", stderr: "ignore" })

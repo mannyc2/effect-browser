@@ -63,11 +63,16 @@ export const layerWebSocket = (
   options?: { readonly headers?: Headers }
 ): Layer.Layer<Session, SessionEnded, Socket.WebSocketConstructor> => {
   const headers = options?.headers && Record.map(options.headers, plain)
-  return Layer.unwrap(Effect.map(parsed(plain(url), "ws"), (at) =>
-    Layer.provide(layer, Socket.layerWebSocket(plain(url), { headers })).pipe(
-      // A platform may also throw where it doesn't like an address.
-      Layer.catchCause((cause) => Layer.effect(Session, Effect.fail(unreached(at)(Cause.squash(cause)))))
-    )))
+  return Layer.unwrap(
+    Effect.map(
+      parsed(plain(url), "ws"),
+      (at) =>
+        Layer.provide(layer, Socket.layerWebSocket(plain(url), { headers })).pipe(
+          // A platform may also throw where it doesn't like an address.
+          Layer.catchCause((cause) => Layer.effect(Session, Effect.fail(unreached(at)(Cause.squash(cause)))))
+        )
+    )
+  )
 }
 
 /**
