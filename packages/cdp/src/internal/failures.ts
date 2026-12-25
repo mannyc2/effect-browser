@@ -15,12 +15,15 @@ export class CommandRefused extends Schema.TaggedError<CommandRefused, { readonl
 /**
  * The session is over, so nothing more is sent or heard on it. `because` says why: its target `closed` or `crashed`, it was
  * `detached` by this program or by another one that took it, or the connection was `lost`. `cause` holds what is known besides.
+ * `unanswered` names the command that was sent and got no answer any more. Chrome may have done it. A command that fails without
+ * that was not done.
  */
 export class SessionEnded extends Schema.TaggedError<SessionEnded, { readonly brand: unique symbol }>(
   "@effect-browser/cdp/Cdp/SessionEnded"
 )("SessionEnded", {
   because: Schema.Literals(["closed", "crashed", "detached", "lost"]),
-  cause: Schema.optional(Schema.Defect())
+  cause: Schema.optional(Schema.Defect()),
+  unanswered: Schema.optional(Schema.String)
 }) {
   override get message(): string {
     const what = {

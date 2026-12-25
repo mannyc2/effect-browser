@@ -70,7 +70,7 @@ export const makeSessions = (send: (message: string) => void) => {
     for (const [id, call] of calls) {
       if (call.state !== state) continue
       calls.delete(id)
-      call.done(Exit.fail(why))
+      call.done(Exit.fail(new SessionEnded({ because: why.because, cause: why.cause, unanswered: call.method })))
     }
     for (const followers of state.followers.values()) for (const follower of followers) follower.end(why)
     for (const holders of state.holders.values()) for (const holder of holders) holder.end(why)
@@ -124,10 +124,12 @@ export const makeSessions = (send: (message: string) => void) => {
   const hearAnswer = (id: number, { error, result }: Frames.Frame) => {
     const call = calls.get(id)
     if (call === undefined) return
-    if (error?.code === noSuchSession && call.state !== root) {
-      return drop(call.state, new SessionEnded({ because: "detached", cause: error.message }))
-    }
     calls.delete(id)
+    if (error?.code === noSuchSession && call.state !== root) {
+      const why = new SessionEnded({ because: "detached", cause: error.message })
+      drop(call.state, why)
+      return call.done(Exit.fail(why))
+    }
     call.done(
       error === undefined
         ? Exit.succeed(result)

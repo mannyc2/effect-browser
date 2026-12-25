@@ -10,6 +10,7 @@ import * as Act from "./Act.ts"
 import { withoutSecrets } from "./internal/page/addresses.ts"
 import { between } from "./internal/page/changes.ts"
 import { Change } from "./internal/page/changeTypes.ts"
+import { unlessClosed } from "./internal/page/closed.ts"
 import type { Element, Outline, Ref } from "./internal/page/outlineTypes.ts"
 import { Page } from "./internal/page/pageTypes.ts"
 import { next } from "./internal/page/streams.ts"
@@ -70,9 +71,12 @@ export const during: <A, E, R>(
   )
   yield* Deferred.await(started)
   yield* effect
-  yield* page.settled
-  yield* Fiber.interrupt(watching)
-  yield* look(yield* next(page.outlines))
+  yield* page.settled.pipe(
+    Effect.andThen(Fiber.interrupt(watching)),
+    Effect.andThen(next(page.outlines)),
+    Effect.flatMap(look),
+    unlessClosed
+  )
   return net(changes)
 })
 

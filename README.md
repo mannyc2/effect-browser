@@ -49,6 +49,8 @@ Without parentheses it is an effect, or a stream where the list says so.
 - **Wait:** `waitFor(locator)` gives the first element to show, `waitForGone(locator)` ends when none is left.
   After `goto` a page is `settled` already. `still` waits for the picture of a canvas to stop moving.
 - **See:** `screenshot` and `screenshotOf(target)` give `{ data, mediaType, box, shownAt }`, where `data` is the JPEG's bytes.
+  An element is brought into view first, and `box` says which part of the window you see. For all of a long page, `resize` the
+  window first.
 - **Follow,** as streams: `follow(read)` gives what any read gives, now and each time that changes. `screencast` gives
   screenshots, `changes` what changed, and `events` navigations, requests, errors and acts.
 - **Another tab,** as a layer: `layer` is a new one, `layerOpenedBy(effect)` the one that a click opens, `layerId(id)` one
@@ -183,6 +185,32 @@ to files of your computer.
 Secrets stay out of all words and JSON, so out of a model's sight and your logs: what a field for a password, a card or a code
 holds is `••••`, what is written there is `<redacted>`, and an address goes without its passwords and tokens. Your program has
 each address whole, and a screenshot shows what the page does.
+
+## Do it again without the model
+
+A model finds the way once. `Walk.record` notes each act that worked, and `Walk.replay` does them again.
+
+```ts
+import { Walk } from "effect-browser"
+const Kept = Schema.fromJsonString(Walk.Walk) // an array of acts, without their secrets
+const learn = Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem
+  const [found, walk] = yield* Walk.record(hotel)
+  yield* fs.writeFileString("walk.json", yield* Schema.encodeEffect(Kept)(walk))
+  return found
+})
+const hotelsIn = Effect.fn("hotelsIn")(function*(city: string) {
+  const fs = yield* FileSystem.FileSystem
+  const walk = yield* Schema.decodeEffect(Kept)(yield* fs.readFileString("walk.json"))
+  const end = yield* Walk.replay(walk, { City: city }) // what goes into a field this time, by the field's name
+  return yield* Page.text.pipe(Effect.provideService(Page.Page, end)) // the tab it ended in
+}, Effect.catchTag("WalkStopped", ({ message }) => Effect.andThen(Effect.logWarning(message), learn)))
+```
+
+Each act waits for its element, which has to have the same role, name and surroundings as before. If the page, the site or the
+cursor isn't as it was, the walk stops before it does something else. `WalkStopped` has what is `left`, for `Walk.replay` or a
+model to go on with, and the `page` where it stopped. `Walk.Likeness` makes the comparison looser, such as for a price in a
+row. Only acts are in a walk: give the replay the same `Browser.onDialog` and the like.
 
 ## Follow it, show it, keep it going
 

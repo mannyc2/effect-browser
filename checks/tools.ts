@@ -5,7 +5,7 @@ import { Console, Effect, Layer, Schema, Stream } from "effect"
 import { Browser, BrowserTools, Moment, Page } from "effect-browser"
 import { Chat, LanguageModel } from "effect/ai"
 import { play, ref, type Step } from "../packages/browser/test/model.ts"
-import { type Check, html, is, pages, runAll } from "./harness.ts"
+import { type Check, html, inWords, is, pages, runAll } from "./harness.ts"
 import { narrate } from "./programs/08-narrate.ts"
 import { moments, shopping, shoppingLayer, watchedAgent } from "./programs/swaps.ts"
 
@@ -85,6 +85,39 @@ const checks: Record<string, Check> = {
       )
     })
   ),
+  "a point of a picture, on a screen of finer pixels": Effect.gen(function*() {
+    yield* Page.send("Emulation.setDeviceMetricsOverride", {
+      width: 1600,
+      height: 900,
+      deviceScaleFactor: 2,
+      mobile: false
+    })
+    yield* Page.goto(start)
+    let shown = ""
+    const middle = () => {
+      const [width = 0, height = 0] = shown.split(/\D+/).map(Number)
+      return { on: { x: width / 2, y: height / 2 } }
+    }
+    const seen = answers(
+      yield* played([{ tool: "screenshot", params: () => ({}) }, { tool: "click", params: middle }]).pipe(
+        Effect.provide(BrowserTools.layer),
+        Effect.updateService(Page.Page, (page) => ({
+          ...page,
+          screenshot: (...asked) =>
+            Effect.tap(page.screenshot(...asked), (shot) =>
+              Effect.map(Effect.orDie(inWords(shot)), (words) => {
+                shown = words
+              }).pipe(Effect.provideService(Page.Page, page)))
+        }))
+      )
+    )
+    return is([shown, seen[1]], ["1280x720 blue", `+ Hit`])
+  }).pipe(pages({
+    "start.example/": html(
+      "Fine",
+      `<button style="position:absolute;left:790px;top:440px;width:20px;height:20px;border:0;background:blue" onclick="document.body.append('Hit')"></button>`
+    )
+  })),
   "a model in a tab of its own": Effect.gen(function*() {
     yield* Page.goto(start)
     const inner = played([{ tool: "goto", params: () => ({ url: "https://start.example/two" }) }, {
@@ -97,6 +130,33 @@ const checks: Record<string, Check> = {
     }).pipe(Effect.provide(BrowserTools.layer))
     return is(outer, ["1. One (https://start.example/)\n2. Two (https://start.example/two), where you are", "One", 1])
   }).pipe(pages({ "start.example/": html("One", ""), "start.example/two": html("Two", "") })),
+  "a window that closes itself": Effect.gen(function*() {
+    yield* Page.goto(start)
+    const seen = answers(
+      yield* played([
+        { tool: "click", params: () => ({ on: { x: 20, y: 20 } }) },
+        { tool: "click", params: (last) => ({ on: ref(last, /button "Allow"/) }) },
+        { tool: "look", params: () => ({}) }
+      ]).pipe(Effect.provide(BrowserTools.layer))
+    )
+    const refs = seen.map((text) => /\[(e\d+) button/.exec(text)?.[1])
+    const isSame = [refs[0] === refs[1], refs[1] === refs[2]]
+    return is([...seen.map((text) => text.replace(/\[e\d+ /, "[ref ")), isSame], [
+      "This opened tab 2, where you are now.\nWindow (https://start.example/window)\n[ref button \"Allow\"]",
+      "This closed the tab. You are in tab 1 now.\nOne (https://start.example/)\n[ref button \"Sign in\"]\nHello Ada",
+      "One (https://start.example/)\n[ref button \"Sign in\"]\nHello Ada",
+      [false, true]
+    ])
+  }).pipe(pages({
+    "start.example/": html(
+      "One",
+      `<button onclick="window.open('/window')" style="position:absolute;left:0;top:0;width:80px;height:40px">Sign in</button><p></p>`
+    ),
+    "start.example/window": html(
+      "Window",
+      `<button onclick="opener.document.querySelector('p').textContent = 'Hello Ada'; window.close()">Allow</button>`
+    )
+  })),
   "every tool answers": Effect.gen(function*() {
     yield* Page.goto(start)
     const seen = answers(

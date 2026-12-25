@@ -39,6 +39,7 @@ const outside = (world: World) => {
   let remembered = false
   let polls = 0
   let pages = 0
+  let code: string | undefined
 
   const npm = (method: string, path: string, query: URLSearchParams, headers: Record<string, string | undefined>) => {
     const done = (id: string) => `https://registry.npmjs.org/-/v1/done?authId=${id}`
@@ -46,7 +47,10 @@ const outside = (world: World) => {
     if (path === "/-/v1/login") return [200, { loginUrl: "https://www.npmjs.com/login", doneUrl: done("login") }]
     if (path === "/-/v1/done") {
       if (!world.present(pages)) return [404, { message: "not found" }]
-      return polls++ % 2 === 0 ? [202, {}] : [200, { token: `npm_${query.get("authId")}` }]
+      if (polls++ % 2 === 0) return [202, {}]
+      if (query.get("authId") === "login") return [200, { token: "npm_login" }]
+      code = `npm_confirm_${pages}`
+      return [200, { token: code }]
     }
     const [, name, version] = /^\/([^-/][^/]*)\/([^/]+)$/.exec(path) ?? []
     if (name !== undefined) return published.has(`${decodeURIComponent(name)}@${version}`) ? [200, {}] : [404, "no"]
@@ -59,12 +63,17 @@ const outside = (world: World) => {
       return [200, { items: [{ id: `of ${query.get("package")}`, version: item.version, ...status }], total: 1 }]
     }
 
-    if (headers["npm-otp"] !== undefined && headers["npm-otp"] !== "npm_confirm") {
-      return [401, { message: "Wrong code" }]
+    const given = headers["npm-otp"]
+    if (given === undefined ? !remembered : given !== code) {
+      const isNamed = headers["npm-command"] === (path.startsWith("/-/stage/") ? "stage" : "trust")
+      return [
+        401,
+        given === undefined && isNamed
+          ? { authUrl: "https://www.npmjs.com/auth/cli/confirm", doneUrl: done("confirm") }
+          : { error: "You must provide a one-time pass. Upgrade your client to npm@latest in order to use 2FA." }
+      ]
     }
-    if (headers["npm-otp"] === undefined && !remembered) {
-      return [401, { authUrl: "https://www.npmjs.com/auth/cli/confirm", doneUrl: done("confirm") }]
-    }
+    code = undefined
     remembered = world.ticks
     const [, trusting] = /^\/-\/package\/([^/]+)\/trust$/.exec(path) ?? []
     if (trusting !== undefined && method === "POST") {

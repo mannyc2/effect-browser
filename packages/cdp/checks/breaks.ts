@@ -1,7 +1,13 @@
 /** Behaviours to break one at a time, by the promise that each is part of: what, in which file, and which text by which. */
 export const breaks: ReadonlyArray<readonly [what: string, file: string, from: string, to: string]> = [
   // 1. Nothing hangs
-  ["a command waits on when its session ends", "internal/sessions.ts", "call.done(Exit.fail(why))", ""],
+  [
+    "a command waits on when its session ends",
+    "internal/sessions.ts",
+    "call.done(Exit.fail(new SessionEnded(",
+    "void ((("
+  ],
+  ["nobody knows whether a command was sent", "internal/sessions.ts", ", unanswered: call.method", ""],
   [
     "a command to a session that is over waits",
     "internal/speaking.ts",

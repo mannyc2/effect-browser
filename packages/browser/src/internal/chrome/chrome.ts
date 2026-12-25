@@ -33,6 +33,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
   const { ended } = yield* Cdp.Session
   const scope = yield* Effect.scope
   const gate = yield* makeGate
+  const last = { ref: 0 }
   const onRequest = yield* Requests.make
   const tabs = new Set<Open>()
   const opened = yield* PubSub.unbounded<Tab>()
@@ -46,7 +47,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
 
   yield* Cdp.forEachTarget(
     Effect.fnUntraced(function*(info: Protocol.Target.TargetInfo) {
-      const tab = yield* Tabs.make({ browser, info, gate, answer })
+      const tab = yield* Tabs.make({ browser, info, gate, last, answer })
       const open: Open = { ...tab, scope: yield* Effect.scope, isSetUp: false }
       tabs.add(open)
       // This waits first, so the tab is off the list before anybody else hears that it is gone.

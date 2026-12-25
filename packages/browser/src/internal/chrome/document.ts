@@ -15,6 +15,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef"
 import { ScriptThrew } from "../../PageError.ts"
 import type { Arrival, World } from "../document/documentTypes.ts"
 import * as Script from "../document/script.ts"
+import { isClosed } from "../page/closed.ts"
 import type { Outline, Point } from "../page/outlineTypes.ts"
 import { next } from "../page/streams.ts"
 import * as Tree from "../page/tree.ts"
@@ -30,6 +31,11 @@ interface State {
   readonly loading: boolean
   readonly navigations: number
   readonly changed: number
+}
+
+/** The number of the last element named in the whole browser, so that a ref of one tab means nothing in another. */
+export interface Last {
+  ref: number
 }
 
 export interface Document {
@@ -49,7 +55,7 @@ export interface Document {
   readonly settled: Effect.Effect<void, Failure>
   /**
    * Waits until the page has shown what an input did, and if that leads elsewhere, until the new document has begun. Says
-   * what became of the input.
+   * what became of the input. One that closed the tab came.
    */
   readonly shown: Effect.Effect<Arrival, Failure>
   /** Goes to another document, and waits until that has begun. */
@@ -64,139 +70,144 @@ const patience = 2000
 
 /** Follows the document of a tab. A new tab may answer nothing yet, so this doesn't wait for answers. */
 export const follow: (
-  targetId: string
-) => Effect.Effect<Document, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(function*(targetId) {
-  const { ended, send } = yield* here
-  const state = yield* SubscriptionRef.make<State>({
-    world: undefined,
-    leaving: false,
-    loading: false,
-    navigations: 0,
-    changed: 0
-  })
-  const underWay = new Map<string, number>()
-  let lastRef = 0
-
-  const update = (change: (now: State) => Partial<State>) =>
-    SubscriptionRef.update(state, (now) => ({ ...now, ...change(now) }))
-  const updateFor = (frame: string | undefined, change: (now: State) => Partial<State>) =>
-    frame === targetId ? update(change) : Effect.void
-  const until = <A>(pick: (now: State) => A | undefined) =>
-    SubscriptionRef.changes(state).pipe(
-      Stream.map(pick),
-      Stream.filter(Predicate.isNotUndefined),
-      next,
-      Effect.raceFirst(ended)
-    )
-  const moved = ({ changed }: State) => ({ changed: changed + 1 })
-  const navigated = (now: State) => ({ ...moved(now), leaving: false, navigations: now.navigations + 1 })
-
-  yield* Cdp.listen(
-    Runtime.executionContextCreated,
-    ({ context }) =>
-      context.name === Script.name
-        ? updateFor(context.auxData?.frameId, (now) => ({ ...moved(now), world: context.uniqueId }))
-        : Effect.void
-  )
-  yield* Cdp.listen(Runtime.executionContextsCleared, () => update(() => ({ world: undefined })))
-  yield* Cdp.listen(
-    Runtime.bindingCalled,
-    ({ name }) => name === notice ? update(moved) : Effect.void
-  )
-  yield* Cdp.listen(
-    Page.frameRequestedNavigation,
-    ({ disposition, frameId }) =>
-      disposition === "currentTab" ? updateFor(frameId, () => ({ leaving: true, loading: true })) : Effect.void
-  )
-  yield* Cdp.listen(Page.frameStartedLoading, ({ frameId }) => updateFor(frameId, () => ({ loading: true })))
-  yield* Cdp.listen(
-    Page.frameStoppedLoading,
-    ({ frameId }) => updateFor(frameId, () => ({ leaving: false, loading: false }))
-  )
-  yield* Cdp.listen(Page.frameNavigated, ({ frame }) => update(frame.id === targetId ? navigated : moved))
-  yield* Cdp.listen(
-    Page.navigatedWithinDocument,
-    ({ frameId }) => updateFor(frameId, navigated)
-  )
-  yield* Cdp.listen(
-    Network.requestWillBeSent,
-    ({ requestId, type = "Other" }) =>
-      Effect.map(Clock.currentTimeMillis, (now) => {
-        if (awaited.has(type)) underWay.set(requestId, now)
-      })
-  )
-  const over = ({ requestId }: { readonly requestId: string }) => Effect.sync(() => underWay.delete(requestId))
-  yield* Cdp.listen(Network.loadingFinished, over)
-  yield* Cdp.listen(Network.loadingFailed, over)
-
-  yield* Cdp.tell(Page.enable())
-  yield* Cdp.tell(Runtime.addBinding({ name: notice, executionContextName: Script.name }))
-  yield* Cdp.tell(Runtime.enable())
-  yield* Cdp.tell(Network.enable())
-  const script = { source: Script.source(notice), worldName: Script.name, runImmediately: true }
-  yield* Cdp.tell(Page.addScriptToEvaluateOnNewDocument(script))
-
-  const evaluate = Effect.fnUntraced(function*(request: Protocol.Runtime.EvaluateRequest) {
-    const { exceptionDetails, result } = yield* send(
-      Runtime.evaluate({ awaitPromise: true, returnByValue: true, userGesture: true, ...request })
-    )
-    if (exceptionDetails === undefined) return trusted<unknown>(result.value)
-    return yield* new ScriptThrew({ message: exceptionDetails.exception?.description ?? exceptionDetails.text })
-  })
-  const ask: Document["ask"] = (method, ...args) =>
-    until(({ world }) => world).pipe(
-      Effect.flatMap((world) => evaluate({ expression: Script.ask(method, ...args), uniqueContextId: world })),
-      Effect.retry({
-        while: (error) => error._tag === "CommandFailed" && /context|navigated/i.test(error.message),
-        schedule: Schedule.spaced("20 millis")
-      }),
-      Effect.catchTag("ScriptThrew", Effect.die),
-      Effect.map(trusted<Awaited<ReturnType<World[typeof method]>>>)
-    )
-  const read = Effect.map(Effect.suspend(() => ask("read", lastRef)), (seen) => {
-    lastRef = seen.last
-    return Tree.make(seen)
-  })
-
-  const waitsForRequest = Effect.map(
-    Clock.currentTimeMillis,
-    (now) => Array.some(Array.fromIterable(underWay.values()), (since) => now - since < patience)
-  )
-  const settled = Effect.gen(function*() {
-    yield* until(({ loading }) => loading ? undefined : true)
-    yield* Effect.repeat(waitsForRequest, { while: (waits) => waits, schedule: Schedule.spaced("30 millis") })
-    yield* ask("quiet", 500)
-    const { loading } = yield* SubscriptionRef.get(state)
-    return loading || (yield* waitsForRequest)
-  }).pipe(
-    Effect.repeat({ while: (again) => again }),
-    Effect.timeoutOption("5 seconds"),
-    Effect.asVoid
-  )
-
-  return {
-    ask,
-    read,
-    settled,
-    run: (expression) => evaluate({ expression }),
-    seen: SubscriptionRef.changes(state).pipe(
-      Stream.map(({ changed }) => changed),
-      Stream.changes,
-      Stream.buffer({ capacity: 1, strategy: "sliding" }),
-      Stream.mapEffect(() => read),
-      Stream.interruptWhen(ended)
-    ),
-    at: ({ x, y }) => ask("at", x, y, lastRef),
-    focused: Effect.suspend(() => ask("focused", lastRef)),
-    shown: Effect.gen(function*() {
-      const arrival = yield* ask("painted")
-      yield* until(({ leaving }) => leaving ? undefined : true)
-      return arrival
-    }).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed<Arrival>("came") })),
-    begun: Effect.fnUntraced(function*(go) {
-      const { navigations } = yield* SubscriptionRef.get(state)
-      yield* go
-      yield* until((now) => now.navigations > navigations ? true : undefined)
+  targetId: string,
+  last: Last
+) => Effect.Effect<Document, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
+  function*(targetId, last) {
+    const { ended, send } = yield* here
+    const state = yield* SubscriptionRef.make<State>({
+      world: undefined,
+      leaving: false,
+      loading: false,
+      navigations: 0,
+      changed: 0
     })
+    const underWay = new Map<string, number>()
+
+    const update = (change: (now: State) => Partial<State>) =>
+      SubscriptionRef.update(state, (now) => ({ ...now, ...change(now) }))
+    const updateFor = (frame: string | undefined, change: (now: State) => Partial<State>) =>
+      frame === targetId ? update(change) : Effect.void
+    const until = <A>(pick: (now: State) => A | undefined) =>
+      SubscriptionRef.changes(state).pipe(
+        Stream.map(pick),
+        Stream.filter(Predicate.isNotUndefined),
+        next,
+        Effect.raceFirst(ended)
+      )
+    const moved = ({ changed }: State) => ({ changed: changed + 1 })
+    const navigated = (now: State) => ({ ...moved(now), leaving: false, navigations: now.navigations + 1 })
+
+    yield* Cdp.listen(
+      Runtime.executionContextCreated,
+      ({ context }) =>
+        context.name === Script.name
+          ? updateFor(context.auxData?.frameId, (now) => ({ ...moved(now), world: context.uniqueId }))
+          : Effect.void
+    )
+    yield* Cdp.listen(Runtime.executionContextsCleared, () => update(() => ({ world: undefined })))
+    yield* Cdp.listen(
+      Runtime.bindingCalled,
+      ({ name }) => name === notice ? update(moved) : Effect.void
+    )
+    yield* Cdp.listen(
+      Page.frameRequestedNavigation,
+      ({ disposition, frameId }) =>
+        disposition === "currentTab" ? updateFor(frameId, () => ({ leaving: true, loading: true })) : Effect.void
+    )
+    yield* Cdp.listen(Page.frameStartedLoading, ({ frameId }) => updateFor(frameId, () => ({ loading: true })))
+    yield* Cdp.listen(
+      Page.frameStoppedLoading,
+      ({ frameId }) => updateFor(frameId, () => ({ leaving: false, loading: false }))
+    )
+    yield* Cdp.listen(Page.frameNavigated, ({ frame }) => update(frame.id === targetId ? navigated : moved))
+    yield* Cdp.listen(
+      Page.navigatedWithinDocument,
+      ({ frameId }) => updateFor(frameId, navigated)
+    )
+    yield* Cdp.listen(
+      Network.requestWillBeSent,
+      ({ requestId, type = "Other" }) =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          if (awaited.has(type)) underWay.set(requestId, now)
+        })
+    )
+    const over = ({ requestId }: { readonly requestId: string }) => Effect.sync(() => underWay.delete(requestId))
+    yield* Cdp.listen(Network.loadingFinished, over)
+    yield* Cdp.listen(Network.loadingFailed, over)
+
+    yield* Cdp.tell(Page.enable())
+    yield* Cdp.tell(Runtime.addBinding({ name: notice, executionContextName: Script.name }))
+    yield* Cdp.tell(Runtime.enable())
+    yield* Cdp.tell(Network.enable())
+    const script = { source: Script.source(notice), worldName: Script.name, runImmediately: true }
+    yield* Cdp.tell(Page.addScriptToEvaluateOnNewDocument(script))
+
+    const evaluate = Effect.fnUntraced(function*(request: Protocol.Runtime.EvaluateRequest) {
+      const { exceptionDetails, result } = yield* send(
+        Runtime.evaluate({ awaitPromise: true, returnByValue: true, userGesture: true, ...request })
+      )
+      if (exceptionDetails === undefined) return trusted<unknown>(result.value)
+      return yield* new ScriptThrew({ message: exceptionDetails.exception?.description ?? exceptionDetails.text })
+    })
+    const ask: Document["ask"] = (method, ...args) =>
+      until(({ world }) => world).pipe(
+        Effect.flatMap((world) => evaluate({ expression: Script.ask(method, ...args), uniqueContextId: world })),
+        Effect.retry({
+          while: (error) => error._tag === "CommandFailed" && /context|navigated/i.test(error.message),
+          schedule: Schedule.spaced("20 millis")
+        }),
+        Effect.catchTag("ScriptThrew", Effect.die),
+        Effect.map(trusted<Awaited<ReturnType<World[typeof method]>>>)
+      )
+    const read = Effect.map(Effect.suspend(() => ask("read", last.ref)), (seen) => {
+      last.ref = Math.max(last.ref, seen.last)
+      return Tree.make(seen)
+    })
+
+    const waitsForRequest = Effect.map(
+      Clock.currentTimeMillis,
+      (now) => Array.some(Array.fromIterable(underWay.values()), (since) => now - since < patience)
+    )
+    const settled = Effect.gen(function*() {
+      yield* until(({ loading }) => loading ? undefined : true)
+      yield* Effect.repeat(waitsForRequest, { while: (waits) => waits, schedule: Schedule.spaced("30 millis") })
+      yield* ask("quiet", 500)
+      const { loading } = yield* SubscriptionRef.get(state)
+      return loading || (yield* waitsForRequest)
+    }).pipe(
+      Effect.repeat({ while: (again) => again }),
+      Effect.timeoutOption("5 seconds"),
+      Effect.asVoid
+    )
+
+    return {
+      ask,
+      read,
+      settled,
+      run: (expression) => evaluate({ expression }),
+      seen: SubscriptionRef.changes(state).pipe(
+        Stream.map(({ changed }) => changed),
+        Stream.changes,
+        Stream.buffer({ capacity: 1, strategy: "sliding" }),
+        Stream.mapEffect(() => read),
+        Stream.interruptWhen(ended)
+      ),
+      at: ({ x, y }) => ask("at", x, y, last.ref),
+      focused: Effect.suspend(() => ask("focused", last.ref)),
+      shown: Effect.gen(function*() {
+        const arrival = yield* ask("painted")
+        yield* until(({ leaving }) => leaving ? undefined : true)
+        return arrival
+      }).pipe(
+        Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed<Arrival>("came") }),
+        Effect.catchIf(isClosed, () => Effect.succeed<Arrival>("came"))
+      ),
+      begun: Effect.fnUntraced(function*(go) {
+        const { navigations } = yield* SubscriptionRef.get(state)
+        yield* go
+        yield* until((now) => now.navigations > navigations ? true : undefined)
+      })
+    }
   }
-})
+)

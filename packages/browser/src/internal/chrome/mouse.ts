@@ -53,7 +53,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
   const mouse = (type: MouseEvent["type"], more?: Partial<MouseEvent>) =>
     Effect.flatMap(
       Held,
-      (held) => session.send(Input.dispatchMouseEvent({ type, ...pointer, modifiers: Keys.modifiers(held), ...more }))
+      (held) => session.input(Input.dispatchMouseEvent({ type, ...pointer, modifiers: Keys.modifiers(held), ...more }))
     )
   const moveTo = (box: Box, more?: Partial<MouseEvent>) =>
     Effect.flatMap(Path, (way) =>
@@ -113,7 +113,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
       const dragged = yield* Effect.timeoutOption(Fiber.join(caught), "50 millis")
       if (Option.isNone(dragged) || Option.isNone(dragged.value)) return
       const { data } = dragged.value.value
-      yield* Effect.forEach(drags, (type) => session.send(Input.dispatchDragEvent({ type, ...pointer, data })), {
+      yield* Effect.forEach(drags, (type) => session.input(Input.dispatchDragEvent({ type, ...pointer, data })), {
         concurrency: 1,
         discard: true
       })

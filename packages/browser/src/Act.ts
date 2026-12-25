@@ -102,11 +102,16 @@ export const pauseUntil: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Eff
   })
 
 const said = (text: string | Redacted.Redacted) => Redacted.isRedacted(text) ? "<redacted>" : quoted(text)
-const called = ({ name, role }: Element) => name === "" ? `the ${role}` : quoted(name)
+const percent = (share: number) => `${Math.round(100 * share)}%`
+const called = ({ at, name, role }: Element) => {
+  const words = name === "" ? `the ${role}` : quoted(name)
+  // A point on the page itself is on nothing in particular.
+  return at === undefined || role === "page" ? words : `${words} at ${percent(at.x)}, ${percent(at.y)}`
+}
 
 /** An act in words, such as `fill "Email" with "me@example.com"`, `press Enter` or `go to https://example.com`. */
-export const format = (act: Act): string =>
-  Act.match(act, {
+export const format = (act: Act): string => {
+  const words = Act.match(act, {
     Goto: ({ to }) => `go to ${withoutSecrets(to)}`,
     Back: () => "go back",
     Reload: () => "reload",
@@ -120,3 +125,5 @@ export const format = (act: Act): string =>
     Scroll: ({ by, over }) => `scroll ${over === undefined ? "" : `${called(over)} `}by ${by.x}, ${by.y}`,
     Select: ({ element, options }) => `select ${Array.join(Array.map(options, quoted), ", ")} in ${called(element)}`
   })
+  return act.holding === undefined ? words : `${words} holding ${Array.join(act.holding, "+")}`
+}

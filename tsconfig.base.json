@@ -123,6 +123,7 @@
               "**/packages/browser/src/internal/document/parts.ts",
               "**/packages/browser/src/internal/document/mirror.ts",
               "**/packages/browser/src/internal/document/reach.ts",
+              "**/packages/browser/src/internal/document/see.ts",
               "**/packages/browser/src/internal/document/world.ts",
               "**/packages/browser/src/internal/document/pretend.ts"
             ],

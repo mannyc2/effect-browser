@@ -21,7 +21,7 @@ import { inWords, isPoint } from "./find.ts"
 import * as Keys from "./keys.ts"
 import type { Element, Point } from "./outlineTypes.ts"
 import { type Id, PageEvent, type Tab } from "./pageTypes.ts"
-import { Hooks, type Turns } from "./turns.ts"
+import { Held, Hooks, type Turns } from "./turns.ts"
 
 /** Tells an event of a page, on the page's clock. */
 export type Tell = (
@@ -84,42 +84,48 @@ const tried = (request: Request): string => {
 
 /** What a tab's `perform` does, in this kind of browser. */
 export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doing): Tab["perform"] => {
+  /** The page it is done to, and the keys that are held there. */
+  const place = Effect.zipWith(url, Held, (url, held) => ({
+    url,
+    ...(Array.isReadonlyArrayNonEmpty(held) && { holding: held })
+  }))
   /** Finds what an act is for, and gives the act on the page that has it. */
   const plan = (request: Request) =>
     Match.valueTags(request, {
-      Goto: ({ to }) => Effect.map(url, (url) => Act.cases.Goto.make({ url, to })),
-      Back: () => Effect.map(url, (url) => Act.cases.Back.make({ url })),
-      Reload: () => Effect.map(url, (url) => Act.cases.Reload.make({ url })),
+      Goto: ({ to }) => Effect.map(place, (place) => Act.cases.Goto.make({ ...place, to })),
+      Back: () => Effect.map(place, (place) => Act.cases.Back.make(place)),
+      Reload: () => Effect.map(place, (place) => Act.cases.Reload.make(place)),
       Click: ({ button, count, on }) =>
-        Effect.zipWith(aim(on), url, (element, url) => Act.cases.Click.make({ url, element, button, count })),
-      Hover: ({ on }) => Effect.zipWith(aim(on), url, (element, url) => Act.cases.Hover.make({ url, element })),
+        Effect.zipWith(aim(on), place, (element, place) => Act.cases.Click.make({ ...place, element, button, count })),
+      Hover: ({ on }) =>
+        Effect.zipWith(aim(on), place, (element, place) => Act.cases.Hover.make({ ...place, element })),
       Drag: ({ on, to }) =>
         Effect.zipWith(
           Effect.zip(aim(on), aim(to)),
-          url,
-          ([element, to], url) => Act.cases.Drag.make({ url, element, to })
+          place,
+          ([element, to], place) => Act.cases.Drag.make({ ...place, element, to })
         ),
       Fill: ({ on, text }) =>
-        Effect.zipWith(aim(on), url, (element, url) =>
-          Act.cases.Fill.make({ url, element, text: written(element, text) })),
+        Effect.zipWith(aim(on), place, (element, place) =>
+          Act.cases.Fill.make({ ...place, element, text: written(element, text) })),
       Type: ({ text }) =>
-        Effect.zipWith(aim("cursor"), url, (element, url) =>
-          Act.cases.Type.make({ url, element, text: written(element, text) })),
+        Effect.zipWith(aim("cursor"), place, (element, place) =>
+          Act.cases.Type.make({ ...place, element, text: written(element, text) })),
       Press: ({ keys }) =>
         Effect.andThen(
           Keys.chord(keys),
-          Effect.zipWith(aim("cursor"), url, (element, url) =>
-            Act.cases.Press.make({ url, element, keys }))
+          Effect.zipWith(aim("cursor"), place, (element, place) =>
+            Act.cases.Press.make({ ...place, element, keys }))
         ),
       Scroll: ({ by, over }) =>
         over === undefined
-          ? Effect.map(url, (url) =>
-            Act.cases.Scroll.make({ url, by }))
-          : Effect.zipWith(aim(over), url, (over, url) =>
-            Act.cases.Scroll.make({ url, by, over })),
+          ? Effect.map(place, (place) =>
+            Act.cases.Scroll.make({ ...place, by }))
+          : Effect.zipWith(aim(over), place, (over, place) =>
+            Act.cases.Scroll.make({ ...place, by, over })),
       Select: ({ on, options }) =>
-        Effect.zipWith(aim(on), url, (element, url) =>
-          Act.cases.Select.make({ url, element, options }))
+        Effect.zipWith(aim(on), place, (element, place) =>
+          Act.cases.Select.make({ ...place, element, options }))
     })
 
   const whole = Effect.fnUntraced(function*(request: Request) {

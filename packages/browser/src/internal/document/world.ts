@@ -8,13 +8,15 @@ import type { hear } from "./hear.ts"
 import type { mirror } from "./mirror.ts"
 import type { parts } from "./parts.ts"
 import type { reach } from "./reach.ts"
+import type { see } from "./see.ts"
 
 export const makeWorld = (
   notice: string,
   makeParts: typeof parts,
   makeMirror: typeof mirror,
   makeHearing: typeof hear,
-  makeReach: typeof reach
+  makeReach: typeof reach,
+  makeSight: typeof see
 ): World => {
   const own = makeParts()
   const { element, holds, is, isElement, isInput, isRoot, labelOf, lastRef, refOf, secrets } = own
@@ -64,6 +66,7 @@ export const makeWorld = (
     e.dispatchEvent(new Event("change", { bubbles: true }))
   }
   return {
+    ...makeSight(own),
     element,
     unfit: (ref, can) => {
       const e = element(ref)

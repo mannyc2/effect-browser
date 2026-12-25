@@ -21,12 +21,12 @@ export const hear = ({ holds, is, isFrame }: Parts) => {
   }
   /**
    * Waits until the release of a press is there too, so that the page gets both in one go. Or it could draw what is pressed
-   * anew between them, and Chrome makes no click of that.
+   * anew between them, and Chrome makes no click of that. It mostly is there already, unless the line or the computer is slow.
    */
   const awaitRelease = () => {
     const input: { readonly isInputPending: () => boolean } | undefined = Reflect.get(navigator, "scheduling")
     const from = performance.now()
-    while (input && !input.isInputPending() && performance.now() - from < 100);
+    while (input && !input.isInputPending() && performance.now() - from < 1000);
   }
   /**
    * Keeps a press from the page that would get to another element, as the page has just moved the one it is for. So it can

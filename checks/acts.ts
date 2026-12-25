@@ -2,13 +2,13 @@
 import { Chromium } from "@effect-browser/chromium"
 import { NodeServices } from "@effect/platform-node"
 import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Redacted, Schema, Semaphore, Stream } from "effect"
-import { Act, Browser, Change, Locator, Outline, Page, PageEvent, Presentation } from "effect-browser"
+import { Act, Browser, Change, Locator, Outline, Page, PageError, PageEvent, Presentation, Walk } from "effect-browser"
 import { HttpServerResponse } from "effect/http"
 import { Socket } from "effect/socket"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { another, type Check, html, is, pages, runAll } from "./harness.ts"
+import { another, type Check, html, inWords, is, pages, runAll } from "./harness.ts"
 import {
   approved,
   audited,
@@ -118,7 +118,7 @@ const checks: Record<string, Check> = {
     ], { concurrency: 1 })
     return is([empty.message, word.message], [
       `Couldn't click the page: click the page`,
-      `Couldn't click "One": click "One"`
+      `Couldn't click "One" at 1%, 39%: click "One" at 1%, 39%`
     ])
   }).pipe(on("Points", `<p style="margin:0">One</p><p>Two</p>`)),
   "drag and drop": Effect.gen(function*() {
@@ -485,6 +485,70 @@ const checks: Record<string, Check> = {
     ),
     Effect.provide(stalled)
   ),
+  "a walk, by points of a picture that has another size": Effect.gen(function*() {
+    const draw = Effect.gen(function*() {
+      yield* Page.click({ x: 60, y: 45 })
+      yield* Page.drag({ x: 110, y: 70 }, { x: 160, y: 95 })
+    })
+    const [, walk] = yield* Walk.record(draw)
+    yield* evaluate(() => {
+      const [canvas] = document.getElementsByTagName("canvas")
+      canvas!.style.cssText = "position:absolute;left:300px;top:2000px;width:400px;height:200px"
+      ;(globalThis as any).got = []
+    })
+    yield* Walk.replay(walk)
+    const again = yield* evaluate(() => (globalThis as any).got)
+    yield* evaluate(() => document.querySelector("canvas")!.setAttribute("aria-label", "Another"))
+    const { left, message } = yield* Effect.flip(Walk.replay(walk)).pipe(Effect.provideService(Page.Patience, 0))
+    return is([again, left.length, message.includes(`nothing matches img "Board"`)], [
+      ["down 25% 25%", "up 25% 25%", "down 50% 50%", "up 75% 75%"],
+      2,
+      true
+    ])
+  }).pipe(on(
+    "",
+    `<canvas role="img" aria-label="Board" style="position:absolute;left:10px;top:20px;width:200px;height:100px"></canvas>
+    <script>got = []; const [canvas] = document.getElementsByTagName("canvas"); for (const type of ["down", "up"]) canvas.addEventListener("mouse" + type, (e) => { const b = canvas.getBoundingClientRect()
+      got.push(type + [(e.clientX - b.x) / b.width, (e.clientY - b.y) / b.height].map((x) => " " + Math.round(100 * x) + "%").join("")) })</script>`
+  )),
+  "a walk waits for what each act leads to": Effect.gen(function*() {
+    const next = Page.click(Locator.role("button", { name: "Next" }))
+    const at = (step: number) => Page.waitFor(Locator.text(`Step ${step}`))
+    const [, walk] = yield* Walk.record(Effect.gen(function*() {
+      yield* Page.goto(start)
+      yield* Effect.andThen(next, at(2))
+      yield* Effect.andThen(next, at(3))
+    }))
+    yield* Walk.replay(walk)
+    return is(yield* evaluate(() => (globalThis as any).got), ["1", "2"])
+  }).pipe(on(
+    "",
+    `<p>Step 1</p><button>Next</button><script>got = []; let step = 1; const [p] = document.getElementsByTagName("p"), [b] = document.getElementsByTagName("button")
+    b.onclick = () => { got.push("" + step); setTimeout(() => { p.textContent = "Step " + ++step; p.after(document.createElement("hr"), "Now " + step) }, 200) }</script>`
+  )),
+  "a walk through a window that closes itself": Effect.gen(function*() {
+    const button = (name: string) => Page.click(Locator.role("button", { name }))
+    const signIn = Effect.gen(function*() {
+      yield* Page.goto(start)
+      yield* Effect.andThen(Page.fill(Locator.label("Name"), "Ada"), button("Allow")).pipe(
+        Effect.provide(Page.layerOpenedBy(button("Sign in")))
+      )
+      yield* button("Go on")
+    })
+    const [, walk] = yield* Walk.record(signIn)
+    yield* Walk.replay(walk, { Name: "Bob" })
+    return is([walk.map(({ tab }) => tab), yield* Page.title], [[0, 0, 1, 1, 0], "Bob goes on"])
+  }).pipe(on(
+    "",
+    `<button onclick="window.open('/window')">Sign in</button><script>signedIn = (name) => { const on = document.body.appendChild(document.createElement("button"))
+    on.textContent = "Go on"; on.onclick = () => { document.title = name + " goes on" } }</script>`,
+    {
+      "start.example/window": html(
+        "Window",
+        `<label>Name <input></label><button onclick="opener.signedIn(document.querySelector('input').value); window.close()">Allow</button>`
+      )
+    }
+  )),
   "out of view: a drop, and the wheel": Effect.gen(function*() {
     yield* Page.drag(Locator.text("Card"), Locator.testId("done"))
     yield* Page.drag(Locator.text("Knob"), Locator.testId("end"))
@@ -554,6 +618,25 @@ const checks: Record<string, Check> = {
       )
     }
   )),
+  "an act that closes its window": Effect.gen(function*() {
+    const inWindow = (act: Effect.Effect<unknown, PageError.PageError, Page.Page>) =>
+      act.pipe(
+        Effect.match({ onFailure: ({ message }) => message, onSuccess: () => "done" }),
+        Effect.provide(Page.layerOpenedBy(Page.click(Locator.text("Open"))))
+      )
+    return is([
+      yield* inWindow(Page.click(Locator.text("Allow"))),
+      yield* inWindow(Page.fill(Locator.label("Code"), "ab")),
+      yield* inWindow(Effect.andThen(Page.click(Locator.label("Code")), Page.press("Enter"))),
+      yield* inWindow(Page.fill(Locator.label("Shy"), "ab"))
+    ], ["done", "done", "done", `Couldn't fill "Shy" with "ab": the tab was closed.`])
+  }).pipe(on("", `<button onclick="window.open('/window')">Open</button>`, {
+    "start.example/window": html(
+      "Window",
+      `<form onsubmit="window.close()"><label>Code <input oninput="if (this.value === 'ab') window.close()"></label></form>
+      <button onclick="window.close()">Allow</button><label>Shy <input onfocus="window.close()"></label>`
+    )
+  })),
   "what a frame shows before it has loaded": Effect.gen(function*() {
     yield* Page.waitFor(Locator.text("Shown")).pipe(Effect.timeout("3 seconds"))
     return is(true, true)
@@ -767,6 +850,69 @@ const checks: Record<string, Check> = {
       `<p>Time <b id="t">0</b></p><p>Count <b id="n">0</b></p><button onclick="n.textContent = +n.textContent + 1">Add</button><script>setInterval(() => { t.textContent = +t.textContent + 1 }, 150)</script>`
     )
   ),
+  "a feed isn't a click's doing": Effect.gen(function*() {
+    const seen: Array<string> = []
+    const watching = yield* Page.changes.pipe(
+      Stream.runForEach((change) =>
+        Effect.sync(() => seen.push(`${change.after}${change.followed ? " by an act" : ""}`))
+      ),
+      Effect.forkChild({ startImmediately: true })
+    )
+    yield* Effect.sleep("700 millis")
+    yield* Page.click(Locator.text("Add"))
+    yield* Effect.sleep("700 millis")
+    yield* Fiber.interrupt(watching)
+    return is([...new Set(seen)].toSorted(), ["Mine by an act", "New"])
+  }).pipe(
+    on(
+      "Feed",
+      `<ul></ul><p></p><button onclick="document.querySelector('p').append(Object.assign(document.createElement('b'), { textContent: 'Mine' }))">Add</button><script>setInterval(() => { document.querySelector("ul").append(Object.assign(document.createElement("li"), { textContent: "New" })) }, 200)</script>`
+    )
+  ),
+  "pictures of parts, at once and given up": Effect.gen(function*() {
+    const of = (id: string) => Page.screenshotOf(Locator.testId(id))
+    const live = new Set<string>()
+    const watching = yield* Page.screencast.pipe(
+      Stream.runForEach((shot) => Effect.map(inWords(shot), (words) => live.add(words))),
+      Effect.forkChild({ startImmediately: true })
+    )
+    const whole = yield* inWords(yield* Page.screenshot)
+    const parts = yield* Effect.all([of("one"), of("two"), of("one")], { concurrency: 3 })
+    yield* Effect.timeoutOption(of("two"), "5 millis")
+    yield* Effect.sleep("300 millis")
+    const again = yield* inWords(yield* Page.screenshot)
+    yield* Fiber.interrupt(watching)
+    const below = yield* of("three")
+    const { x, y } = yield* Effect.orDie(evaluate(() => ({ x: scrollX, y: scrollY })))
+    const flat = yield* Effect.flip(Page.screenshotOf({ x: 10, y: 20, width: -5, height: 5 }))
+    const words = yield* Effect.forEach([...parts, below], inWords, { concurrency: 1 })
+    return is([words, below.box.y + below.box.height + y - x, flat.message, yield* evaluate(() => document.title)], [
+      ["200x100 red", "300x150 blue", "200x100 red", "200x100 green"],
+      3100,
+      "Couldn't take a screenshot: the part at 10, 20 is hidden.",
+      "Never resized"
+    ]) ?? is([again, ...live], [whole, whole])
+  }).pipe(
+    on(
+      "Never resized",
+      `<style>div{position:absolute;width:200px;height:100px}</style><div data-testid="one" style="left:20px;top:30px;background:red"></div>
+    <div data-testid="two" style="left:400px;top:200px;width:300px;height:150px;background:blue"></div><div data-testid="three" style="top:3000px;background:lime"></div>
+    <script>onresize = () => { document.title = "Resized" }</script>`
+    )
+  ),
+  "pictures while the page goes elsewhere": Effect.gen(function*() {
+    const both = Effect.all([Page.screenshot, Page.screenshotOf({ x: 0, y: 0, width: 200, height: 100 })], {
+      concurrency: 2
+    })
+    const taken = yield* Effect.forEach(Array.from({ length: 20 }, (_, i) => i * 3), (wait) =>
+      Effect.gen(function*() {
+        const going = yield* Effect.forkChild(Page.click(Locator.role("link")))
+        const shots = yield* both.pipe(Effect.timeoutOption("5 seconds"), Effect.delay(wait))
+        yield* Fiber.join(going)
+        return Option.isSome(shots)
+      }), { concurrency: 1 })
+    return is(taken.filter((all) => !all).length, 0)
+  }).pipe(on("Here", `<a href="/">On</a>${"<p>Words to draw</p>".repeat(60)}`)),
   "a secret, typed in a way of one's own": Effect.gen(function*() {
     const given: Array<string> = []
     const typed: Array<string> = []

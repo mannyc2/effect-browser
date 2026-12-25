@@ -82,6 +82,7 @@ const inBrowser: ReadonlyArray<Break> = [
   // Input
   ["an unknown key is typed", "internal/page/keys.ts", "(key) => !isKnown(key)", "() => false"],
   ["a text field can be ticked", "Page.ts", "const now = ticked(node)", "const now = HtmlLocator.checked(node)"],
+  ["a read waits for an element that is gone", "Page.ts", "isLocator(target) ? Duration", "target ? Duration"],
   ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
   ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],
   // Tabs
@@ -123,6 +124,25 @@ const inBrowser: ReadonlyArray<Break> = [
     `Effect.catchCause(() => Fetch.failRequest({ requestId: event.requestId, errorReason: "Failed" })),`,
     ""
   ],
+  [
+    "a page that hasn't drawn yet has no picture",
+    "internal/chrome/pictures.ts",
+    "while: isBlank",
+    "while: () => false"
+  ],
+  [
+    "a picture is lost with its document",
+    "internal/chrome/pictures.ts",
+    "Effect.andThen(Effect.suspend(() => taken(quality)))",
+    "Effect.andThen(Effect.never)"
+  ],
+  ["live pictures are on Chrome's clock", "internal/chrome/pictures.ts", "shown + shortest", "shown"],
+  [
+    "an input that closed its tab failed",
+    "internal/chrome/session.ts",
+    "error.unanswered !== undefined",
+    "false"
+  ],
   // Requests
   ["the outermost rule answers first", "internal/page/requests.ts", "of Array.reverse(rules)", "of rules"],
   [
@@ -158,7 +178,37 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   ["rules answer for Chrome's own extensions", "internal/chrome/requests.ts", `"chrome-extension:"`, `"nothing"`],
   // Changes and presentation
-  ["changes don't name their act", "internal/page/changes.ts", "lastAct(), restless", "undefined, restless"],
+  ["changes don't name their act", "internal/page/changes.ts", "lastAct(), unrest", "undefined, unrest"],
+  ["a feed is an act's doing", "internal/page/changes.ts", "|| times > 1", ""],
+  ["what a page filled in once is never an act's doing", "internal/page/changes.ts", "|| times > 1", "|| times > 0"],
+  ["a feed stays one", "internal/page/changes.ts", "if (now - at >= 10_000) unrest.delete(what)", "unrest.has(what)"],
+  ["a moment without a picture ends them all", "Moment.ts", `"CommandFailed",`, `"NotFound",`],
+  ["what a moment had no picture of is forgotten", "Moment.ts", "yield* make(untold)", "yield* make(untold.splice(0))"],
+  // Walks
+  [
+    "a walk takes another's element",
+    "Walk.ts",
+    "was.name === now.name && was.within === now.within",
+    "was.name === now.name"
+  ],
+  ["a walk types wherever the cursor is", "Walk.ts", "isThere && isMeant ?", "isThere ?"],
+  ["a walk goes on at another site", "Walk.ts", "siteOf(was.url) === siteOf(now.url)", "was.url !== \"\""],
+  [
+    "a walk gives a secret to any field",
+    "Walk.ts",
+    "was.isSecret !== true || now.isSecret === true",
+    "was.role !== \"\""
+  ],
+  ["a walk turns a box that is so already", "Walk.ts", "if (isDone(was, now)) return Effect.void", ""],
+  ["a walk leaves what it has done", "Walk.ts", "      done++\n", ""],
+  ["a walk writes the word for a secret", "Walk.ts", "return text === cut", `return text === ""`],
+  [
+    "a walk stays in its first tab",
+    "Walk.ts",
+    "walk.push({ tab: tabs.indexOf(id), act })",
+    "walk.push({ tab: 0, act })"
+  ],
+  ["an act doesn't tell the keys that are held", "internal/page/performing.ts", "&& { holding: held }", "&& {}"],
   [
     "perform overrides one's own part",
     "internal/page/unlessSet.ts",

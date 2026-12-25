@@ -97,7 +97,9 @@ experimental or deprecated.
 A command fails with one of two errors:
 
 - `CommandRefused`: Chrome said no. `why` and `code` are Chrome's.
-- `SessionEnded`: there is nobody to answer any more. `because` is `"closed"`, `"crashed"`, `"detached"` or `"lost"`.
+- `SessionEnded`: there is nobody to answer any more. `because` is `"closed"`, `"crashed"`, `"detached"` or `"lost"`. Where
+  `unanswered` names the command, it was sent before that, and Chrome may have done it: a click on "Close" closes the tab and
+  gets no answer. Without `unanswered` it was not done.
 
 ```ts
 import { Page } from "@effect-browser/cdp"

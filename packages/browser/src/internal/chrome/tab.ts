@@ -16,7 +16,7 @@ import type { Target } from "../page/actTypes.ts"
 import * as Changes from "../page/changes.ts"
 import { couldnt } from "../page/couldnt.ts"
 import { isLocator, isPoint, one } from "../page/find.ts"
-import type { Outline } from "../page/outlineTypes.ts"
+import type { Outline, Point } from "../page/outlineTypes.ts"
 import { type Dialog, type Events as Told, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import * as Performing from "../page/performing.ts"
 import * as Tree from "../page/tree.ts"
@@ -34,6 +34,7 @@ export interface Options {
   readonly browser: Session
   readonly info: Protocol.Target.TargetInfo
   readonly gate: Gate
+  readonly last: Document.Last
   readonly answer: (dialog: Dialog) => Effect.Effect<boolean | string>
 }
 export interface Open {
@@ -47,7 +48,7 @@ export interface Open {
 export const make: (
   options: Options
 ) => Effect.Effect<Open, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
-  function*({ answer, browser, gate, info }) {
+  function*({ answer, browser, gate, info, last }) {
     const session = yield* here
     const { openerId, targetId } = info
     const id = Id.make(targetId)
@@ -57,21 +58,21 @@ export const make: (
     yield* Events.follow(targetId, tell, answer)
     // A tab that another one covers draws nothing and hardly takes input, unless it seems to be in front.
     yield* Cdp.tell(Emulation.setFocusEmulationEnabled({ enabled: true }))
-    const document = yield* Document.follow(targetId)
+    const document = yield* Document.follow(targetId, last)
     const { addInitScript, running, send, start } = yield* Waiting.make(targetId)
-    const pictures = yield* Pictures.make(running)
+    const pictures = yield* Pictures.make(document, running)
     const turns = makeTurns(gate)
     let lastAct: Changes.Done | undefined
 
     /** An element of the page, or all of the page where there is none such. */
-    const elementOf = (ref: string | undefined, { root, url }: Outline) => {
+    const elementOf = (ref: string | undefined, { root, url }: Outline, point?: Point) => {
       const path = ref === undefined ? Option.none() : Tree.pathTo(root, Tree.refOf(ref))
-      return Tree.elementAt(Option.getOrElse(path, (): Tree.Path => [root]), url)
+      return Tree.elementAt(Option.getOrElse(path, (): Tree.Path => [root]), url, { point })
     }
     const aim = Effect.fnUntraced(function*(target: Target | "cursor") {
       // What the page names now is in every later outline, unless it has gone.
       if (target === "cursor") return elementOf(yield* document.focused, yield* document.read)
-      if (isPoint(target)) return elementOf(yield* document.at(target), yield* document.read)
+      if (isPoint(target)) return elementOf(yield* document.at(target), yield* document.read, target)
       // An element has to be there now. Only a locator can wait for one that is still to come.
       const outlines = isLocator(target) ? document.seen : Stream.fromEffect(document.read)
       const patience = Duration.toMillis(yield* Patience)

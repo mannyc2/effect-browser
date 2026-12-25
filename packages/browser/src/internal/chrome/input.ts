@@ -35,7 +35,7 @@ export const make = (
   // The keyboard
 
   const hold = (keys: ReadonlyArray<string>, held: ReadonlyArray<string>) =>
-    Keys.hold((event) => session.send(Input.dispatchKeyEvent(event)), keys, held)
+    Keys.hold((event) => session.input(Input.dispatchKeyEvent(event)), keys, held)
   const chord = Effect.fnUntraced(function*(keys: string, reached: Effect.Effect<void>) {
     const all = yield* Keys.chord(keys)
     yield* reached
@@ -53,7 +53,7 @@ export const make = (
       Stream.runForEach((piece) =>
         piece.length === 1 && piece !== "\n"
           ? hold([piece], [])(Effect.void)
-          : session.send(Input.insertText({ text: piece }))
+          : session.input(Input.insertText({ text: piece }))
       )
     )
   })
@@ -83,7 +83,7 @@ export const make = (
       yield* goTo(field, "fill")
       yield* press("left", 1, reached)
       if (field.at !== undefined) {
-        yield* session.send(Input.dispatchKeyEvent({ type: "rawKeyDown", commands: ["selectAll"] }))
+        yield* session.input(Input.dispatchKeyEvent({ type: "rawKeyDown", commands: ["selectAll"] }))
       } else if ((yield* document.ask("focus", ref, isSecret)) === "value") {
         return yield* document.ask("set", ref, text)
       }

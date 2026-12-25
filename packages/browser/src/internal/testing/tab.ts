@@ -28,7 +28,7 @@ import * as Changes from "../page/changes.ts"
 import { couldnt } from "../page/couldnt.ts"
 import { isPoint, one } from "../page/find.ts"
 import * as Keys from "../page/keys.ts"
-import type { Element, Outline } from "../page/outlineTypes.ts"
+import type { Box, Element, Outline, Ref } from "../page/outlineTypes.ts"
 import { type Commands, Id, PageEvent, Screenshot, type Tab } from "../page/pageTypes.ts"
 import * as Performing from "../page/performing.ts"
 import { block, pass, type Rules } from "../page/requests.ts"
@@ -156,7 +156,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
         return Option.getOrElse(path, (): Tree.Path => [outline.root])
       }
       if (target === "cursor") return Tree.elementAt(pathOf(ask("focused", last.ref)), outline.url)
-      if (isPoint(target)) return Tree.elementAt([outline.root], outline.url)
+      if (isPoint(target)) return Tree.elementAt([outline.root], outline.url, { point: target })
       // Nothing here changes by itself, so what isn't there now never will be.
       const [, { ref }] = yield* one({ outlines: Stream.make(outline), settled: Effect.void }, target, 0)
       return Tree.elementAt(pathOf(ref), outline.url)
@@ -215,8 +215,16 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
           return new ScriptThrew({ message: globalThis.String(message) })
         }
       }).pipe(Effect.map(plain), Effect.tap(look))
-    const screenshot = (box = viewport) =>
+    const pictured = (box: Box) =>
       Effect.map(DateTime.now, (shownAt) => new Screenshot({ mediaType: "image/jpeg", data: blank, box, shownAt }))
+    /** Nothing has a size here, so an element's picture is as large as the window. */
+    const screenshot = (part: Ref | Box = viewport) => {
+      if (!Predicate.isString(part)) return pictured(part)
+      return Effect.flatMap(SubscriptionRef.get(shown), ({ root }) =>
+        Option.isSome(Tree.pathTo(root, part))
+          ? pictured(viewport)
+          : couldnt("take a screenshot")(new NotFound({ target: part, closest: [] })))
+    }
     const page: Tab = {
       id,
       opener,
@@ -241,7 +249,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
       evaluate: (expression) =>
         Effect.andThen(turns.acted, Effect.mapError(evaluate(expression), couldnt("run a function in the page"))),
       screenshot,
-      screencast: Stream.concat(Stream.fromEffect(screenshot()), Stream.never),
+      screencast: Stream.concat(Stream.fromEffect(pictured(viewport)), Stream.never),
       changes: Changes.follow(SubscriptionRef.changes(shown), () => lastAct),
       events: Stream.fromPubSub(events),
       close: Effect.andThen(

@@ -69,7 +69,7 @@ const pages: Record<string, string> = {
   "https://coin.example/": page(
     "Coin",
     `<table><tr><th>Coin</th><th>Price</th></tr><tr><td>Tea coin</td><td data-testid="price">1.00</td></tr></table>
-    <script>let n = 0; setInterval(() => { if (++n < 4) document.querySelector("[data-testid=price]").textContent = (1 + n / 10).toFixed(2) }, 250)</script>`
+    <script>let n = 0; setInterval(() => { document.querySelector("[data-testid=price]").textContent = (1 + ++n / 100).toFixed(2) }, 250)</script>`
   ),
   "https://tabs.example/": page(
     "Tabs",

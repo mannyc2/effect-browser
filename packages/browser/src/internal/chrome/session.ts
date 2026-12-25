@@ -24,6 +24,15 @@ export type Session = Effect.Success<typeof here>
 export const here = /*#__PURE__*/ Effect.map(Cdp.Session, (session) => ({
   send: <A, R>(commands: Effect.Effect<A, Cdp.Failure, R>): Effect.Effect<A, Failure, Exclude<R, Cdp.Session>> =>
     Effect.mapError(Effect.provideService(commands, Cdp.Session, session), asFailure),
+  /** An input that a page closes its tab on has come there, though nobody answers. What wasn't sent by then fails. */
+  input: <R>(input: Effect.Effect<void, Cdp.Failure, R>): Effect.Effect<void, Failure, Exclude<R, Cdp.Session>> =>
+    Effect.provideService(input, Cdp.Session, session).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "SessionEnded" && error.because === "closed" && error.unanswered !== undefined,
+        () => Effect.void
+      ),
+      Effect.mapError(asFailure)
+    ),
   tell: <R>(commands: Effect.Effect<unknown, Cdp.Failure, R>): Effect.Effect<void, never, Exclude<R, Cdp.Session>> =>
     Effect.provideService(Cdp.tell(commands), Cdp.Session, session),
   on: <A>(event: Cdp.Event<string, A>): Stream.Stream<A, Failure> =>

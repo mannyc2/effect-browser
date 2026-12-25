@@ -55,6 +55,19 @@ for (const [because, end] of Record.toEntries(ends)) {
       assert.deepStrictEqual(yield* Effect.all([onTab, onFrame], { concurrency: 1 }), [all, all])
     }).pipe(Effect.scoped, chrome))
 }
+it.effect("says of a command without an answer whether it was sent", () =>
+  Effect.gen(function*() {
+    const tab = yield* Cdp.attach("tab")
+    const onTab = Effect.provideService(Effect.flip(evaluate), Cdp.Session, tab)
+    const before = yield* Effect.forkChild(onTab)
+    yield* heard
+    yield* ends.closed
+    const all = [yield* Fiber.join(before), yield* onTab]
+    assert.deepStrictEqual(all, [
+      new Cdp.SessionEnded({ because: "closed", cause: undefined, unanswered: "Runtime.evaluate" }),
+      new Cdp.SessionEnded({ because: "closed" })
+    ])
+  }).pipe(Effect.scoped, chrome))
 it.effect("ends only the session that ended", () =>
   Effect.gen(function*() {
     const tab = yield* Cdp.attach("tab")
