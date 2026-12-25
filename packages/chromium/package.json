@@ -1,0 +1,22 @@
+{
+  "name": "@effect-browser/chromium",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Starts a local Chrome for effect-browser",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mannyc2/effect-browser.git",
+    "directory": "packages/chromium"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "peerDependencies": {
+    "effect": "~4.2.2",
+    "effect-browser": "workspace:*"
+  }
+}

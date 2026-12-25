@@ -1,0 +1,87 @@
+# Design
+
+An act is data, and a page performs it, as an `HttpClient` performs a request. Every function works on the page at hand, the
+`Page` in its context. A local Chromium, a hosted one, another tab, the tab a model is on and a made-up page in a test differ
+only in what you provide. Each step between a program and its page is a small Effect function with a default, so a common
+program never names it, and one that needs another puts it in its place.
+
+## What a user has to hold
+
+1. **The page at hand.** A layer gives it. Each time one of these layers is provided, it gives a new browser or a new tab.
+2. **An act.** How a program's acts are done is what you pipe the program through: `Act.guard`, `Act.transform`,
+   `Act.pauseUntil`, `Presentation.perform`, `Browser.onRequest`. That reaches a model's tool calls too.
+3. **The outline.** What a page shows is a tree of plain data. Locators, words and refs are functions over it.
+4. **A change.** What happened is a stream of `Change`s, each with the act it followed. A `Moment` is some of them and a picture.
+5. **One error.** `PageError` has a `reason`, and says whether trying again is safe.
+
+## Where things live
+
+| Folder in `packages/browser/src` | What it does                                                                                             |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| the folder itself                | What users see, and nothing else                                                                         |
+| `internal/chrome`                | One tab of a real Chrome over its own protocol: the connection, tabs, input, pictures, requests          |
+| `internal/document`              | Our script in each page: its tree, what covers what, when it is quiet. Sent as source                    |
+| `internal/page`                  | What every kind of browser shares: acts and their guards, turns, outlines in words, changes, keys, rules |
+| `internal/testing`               | One tab over happy-dom, with the same script                                                             |
+| `internal/tools`                 | The tools for a model, and how they follow it from tab to tab                                            |
+
+`bun run size` says how large each is.
+
+## What Effect does inside
+
+`Socket` is the connection. `PubSub` and `Stream` carry events, `Deferred` replies. A `Semaphore` with one permit keeps a tab's
+acts in the order asked, guards included. `SubscriptionRef` holds what a page shows, so a slow reader gets the newest. Effect's
+own locators find elements. `Context.Reference` holds the parts that have a default, `Scope` closes tabs and the browser, and
+`LayerRef` changes a browser under a running program. A request rule answers with an `HttpServerResponse`, as a route of
+Effect's own server does. `Toolkit` describes the tools for a model, so `Chat`, `McpServer` and `DecisionModel` need no code of
+ours. Every public function that does something is a span.
+
+## Decisions
+
+- **Chrome's own protocol, not Playwright.** At 80 ms a round trip, connecting, opening a small page and reading its title took
+  1,260 ms with the old library, 752 ms with Playwright and 508 ms with this one. `goto` then also waits for half a second of
+  quiet, which makes it 1,124 ms; `Page.Ready` changes that. Request rules reach popups, frames, workers and redirects, which
+  Playwright's don't all do.
+- **Nothing counts as done that the page didn't notice.** Chrome reports a click as done even while a window of its own lies
+  over the page and swallows it, such as its warning of a leaked password. The page's script listens for the pointer and for
+  keys, so such an act fails and says so.
+- **A press gets to what it is for, or to nothing.** After a button is found, the page may move it and put another in its place.
+  The page's script hears of a press before the page does, and keeps it from the page if it would get to something else. The act
+  is then tried again. Of 30 clicks on a button that swaps places with another every 65 ms, 7 to 11 pressed the wrong one
+  before that. Now all 30 arrive. What never holds still is pressed all the same, after a second.
+- **A page is settled** when it has loaded and nothing new has shown for half a second: 5 seconds at most, and one and a half
+  where text only changes in place, like a clock.
+- **A locator has to mean one element.** If several match, nothing is done and the error lists them.
+- **A secret shows nowhere in words:** not in outlines, acts, errors, logs or a test's list of acts. That holds for a `Redacted`,
+  for what is written in a field for a password, a card or a code, and for the tokens in an address. A program still has every
+  address whole; `Address` leaves the secrets out when it is encoded.
+- **What a guard let pass is what is done.** If it took its time, the act is planned again, and fails if its page, name, place
+  or link has changed. A number in a row may move, as prices do. That guards against accidents, not against a page that means
+  harm, which can do anything when it is clicked.
+- **A model goes to web addresses only.** `Page.goto` opens files too, as a program knows what it asks for.
+- **Every tab believes that it is in front.** An installed Chrome hardly gives input to a tab that another one covers.
+- **Effect's locators are marked experimental.** Using them means one vocabulary for browsers and for Effect's own UI tests, at
+  the price of naming one minor version of Effect.
+
+## Left out, because Effect or Chrome does it
+
+Timeouts, retries, key repeats and delays. Waiting for a condition of your own: `Page.follow` with `Stream.takeUntil`. A
+supervisor: `Browser.untilLost`, `Effect.timeoutOption`, `Effect.forever`. An agent loop and its limits: `Chat.streamText`. A
+policy language: a guard is an effect, so it can ask a rule, a person or a `DecisionModel`. Frame rates and buffers: `Stream`.
+Cookies, downloads, PDF, time zones, other picture formats: one command each, through `Page.send`.
+
+## What it is worse at
+
+- A picture shows what the page does, a card's number too. Only words and data go without secrets.
+- A program's type doesn't say how its acts are done, so a forgotten guard is no type error. A guard sees acts only:
+  `Page.send` and `Page.evaluate` go past it.
+- Of an iframe from another site only the place is known. It takes points, as a page drawn on a canvas does.
+- Tests over happy-dom have no layout and run none of a page's scripts. Covering, hovering, dragging and pictures need Chrome.
+- Every function fails with the same `PageError`, so the type doesn't say which reasons can occur.
+- An installed Chrome on a Mac took 45 to 85 seconds to start 6 times in 240, when many were started at once. The launcher
+  gives up after 30.
+
+## Not built yet
+
+The hosted browser (`@effect-browser/browserbase`, in a repository of its own), the host for effect-diagram, the binding for
+Yielded, recorded pointer strokes.

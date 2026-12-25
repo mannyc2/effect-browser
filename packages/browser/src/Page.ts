@@ -1,0 +1,356 @@
+/**
+ * The page at hand. Every function here works on the page in its context: a provider's layer gives the browser's first one,
+ * and `Page.layer`, `Page.layerOpenedBy` and `Page.layerId` give others.
+ *
+ * Acts on a page happen one at a time, in the order asked, each together with its guards. A read waits for the acts asked
+ * before it, and not for other reads. Screenshots, changes and events don't wait: they show the page as it is now.
+ * Everything fails with `PageError`.
+ */
+import * as Array from "effect/Array"
+import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
+import { dual } from "effect/Function"
+import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
+import type * as Redacted from "effect/Redacted"
+import * as Schema from "effect/Schema"
+import * as Stream from "effect/Stream"
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator"
+import type { Locator } from "effect/ui/testing/Locator"
+import * as Locators from "effect/ui/testing/Locator"
+import type { Request, Target } from "./internal/page/actTypes.ts"
+import { withoutSecrets } from "./internal/page/addresses.ts"
+import type { Change } from "./internal/page/changeTypes.ts"
+import { couldnt } from "./internal/page/couldnt.ts"
+import { one } from "./internal/page/find.ts"
+import { chord, hold } from "./internal/page/keys.ts"
+import type { Box, Node, Outline } from "./internal/page/outlineTypes.ts"
+import {
+  Browser,
+  type Events,
+  type Follow,
+  type Id,
+  Page,
+  type PageEvent,
+  type Screenshot,
+  type Send,
+  type Tab
+} from "./internal/page/pageTypes.ts"
+import { call } from "./internal/page/source.ts"
+import { next } from "./internal/page/streams.ts"
+import { tidy } from "./internal/page/text.ts"
+import { closest, describe } from "./internal/page/tree.ts"
+import { Held } from "./internal/page/turns.ts"
+import { text as textIn } from "./Outline.ts"
+import { NotFound, NotUsable, type PageError, PageGone } from "./PageError.ts"
+
+export { Id, Page, Screenshot } from "./internal/page/pageTypes.ts"
+export type { Tab } from "./internal/page/pageTypes.ts"
+
+const onPage = <A, E, R>(f: (page: Tab) => Effect.Effect<A, E, R>) => Effect.flatMap(Page, f)
+const following = <A, E>(f: (page: Tab) => Stream.Stream<A, E>) => Stream.unwrap(Effect.map(Page, f))
+const perform = (act: Request) => onPage((page) => page.perform(act))
+
+// Waiting
+
+/** How long input waits for its target. 10 seconds, unless changed with `Effect.provideService`. */
+export const Patience = /*#__PURE__*/ Context.Reference<Duration.Input>("effect-browser/Page/Patience", {
+  defaultValue: () => "10 seconds"
+})
+/**
+ * Waits until the page has loaded, and then until nothing new has shown for half a second: 5 seconds at most, or one and a
+ * half where text only changes in place, as a clock or a price does.
+ */
+export const settled: Effect.Effect<void, PageError, Page> = /*#__PURE__*/ onPage((page) => page.settled)
+/**
+ * Waits until the picture hasn't changed for half a second, as for a game on a canvas. A page with a clock or a video is
+ * never still, so bound it with `Effect.timeout`.
+ */
+export const still: Effect.Effect<void, PageError, Page> = /*#__PURE__*/ onPage((page) => page.still)
+/** What `goto`, `back` and `reload` wait for once the new page has begun. `settled`, unless changed. */
+export const Ready = /*#__PURE__*/ Context.Reference<Effect.Effect<void, PageError, Page>>(
+  "effect-browser/Page/Ready",
+  {
+    defaultValue: () => settled
+  }
+)
+const ready = /*#__PURE__*/ Effect.flatten(Ready)
+
+/** Waits for one element, as input does. */
+const located = Effect.fnUntraced(function*(target: Target, tried: string) {
+  const page = yield* Page
+  const patience = Duration.toMillis(yield* Patience)
+  const [, node] = yield* one(page, target, patience).pipe(
+    Effect.mapError((reason) => reason._tag === "PageError" ? reason : couldnt(`${tried} it`)(reason))
+  )
+  return node
+})
+const waitUntil = Effect.fnUntraced(
+  function*<A>(locator: Locator, what: string, pick: (found: ReadonlyArray<Node>) => A | undefined) {
+    const page = yield* Page
+    let latest = Option.none<Outline>()
+    const words = Effect.suspend(() => {
+      const near = Option.match(latest, {
+        onNone: () => [],
+        onSome: (outline) => closest(outline, locator.description)
+      })
+      const where = Option.match(latest, {
+        onNone: () => "a page that hasn't shown yet",
+        onSome: ({ url }) => withoutSecrets(url)
+      })
+      const nearest = Array.isReadonlyArrayNonEmpty(near) ? ` Nearest: ${Array.join(near, ", ")}.` : ""
+      return Effect.logWarning(`Still waiting for ${what}, on ${where}.${nearest}`)
+    })
+    // It says so once, and goes on waiting.
+    yield* Effect.forkScoped(Effect.delay(words, yield* Patience))
+    return yield* page.outlines.pipe(
+      Stream.map((outline) => {
+        latest = Option.some(outline)
+        return pick(locator.all(outline.root))
+      }),
+      Stream.filter(Predicate.isNotUndefined),
+      next
+    )
+  },
+  Effect.scoped
+)
+
+// Going places
+
+/** Loads an address, and waits until it is ready. */
+export const goto = /*#__PURE__*/ Effect.fn("effect-browser/Page/goto")((url: string) =>
+  Effect.andThen(perform({ _tag: "Goto", to: url }), ready)
+)
+/** Goes back to the previous page, and waits until it is ready. */
+export const back: Effect.Effect<void, PageError, Page> = /*#__PURE__*/ Effect.withSpan(
+  /*#__PURE__*/ Effect.andThen(/*#__PURE__*/ perform({ _tag: "Back" }), ready),
+  "effect-browser/Page/back"
+)
+/** Loads the page again, and waits until it is ready. */
+export const reload: Effect.Effect<void, PageError, Page> = /*#__PURE__*/ Effect.withSpan(
+  /*#__PURE__*/ Effect.andThen(/*#__PURE__*/ perform({ _tag: "Reload" }), ready),
+  "effect-browser/Page/reload"
+)
+/** Closes the tab. */
+export const close: Effect.Effect<void, PageError, Page> = /*#__PURE__*/ onPage((page) => page.close)
+/** Gives the page this many CSS pixels to show itself in. */
+export const resize = /*#__PURE__*/ Effect.fn("effect-browser/Page/resize")(
+  function*({ height, width }: { readonly width: number; readonly height: number }) {
+    yield* send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false })
+  }
+)
+
+// Input. Each waits up to `Patience` for its target to be there and able to take it, and scrolls it into view. A locator
+// has to mean one element: if several match, nothing is done and the error lists them.
+
+/** Clicks. `count: 2` double-clicks. */
+export const click = /*#__PURE__*/ Effect.fn("effect-browser/Page/click")((
+  on: Target,
+  { button = "left", count = 1 }: {
+    readonly button?: "left" | "right" | "middle" | undefined
+    readonly count?: number | undefined
+  } = {}
+) => perform({ _tag: "Click", on, button, count }))
+/** Moves the pointer over the target. */
+export const hover = /*#__PURE__*/ Effect.fn("effect-browser/Page/hover")((on: Target) =>
+  perform({ _tag: "Hover", on })
+)
+/** Drags from one place to another. */
+export const drag = /*#__PURE__*/ Effect.fn("effect-browser/Page/drag")((from: Target, to: Target) =>
+  perform({ _tag: "Drag", on: from, to })
+)
+/** Types the text into a field in place of what it holds. */
+export const fill = /*#__PURE__*/ Effect.fn("effect-browser/Page/fill")(
+  (field: Target, text: string | Redacted.Redacted) => perform({ _tag: "Fill", on: field, text })
+)
+/** Types the text where the cursor is. */
+export const type = /*#__PURE__*/ Effect.fn("effect-browser/Page/type")((text: string | Redacted.Redacted) =>
+  perform({ _tag: "Type", text })
+)
+/** Presses a key or a chord, such as `"Enter"`, `"ArrowLeft"` or `"Control+A"`. */
+export const press = /*#__PURE__*/ Effect.fn("effect-browser/Page/press")((keys: string) =>
+  perform({ _tag: "Press", keys })
+)
+/** Keeps a key or a chord down while the effect runs: `Page.click(row).pipe(Page.holding("Shift"))`. */
+export const holding: {
+  (keys: string): <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | PageError, R | Page>
+  <A, E, R>(effect: Effect.Effect<A, E, R>, keys: string): Effect.Effect<A, E | PageError, R | Page>
+} = /*#__PURE__*/ dual(
+  2,
+  /*#__PURE__*/ Effect.fn("effect-browser/Page/holding")(
+    function*<A, E, R>(effect: Effect.Effect<A, E, R>, keys: string) {
+      const held = yield* Held
+      const all = yield* Effect.mapError(chord(keys), couldnt(`hold ${keys}`))
+      return yield* Effect.provideService(effect, Held, [...held, ...all]).pipe(
+        hold((event) => send("Input.dispatchKeyEvent", event), all, held)
+      )
+    }
+  )
+)
+/** Scrolls by CSS pixels: the page, or what scrolls under `over`. */
+export const scroll = /*#__PURE__*/ Effect.fn("effect-browser/Page/scroll")((
+  { over, x = 0, y = 0 }: {
+    readonly x?: number | undefined
+    readonly y?: number | undefined
+    readonly over?: Target | undefined
+  }
+) => perform({ _tag: "Scroll", by: { x, y }, over }))
+/** Chooses options of a list by their labels. */
+export const select = /*#__PURE__*/ Effect.fn("effect-browser/Page/select")(
+  (field: Target, ...options: ReadonlyArray<string>) => perform({ _tag: "Select", on: field, options })
+)
+/** Whether a box is ticked, and nothing where it is no box: Effect's `HtmlLocator.checked` says `false` of any input. */
+const ticked = ({ attrs, props }: Node): boolean | undefined =>
+  props.checked ?? (attrs["aria-checked"] === undefined ? undefined : attrs["aria-checked"] === "true")
+/** Ticks a checkbox, a radio button or a switch, or clears it with `false`. Does nothing where it is so already. */
+export const check = /*#__PURE__*/ Effect.fn("effect-browser/Page/check")(function*(field: Target, on = true) {
+  const node = yield* located(field, "find")
+  const now = ticked(node)
+  if (now === undefined) {
+    return yield* couldnt("tick it")(new NotUsable({ target: describe(node), because: "wrong kind" }))
+  }
+  if (now !== on) yield* click(node)
+})
+
+// Reading
+
+/**
+ * What the whole page shows now, as a tree whose controls carry refs. `Outline.format` puts it in words for a model. A
+ * password reads `••••`, and so does what was typed as a `Redacted`. Of an iframe from another site only the place is known.
+ */
+export const outline: Effect.Effect<Outline, PageError, Page> = /*#__PURE__*/ onPage((page) => next(page.outlines))
+/** The text the page shows. */
+export const text: Effect.Effect<string, PageError, Page> = /*#__PURE__*/ Effect.map(outline, textIn)
+/** The text one element shows, or what a field holds. Waits for it as input does. */
+export const textOf = /*#__PURE__*/ Effect.fn("effect-browser/Page/textOf")(function*(target: Target) {
+  const node = yield* located(target, "read")
+  return tidy(HtmlLocator.value(node) ?? Locators.textOf(node))
+})
+/** Every element that matches now. None is an empty array, not a failure. */
+export const find = /*#__PURE__*/ Effect.fn("effect-browser/Page/find")((locator: Locator) =>
+  Effect.map(outline, ({ root }) => locator.all(root))
+)
+/**
+ * Waits until an element matches and shows, for as long as it takes, and returns it. Bound it with `Effect.timeout`. After
+ * `Patience` it logs once what it is waiting for, and what on the page comes nearest.
+ */
+export const waitFor = /*#__PURE__*/ Effect.fn("effect-browser/Page/waitFor")((locator: Locator) =>
+  waitUntil(locator, locator.description, ([node]) => node)
+)
+/** Waits until no element matches, as for a "Loading…" to go. */
+export const waitForGone = /*#__PURE__*/ Effect.fn("effect-browser/Page/waitForGone")(function*(locator: Locator) {
+  yield* waitUntil(locator, `${locator.description} to go`, (found) => found.length === 0 ? true : undefined)
+})
+/**
+ * Runs a function in the page, and checks what it returns with a schema. The function is sent as source, so it sees only
+ * its own arguments and the page's globals.
+ */
+export const evaluate = /*#__PURE__*/ Effect.fn("effect-browser/Page/evaluate")(
+  function*<S extends Schema.Constraint, Args extends ReadonlyArray<Schema.Json>>(
+    result: S,
+    run: (...args: Args) => unknown,
+    ...args: Args
+  ): Effect.fn.Return<S["Type"], PageError | Schema.SchemaError, Page | S["DecodingServices"]> {
+    const page = yield* Page
+    return yield* Schema.decodeUnknownEffect(result)(yield* page.evaluate(call(run, ...args)))
+  }
+)
+/** The page's address. */
+export const url: Effect.Effect<string, PageError, Page> = /*#__PURE__*/ Effect.catchTag(
+  /*#__PURE__*/ evaluate(Schema.String, () => location.href),
+  "SchemaError",
+  Effect.die
+)
+/** The page's title. */
+export const title: Effect.Effect<string, PageError, Page> = /*#__PURE__*/ Effect.catchTag(
+  /*#__PURE__*/ evaluate(Schema.String, () => document.title),
+  "SchemaError",
+  Effect.die
+)
+/**
+ * What a read gives now, and again each time that changes: `Page.follow(Page.textOf(price))`. It reads again when the page
+ * changes, and a slow reader skips to the newest.
+ */
+export const follow = <A, E, R>(read: Effect.Effect<A, E, R>): Stream.Stream<A, E | PageError, R | Page> =>
+  following((page) => page.outlines).pipe(Stream.mapEffect(() => read), Stream.changes)
+
+// Seeing
+
+/** A picture of the viewport now. */
+export const screenshot: Effect.Effect<Screenshot, PageError, Page> = /*#__PURE__*/ onPage((page) =>
+  page.screenshot(undefined, 1)
+)
+/** A picture of one element, or of one part of the viewport. */
+export const screenshotOf = /*#__PURE__*/ Effect.fn("effect-browser/Page/screenshotOf")(function*(part: Target | Box) {
+  const page = yield* Page
+  const isBox = !Predicate.isString(part) && "width" in part
+  return yield* page.screenshot(isBox ? part : (yield* located(part, "picture")).box, 1)
+})
+/**
+ * The page live: a picture at once, and one each time it paints. A slow reader skips to the newest, unless `Stream.buffer`
+ * keeps the rest for it.
+ */
+export const screencast: Stream.Stream<Screenshot, PageError, Page> = /*#__PURE__*/ following((page) => page.screencast)
+/** What visibly changes from now on, element by element, with the act it followed. */
+export const changes: Stream.Stream<Change, PageError, Page> = /*#__PURE__*/ following((page) => page.changes)
+/** Navigations, new tabs, dialogs, requests, acts and page errors from now on, on the clock that stamps screenshots. */
+export const events: Stream.Stream<PageEvent, never, Page> = /*#__PURE__*/ following((page) => page.events)
+
+// Which page. Each of these is a layer: provide it to an effect, and the effect works on that page.
+
+/** A new tab, each time it is provided. It is closed when the effect ends. */
+export const layer: Layer.Layer<Page, PageError, Browser> = /*#__PURE__*/ Layer.fresh(
+  /*#__PURE__*/ Layer.effect(Page, /*#__PURE__*/ Effect.flatMap(Browser, (browser) => browser.newPage))
+)
+/**
+ * The tab that `open` opens, such as a click on a link, once it is ready. Each time it is provided, `open` runs first, and
+ * the tab is closed when the effect ends.
+ */
+export const layerOpenedBy = <A, E, R>(
+  open: Effect.Effect<A, E, R>
+): Layer.Layer<Page, E | PageError, R | Page | Browser> =>
+  Layer.fresh(Layer.effect(
+    Page,
+    Effect.gen(function*() {
+      const browser = yield* Browser
+      const { id } = yield* Page
+      const opened = yield* Effect.forkScoped(next(Stream.filter(browser.opened, ({ opener }) => opener === id)), {
+        startImmediately: true
+      })
+      yield* open
+      const page = yield* Effect.timeoutOrElse(Fiber.join(opened), {
+        duration: yield* Patience,
+        orElse: () => couldnt("follow it to a new tab")(new NotFound({ target: "a new tab", closest: [] }))
+      })
+      yield* Effect.addFinalizer(() => Effect.ignore(page.close))
+      yield* Effect.provideService(ready, Page, page)
+      return page
+    })
+  ))
+/** The open tab with this id. It stays open. */
+export const layerId = (id: Id): Layer.Layer<Page, PageError, Browser> =>
+  Layer.fresh(Layer.effect(
+    Page,
+    Effect.gen(function*() {
+      const { pages } = yield* Browser
+      return yield* Option.match(Array.findFirst(yield* pages, (page) => page.id === id), {
+        onNone: () => couldnt(`go on in the tab ${id}`)(new PageGone({ because: "closed" })),
+        onSome: Effect.succeed
+      })
+    })
+  ))
+
+// Chrome's own protocol
+
+/** Runs a function in every document this tab loads from now on, before the document's own scripts. */
+export const addInitScript = /*#__PURE__*/ Effect.fn("effect-browser/Page/addInitScript")(
+  <Args extends ReadonlyArray<Schema.Json>>(run: (...args: Args) => unknown, ...args: Args) =>
+    onPage((page) => page.addInitScript(call(run, ...args)))
+)
+/** Sends a command of Chrome's protocol to this tab. Guards don't see it, and it doesn't wait its turn. */
+export const send: Send<PageError, Page> = (method, ...params) => onPage((page) => page.send(method, ...params))
+/** Events of Chrome's protocol from this tab. */
+export const on: Follow<PageError, Page> = <K extends keyof Events>(event: K) => following((page) => page.on(event))

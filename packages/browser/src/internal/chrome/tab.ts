@@ -1,0 +1,118 @@
+/** One tab of a running Chrome, as a `Page`. */
+import type { Protocol } from "devtools-protocol"
+import * as DateTime from "effect/DateTime"
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as PubSub from "effect/PubSub"
+import type * as Scope from "effect/Scope"
+import * as Stream from "effect/Stream"
+import { Patience } from "../../Page.ts"
+import type { Reason } from "../../PageError.ts"
+import type { Target } from "../page/actTypes.ts"
+import * as Changes from "../page/changes.ts"
+import { couldnt } from "../page/couldnt.ts"
+import { isLocator, isPoint, one } from "../page/find.ts"
+import type { Outline } from "../page/outlineTypes.ts"
+import { type Dialog, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
+import * as Performing from "../page/performing.ts"
+import * as Tree from "../page/tree.ts"
+import { trusted } from "../page/trusted.ts"
+import { type Gate, makeTurns } from "../page/turns.ts"
+import type { Session } from "./cdp.ts"
+import * as Document from "./document.ts"
+import * as Events from "./events.ts"
+import * as Input from "./input.ts"
+import * as Pictures from "./pictures.ts"
+import * as Waiting from "./waiting.ts"
+
+/** What Chrome says of a new tab, and what it shares with the others. */
+export interface Options {
+  readonly session: Session
+  readonly browser: Session
+  readonly info: Protocol.Target.TargetInfo
+  readonly isHeld: boolean
+  readonly gate: Gate
+  readonly answer: (dialog: Dialog) => Effect.Effect<boolean | string>
+}
+export interface Open {
+  readonly page: Tab
+  /** What sets the tab up has done so. */
+  readonly start: Effect.Effect<void>
+  readonly tell: Performing.Tell
+}
+
+export const make: (options: Options) => Effect.Effect<Open, never, Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
+  function*({ answer, browser, gate, info, isHeld, session }) {
+    const { openerId, targetId } = info
+    const id = Id.make(targetId)
+    const events = yield* PubSub.unbounded<PageEvent>()
+    const tell: Performing.Tell = (event) =>
+      Effect.flatMap(DateTime.now, (at) => PubSub.publish(events, event({ at, page: id })))
+    yield* Events.follow(session, targetId, tell, answer)
+    // A tab that another one covers draws nothing and hardly takes input, unless it seems to be in front.
+    yield* session.tell("Emulation.setFocusEmulationEnabled", { enabled: true })
+    const document = yield* Document.follow(session, targetId)
+    const { addInitScript, running, send, start } = Waiting.make(session, info, isHeld)
+    const pictures = yield* Pictures.make(session, running)
+    const turns = makeTurns(gate)
+    let lastAct: Changes.Done | undefined
+
+    /** An element of the page, or all of the page where there is none such. */
+    const elementOf = (ref: string | undefined, { root, url }: Outline) => {
+      const path = ref === undefined ? Option.none() : Tree.pathTo(root, Tree.refOf(ref))
+      return Tree.elementAt(Option.getOrElse(path, (): Tree.Path => [root]), url)
+    }
+    const aim = Effect.fnUntraced(function*(target: Target | "cursor") {
+      // What the page names now is in every later outline, unless it has gone.
+      if (target === "cursor") return elementOf(yield* document.focused, yield* document.read)
+      if (isPoint(target)) return elementOf(yield* document.at(target), yield* document.read)
+      // An element has to be there now. Only a locator can wait for one that is still to come.
+      const outlines = isLocator(target) ? document.seen : Stream.fromEffect(document.read)
+      const patience = Duration.toMillis(yield* Patience)
+      const [outline, { ref }] = yield* one({ outlines, settled: document.settled }, target, patience)
+      return elementOf(ref, outline)
+    })
+
+    const reading = <A, E extends Reason>(tried: string, effect: Effect.Effect<A, E>) =>
+      running.pipe(Effect.andThen(turns.acted), Effect.andThen(effect), Effect.mapError(couldnt(tried)))
+    const page: Tab = {
+      id,
+      opener: openerId === undefined ? undefined : Id.make(openerId),
+      hold: gate.hold,
+      perform: Performing.make({
+        aim,
+        tell,
+        turns,
+        page: () => page,
+        ready: running,
+        url: Effect.map(document.run("location.href"), trusted<string>),
+        carryOut: Input.make(session, document, tell, () => page),
+        did: (done) => {
+          lastAct = done
+        }
+      }),
+      outlines: Stream.unwrap(Effect.as(reading("read the page", Effect.void), document.seen)).pipe(
+        Stream.mapError((reason) => reason._tag === "PageError" ? reason : couldnt("read the page")(reason))
+      ),
+      settled: reading("wait until the page has settled", document.settled),
+      still: reading("wait until the picture is still", pictures.still),
+      evaluate: (expression) => reading("run a function in the page", document.run(expression)),
+      screenshot: (part, scale) => Effect.mapError(pictures.screenshot(part, scale), couldnt("take a screenshot")),
+      screencast: Stream.mapError(pictures.screencast, couldnt("follow the picture")),
+      changes: Stream.mapError(Changes.follow(document.seen, () => lastAct), couldnt("follow the changes")),
+      events: Stream.fromPubSub(events),
+      // One that is closed while it waits would leave its opener waiting for ever.
+      close: running.pipe(
+        Effect.andThen(browser.send("Target.closeTarget", { targetId })),
+        Effect.andThen(Effect.flip(session.ended)),
+        Effect.mapError(couldnt("close the tab")),
+        Effect.asVoid
+      ),
+      addInitScript: (source) => Effect.mapError(addInitScript(source), couldnt("add an init script")),
+      send: (method, ...params) => Effect.mapError(send(method, ...params), couldnt(`send ${method}`)),
+      on: (event) => Stream.mapError(session.on(event), couldnt(`follow ${event}`))
+    }
+    return { page, start, tell }
+  }
+)

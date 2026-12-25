@@ -1,0 +1,134 @@
+{
+  // The compiler options and the Effect language service's severity map, shared by every project of the workspace.
+  // `effect-tsgo patch` (the root `prepare` script) patches tsc so these diagnostics run inside the type check.
+  "$schema": "./node_modules/@effect/tsgo/schema.json",
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": [],
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedSideEffectImports": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "noErrorTruncation": true,
+    "noEmit": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "namespaceImportPackages": ["effect"],
+        "includeSuggestionsInTsc": false,
+        "ignoreEffectWarningsInTscExitCode": false,
+        "ignoreEffectErrorsInTscExitCode": false,
+        // tsgo's defaults (13 errors, 20 warnings; a warning fails the check), with 30 rules raised to error.
+        "diagnosticSeverity": {
+          // The owner's ruling: unstable modules may be used.
+          "unstableApiUsage": "off",
+          // Experimental is Later: an experimental import needs an allow entry with its reason (overrides below).
+          "experimentalApiUsage": "error",
+          "schemaClassMissingBrand": "error",
+          "anyUnknownInErrorContext": "error",
+          "unsafeEffectTypeAssertion": "error",
+          "extendsNativeError": "error",
+          "effectTryWithoutCatch": "error",
+          "instanceOfSchema": "error",
+          "newPromise": "error",
+          "asyncFunction": "error",
+          "nodeBuiltinImport": "error",
+          "processEnv": "error",
+          "processEnvInEffect": "error",
+          "globalDate": "error",
+          "globalDateInEffect": "error",
+          "globalRandom": "error",
+          "globalRandomInEffect": "error",
+          "globalTimers": "error",
+          "globalTimersInEffect": "error",
+          "globalConsole": "error",
+          "globalConsoleInEffect": "error",
+          "globalFetch": "error",
+          "globalFetchInEffect": "error",
+          "cryptoRandomUUID": "error",
+          "cryptoRandomUUIDInEffect": "error",
+          "missingConcurrencyOption": "error",
+          "preferSchemaTaggedError": "error",
+          "strictEffectProvide": "error",
+          "effectFnOpportunity": "error",
+          "globalJson": "error",
+          "floatingEffectInVitest": "error"
+        },
+        "overrides": [
+          {
+            // Locators are Effect's own, so one vocabulary finds an element in a browser and in an Effect UI test. Effect
+            // marks all of effect/ui experimental: a minor release may change them, so the peer range names one minor.
+            "include": ["**/packages/*/src/**/*.ts"],
+            "options": { "allowedExperimentalApis": ["effect/ui"] }
+          },
+          {
+            // Tests and checks are not the library: they provide layers, time things and print.
+            "include": ["**/test/**/*.ts", "**/checks/**/*.ts", "**/vitest.config.ts"],
+            "options": {
+              "allowedExperimentalApis": ["effect/ui"],
+              "diagnosticSeverity": {
+                "nodeBuiltinImport": "off",
+                "processEnv": "off",
+                "globalConsole": "off",
+                "globalDate": "off",
+                "globalTimers": "off",
+                "globalRandom": "off",
+                "globalFetch": "off",
+                "globalJson": "off",
+                "asyncFunction": "off",
+                "newPromise": "off",
+                "cryptoRandomUUID": "off",
+                "effectFnOpportunity": "off",
+                "strictEffectProvide": "off"
+              }
+            }
+          },
+          {
+            // A check says what is wrong with anything that fails, and runs each program under a browser of its own.
+            "include": ["**/checks/**/*.ts"],
+            "options": {
+              "diagnosticSeverity": {
+                "anyUnknownInErrorContext": "off",
+                "globalConsoleInEffect": "off",
+                "multipleEffectProvide": "off"
+              }
+            }
+          },
+          {
+            // Our script in the page is sent there as source, so it has the page's own APIs and no Effect.
+            "include": [
+              "**/packages/browser/src/internal/document/parts.ts",
+              "**/packages/browser/src/internal/document/mirror.ts",
+              "**/packages/browser/src/internal/document/reach.ts",
+              "**/packages/browser/src/internal/document/install.ts",
+              "**/packages/browser/src/internal/document/pretend.ts"
+            ],
+            "options": {
+              "diagnosticSeverity": {
+                "asyncFunction": "off",
+                "newPromise": "off",
+                "globalTimers": "off",
+                "globalJson": "off"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

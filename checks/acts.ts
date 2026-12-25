@@ -1,0 +1,771 @@
+/** Input of every kind, guards around it, two tabs at once, and what a page tells of itself. */
+import { Cause, Clock, Deferred, Effect, Exit, Fiber, Option, Redacted, Schema, Stream } from "effect"
+import { Act, Browser, Change, Locator, Outline, Page, PageEvent, Presentation } from "effect-browser"
+import { HttpServerResponse } from "effect/http"
+import { another, type Check, html, is, pages, runAll } from "./harness.ts"
+import {
+  approved,
+  audited,
+  budget,
+  failedRequests,
+  lastRow,
+  logged,
+  moved,
+  noBanner,
+  orElseHome,
+  payOverdue,
+  readyHere,
+  slowly,
+  steadyTyping,
+  threeItems,
+  total,
+  withoutAdverts
+} from "./programs/swaps.ts"
+
+const start = "https://start.example/"
+const on =
+  (title: string, body: string, more: Record<string, HttpServerResponse.HttpServerResponse> = {}) =>
+  <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    Effect.andThen(Page.goto(start), program).pipe(pages({ "start.example/": html(title, body), ...more }))
+const evaluate = <A>(run: () => A) => Page.evaluate(Schema.Any, run) as Effect.Effect<Awaited<A>, unknown, Page.Page>
+
+const checks: Record<string, Check> = {
+  "keys held, chords, two clicks": Effect.gen(function*() {
+    yield* Page.click(Locator.text("Row")).pipe(Page.holding("Shift"))
+    yield* Page.click(Locator.text("Row")).pipe(Page.holding("Alt+Shift"))
+    yield* Page.click(Locator.text("Row"), { count: 2 })
+    yield* Page.click(Locator.text("Row"), { button: "right" })
+    yield* Page.click(Locator.label("Text"))
+    yield* Page.type("ab")
+    yield* Page.press("c").pipe(Page.holding("Shift"))
+    yield* Page.press("Control+A")
+    yield* Page.press("Control+C")
+    yield* Page.press("ArrowRight")
+    yield* Page.press("Control+V")
+    yield* Page.press("+")
+    yield* Page.press("Backspace")
+    return is([yield* evaluate(() => (globalThis as any).log), yield* Page.textOf(Locator.label("Text"))], [[
+      "click shift",
+      "click alt shift",
+      "click",
+      "click",
+      "dblclick",
+      "contextmenu"
+    ], "abCabC"])
+  }).pipe(on(
+    "Keys",
+    `<div id="row">Row</div><label>Text <input></label><script>log = []
+    for (const t of ["click", "dblclick", "contextmenu"]) row.addEventListener(t, (e) => { e.preventDefault(); log.push(t + (e.altKey ? " alt" : "") + (e.shiftKey ? " shift" : "")) })</script>`
+  )),
+  "a page that never ends loading": Effect.gen(function*() {
+    yield* Page.goto(start)
+    const [took] = yield* Effect.timed(Page.click(Locator.text("Count")))
+    const title = yield* Page.title
+    yield* Page.click(Locator.text("Next"))
+    return is([title, Number.parseInt(String(took)) < 1e9, yield* Page.title], ["1", true, "Next"])
+  }).pipe(
+    Browser.onRequest("*/never.png", Effect.never),
+    pages({
+      "start.example/": html(
+        "0",
+        `<img src="/never.png"><button onclick="document.title++">Count</button><a href="/next">Next</a>`
+      ),
+      "start.example/next": html("Next", "")
+    })
+  ),
+  "typing where no field has the cursor": Effect.gen(function*() {
+    yield* Page.type("Héllo\n")
+    yield* Page.click(Locator.label("Card"))
+    yield* Page.type("42")
+    return is([yield* Page.title, yield* Page.textOf(Locator.label("Card"))], ["HélloEnter", "42"])
+  }).pipe(
+    on(
+      "",
+      `<label>Card <input></label><script>onkeydown = (e) => { if (e.target === document.body) document.title += e.key }</script>`
+    )
+  ),
+  "a point on nothing in particular": Effect.gen(function*() {
+    const [empty, word] = yield* Effect.all([
+      Effect.flip(Page.click({ x: 600, y: 600 }).pipe(Act.guard((act) => Act.refuse(Act.format(act))))),
+      Effect.flip(Page.click({ x: 15, y: 15 }).pipe(Act.guard((act) => Act.refuse(Act.format(act)))))
+    ], { concurrency: 1 })
+    return is([empty.message, word.message], [
+      `Couldn't click the page: click the page`,
+      `Couldn't click "One": click "One"`
+    ])
+  }).pipe(on("Points", `<p style="margin:0">One</p><p>Two</p>`)),
+  "drag and drop": Effect.gen(function*() {
+    yield* Page.drag(Locator.text("One"), Locator.text("Three"))
+    const items = yield* evaluate(() => Array.from(document.querySelectorAll("li"), (li) => li.textContent))
+    const knob = (yield* Page.find(Locator.testId("knob")))[0]!.box
+    yield* Page.drag(Locator.testId("knob"), { x: knob.x + 150, y: knob.y + 5 })
+    const moved = yield* evaluate(() => document.querySelector<HTMLElement>("[data-testid=knob]")!.style.left)
+    return is([items, Math.abs(Number.parseInt(moved) - 145) < 12], [["Two", "Three", "One"], true])
+  }).pipe(on(
+    "Drag",
+    `<ul><li draggable="true">One</li><li draggable="true">Two</li><li draggable="true">Three</li></ul>
+    <div style="position:relative;height:20px"><div data-testid="knob" style="position:absolute;left:0;width:10px;height:10px;background:red"></div></div><script>
+    let held; for (const li of document.querySelectorAll("li")) { li.ondragstart = (e) => { held = li; e.dataTransfer.setData("text/plain", li.textContent) }
+      li.ondragover = (e) => e.preventDefault(); li.ondrop = (e) => { e.preventDefault(); if (e.dataTransfer.getData("text/plain") === "One") li.after(held) } }
+    const knob = document.querySelector("[data-testid=knob]"); let from
+    knob.onmousedown = (e) => { from = e.clientX }; onmousemove = (e) => { if (from !== undefined) knob.style.left = e.clientX - from + "px" }; onmouseup = () => { from = undefined }</script>`
+  )),
+  "a move on a canvas": Effect.gen(function*() {
+    const from = yield* Clock.currentTimeMillis
+    const shot = yield* moved
+    const took = (yield* Clock.currentTimeMillis) - from
+    return is([yield* evaluate(() => (globalThis as any).done), took > 1200 && took < 4000, shot.data[0]], [
+      true,
+      true,
+      0xff
+    ])
+  }).pipe(
+    on(
+      "Canvas",
+      `<canvas id="c" width="400" height="300"></canvas><script>const g = c.getContext("2d"); done = false
+    onkeydown = () => { const t0 = performance.now(); const draw = () => { const t = (performance.now() - t0) / 1000; g.clearRect(0, 0, 400, 300); g.fillRect(Math.min(t, 1) * 300, 100, 50, 50); if (t < 1) requestAnimationFrame(draw); else done = true }; draw() }</script>`
+    )
+  ),
+  "guards around acts": Effect.gen(function*() {
+    const click = Page.click(Locator.text("Go"))
+    const count = evaluate(() => Number(document.title))
+    const pictures: Array<number> = []
+    const asked: Array<string> = []
+    const third = yield* Effect.flip(Effect.repeat(click, { times: 5 }).pipe(budget(2)))
+    const two = yield* count
+    yield* click.pipe(
+      logged,
+      audited((jpeg) => Effect.sync(() => pictures.push(jpeg.length))),
+      approved((question) =>
+        Effect.sync(() => {
+          asked.push(question)
+          return true
+        })
+      )
+    )
+    const no = yield* Effect.flip(click.pipe(approved(() => Effect.succeed(false))))
+    const [took] = yield* Effect.timed(click.pipe(slowly))
+    return is([
+      third.reason._tag,
+      two,
+      pictures.length,
+      asked,
+      no.reason._tag,
+      Number.parseInt(String(took)) > 1e9,
+      yield* count
+    ], ["Refused", 2, 1, [`click "Go"`], "Refused", true, 4])
+  }).pipe(on("0", `<button onclick="document.title = +document.title + 1">Go</button>`)),
+  "a guard that acts itself": Effect.gen(function*() {
+    yield* Page.click(Locator.text("Go")).pipe(Act.guard(() => Page.click(Locator.text("First"))))
+    return is(yield* Page.title, "firstgo")
+  }).pipe(
+    on(
+      "Guard",
+      `<button onclick="document.title = 'first'">First</button><button onclick="document.title += 'go'">Go</button>`
+    )
+  ),
+  "reading by locators": Effect.gen(function*() {
+    const items = yield* threeItems
+    const [last] = yield* Page.find(lastRow)
+    yield* payOverdue
+    const paid = yield* Page.title
+    const less = yield* Page.text.pipe(withoutAdverts)
+    const sum = yield* total("sum")
+    yield* noBanner
+    const banner = yield* Page.find(Locator.role("button", { name: "Accept all" }))
+    const all = yield* Page.text
+    return is([
+      items.length,
+      last && Outline.text({ url: "", title: "", root: last }),
+      paid,
+      /Buy socks/.test(less),
+      /Buy socks/.test(all),
+      sum,
+      banner.length
+    ], [3, "Bill 2\toverdue Pay", "paid 2", false, true, 12.5, 0])
+  }).pipe(
+    on(
+      "Read",
+      `<ul></ul><table><tr><td>Bill 1</td><td>paid <button onclick="document.title='paid 1'">Pay</button></td></tr><tr><td>Bill 2</td><td>overdue <button onclick="document.title='paid 2'">Pay</button></td></tr></table>
+    <aside>Buy socks</aside><b id="sum">12.5</b><button onclick="this.remove()">Accept all</button><script>let n = 0; const t = setInterval(() => { document.querySelector("ul").innerHTML += "<li>item</li>"; if (++n === 3) clearInterval(t) }, 150)</script>`
+    )
+  ),
+  "or else home": Effect.gen(function*() {
+    yield* orElseHome.pipe(Effect.provideService(Page.Patience, "300 millis"))
+    return is(yield* Page.title, "Account")
+  }).pipe(on("Nothing", "no links", { "shop.example/account": html("Account", "") })),
+  "fields of every kind": Effect.gen(function*() {
+    yield* Page.fill(Locator.label("Name"), "Zoë 👩‍🚀 李")
+    yield* Page.fill(Locator.label("Day"), "2026-05-03")
+    yield* Page.fill(Locator.label("Count"), "42")
+    yield* Page.fill(Locator.label("Volume"), "70")
+    yield* Page.fill(Locator.label("Notes"), "one\ntwo")
+    yield* Page.fill(Locator.label("Editor"), "new text")
+    yield* Page.fill(Locator.label("Secret"), Redacted.make("hunter2"))
+    yield* Page.fill(Locator.role("textbox", { name: "Pin" }), "1234")
+    yield* Page.fill(Locator.label("Old"), "")
+    yield* Page.select(Locator.label("Country"), "Norway")
+    yield* Page.select(Locator.label("Fruit"), "Fig", "Pear")
+    yield* Page.check(Locator.label("Agree"))
+    yield* Page.check(Locator.label("Agree"))
+    yield* Page.check(Locator.label("News"), false)
+    yield* Page.check(Locator.label("Blue"))
+    const values = yield* evaluate(() =>
+      Array.from(
+        document.querySelectorAll<HTMLInputElement>("input, textarea, select, [contenteditable]"),
+        (e) =>
+          e.matches("[multiple]")
+            ? Array.from((e as never as HTMLSelectElement).selectedOptions, (o) => o.text).join()
+            : /checkbox|radio/.test(e.type)
+            ? e.checked
+            : e.value ?? e.innerText
+      )
+    )
+    const heard = yield* evaluate(() => (globalThis as any).heard)
+    const outline = Outline.format(yield* Page.outline)
+    if (
+      !/textbox "Day" = "2026-05-03"/.test(outline) || !/textbox "Pin" = "••••"/.test(outline) ||
+      !/textbox "Editor" = "new text"/.test(outline)
+    ) return outline
+    return is([values, heard, /hunter2|1234/.test(outline), /"Secret" = "••••"/.test(outline)], [
+      [
+        "Zoë 👩‍🚀 李",
+        "2026-05-03",
+        "42",
+        "70",
+        "one\ntwo",
+        "new text",
+        "hunter2",
+        "1234",
+        "",
+        "Norway",
+        "Fig,Pear",
+        true,
+        false,
+        false,
+        true
+      ],
+      ["day", "volume", "country", "fruit"],
+      false,
+      true
+    ])
+  }).pipe(
+    on(
+      "Form",
+      `<form><label>Name <input></label><label>Day <input type="date" name="day"></label><label>Count <input type="number" value="7"></label><label>Volume <input type="range" name="volume"></label>
+    <label>Notes <textarea>old</textarea></label><div contenteditable aria-label="Editor">old <b>bold</b></div><label>Secret <input></label><label>Pin <input type="password"></label><label>Old <input value="something"></label>
+    <label>Country <select name="country"><option>Sweden</option><option>Norway</option></select></label><label>Fruit <select multiple name="fruit"><option>Apple</option><option>Fig</option><option>Pear</option></select></label>
+    <label><input type="checkbox"> Agree</label><label><input type="checkbox" checked> News</label><label><input type="radio" name="c"> Red</label><label><input type="radio" name="c"> Blue</label></form>
+    <script>heard = []; onchange = (e) => { if (e.target.name && e.target.name !== "c") heard.push(e.target.name) }</script>`
+    )
+  ),
+  "secrets, written and saved": Effect.gen(function*() {
+    const said: Array<string> = []
+    yield* Effect.gen(function*() {
+      yield* Page.fill(Locator.label("New"), "hunter2")
+      yield* Page.fill(Locator.label("Card"), "4111 1111 1111 1111")
+      yield* Page.fill(Locator.label("Dots"), "swordfish")
+      yield* Page.click(Locator.role("button", { name: "Show" }))
+      yield* Page.click(Locator.label("Saved"))
+      yield* Page.type("tail")
+    }).pipe(Act.guard((act) => Effect.sync(() => void said.push(Act.format(act)))))
+    said.push(Outline.format(yield* Page.outline))
+    const held = yield* evaluate(() => Array.from(document.querySelectorAll("input"), ({ value }) => value))
+    held[3] = held[3]!.replace("tail", "") // it goes where the click put the cursor
+    const leaked = said.join("\n").match(/hunter2|4111|swordfish|opensesame|tail/)
+    return leaked ? said.join("\n") : is(held, ["hunter2", "4111 1111 1111 1111", "swordfish", "opensesame"])
+  }).pipe(
+    on(
+      "Secrets",
+      `<label>New <input type="password"></label><label>Card <input autocomplete="cc-number"></label><label>Dots <input style="-webkit-text-security:disc"></label>
+    <label>Saved <input id="saved" type="password" value="opensesame"></label><button onclick="saved.type = 'text'">Show</button>`
+    )
+  ),
+  "a page that changes while a guard decides": Effect.gen(function*() {
+    const slowly = Act.guard(() => Effect.sleep("600 millis"))
+    const dearer = evaluate(() => {
+      document.querySelector("button")!.textContent = "Pay €1000"
+    })
+    const wrong = yield* Effect.flip(Page.click(Locator.testId("pay")).pipe(Act.guard(() => dearer), slowly))
+    // The price beside it moves, and the row is drawn anew.
+    const drawn = evaluate(() => (globalThis as any).draw())
+    yield* Page.click(Locator.role("button", { name: "Buy" })).pipe(Act.guard(() => drawn), slowly)
+    const { message } = wrong
+    return is([message.replace(/ at https:\/\/start\.example\//g, ""), wrong.reachedPage, yield* Page.title], [
+      `Couldn't click "Pay €10": button "Pay €10" changed while a guard decided, to button "Pay €1000".`,
+      false,
+      "bought"
+    ])
+  }).pipe(
+    on(
+      "Live",
+      `<button data-testid="pay" onclick="document.title = 'paid'">Pay €10</button><table><tbody id="rows"></tbody></table><script>
+    let price = 64000
+    draw = () => { rows.innerHTML = "<tr><td>Coin</td><td>" + (price += 1.5) + "</td><td><button onclick=\\"document.title = 'bought'\\">Buy</button></td></tr>" }
+    draw()</script>`
+    )
+  ),
+  "typing with the cursor on a control": Effect.gen(function*() {
+    const all: Array<string> = []
+    for (const name of ["Delete all", "Agree", "More", "Link"]) {
+      yield* Page.click(Locator.testId(name))
+      yield* evaluate(() => (globalThis as any).log.splice(0))
+      all.push((yield* Effect.flip(Page.type("a b"))).message)
+      yield* Page.type("ab")
+    }
+    return is([all, yield* evaluate(() => (globalThis as any).log)], [[
+      `Couldn't type "a b": button "Delete all" is another kind of element.`,
+      `Couldn't type "a b": checkbox "Agree" is another kind of element.`,
+      `Couldn't type "a b": summary "More" is another kind of element.`,
+      `Couldn't type "a b": link "Link" is another kind of element.`
+    ], ["a", "b"]])
+  }).pipe(
+    on(
+      "Controls",
+      `<button data-testid="Delete all">Delete all</button><label><input type="checkbox" data-testid="Agree"> Agree</label><details><summary data-testid="More">More</summary>x</details>
+    <a href="#x" data-testid="Link">Link</a><script>log = []; onclick = () => log.push("click"); onkeydown = (e) => log.push(e.key)</script>`
+    )
+  ),
+  "why an act can't be": Effect.gen(function*() {
+    const why = (act: Effect.Effect<void, any, Page.Page>) =>
+      act.pipe(Effect.flip, Effect.map((error) => error.message as string))
+    const all = yield* Effect.all([
+      why(Page.click(Locator.text("Off"))),
+      why(Page.click(Locator.text("Same"))),
+      why(Page.click(Locator.text("Under"))),
+      why(Page.fill(Locator.text("Off"), "x")),
+      why(Page.click(Locator.role("button", { name: "Offf" }))),
+      why(Page.select(Locator.label("Country"), "Narnia"))
+    ], { concurrency: 1 }).pipe(Effect.provideService(Page.Patience, "400 millis"))
+    return is(all, [
+      `Couldn't click "Off": button "Off" is disabled.`,
+      `Couldn't click text "Same": several elements match text "Same": link "Same", link "Same".`,
+      `Couldn't click "Under": button "Under" is covered by div "Over all".`,
+      `Couldn't fill "Off" with "x": button "Off" is another kind of element.`,
+      `Couldn't click role "button", name "Offf": nothing matches role "button", name "Offf". The nearest: button "Off", button "Under".`,
+      `Couldn't select "Narnia" in "Country": nothing matches the option "Narnia". The nearest: Sweden, Norway.`
+    ])
+  }).pipe(
+    on(
+      "Why",
+      `<button disabled>Off</button> <a href="#a">Same</a> <a href="#b">Same</a> <label>Country <select><option>Sweden</option><option>Norway</option></select></label>
+    <div style="position:relative;width:200px;height:50px"><button>Under</button><div style="position:absolute;inset:0">Over all</div></div>`
+    )
+  ),
+  "out of view, moving, late": Effect.gen(function*() {
+    yield* Page.click(Locator.text("Far"))
+    yield* Page.click(Locator.text("Moving"))
+    yield* Page.click(Locator.text("Late"))
+    return is(yield* Page.title, "Far Moving Late")
+  }).pipe(
+    on(
+      "",
+      `<div style="height:3000px"></div><button>Far</button><button style="position:relative;transition:left .8s linear;left:0">Moving</button>
+    <script>const [far, moving] = document.querySelectorAll("button"); const say = (e) => document.title = (document.title + " " + e.target.textContent).trim(); far.onclick = (e) => { say(e); moving.style.left = "400px" }; moving.onclick = say
+    setTimeout(() => { const b = document.createElement("button"); b.textContent = "Late"; b.onclick = say; document.body.prepend(b) }, 1500)</script>`
+    )
+  ),
+  "a press gets to what it is for, or to nothing": Effect.gen(function*() {
+    const click = Effect.exit(Page.click(Locator.text("Here")))
+    const all = yield* Effect.forEach(Array.from({ length: 20 }), () => click, { concurrency: 1 })
+    const failures = all.flatMap((exit) => Exit.isFailure(exit) ? [Cause.pretty(exit.cause).split("\n")[0]] : [])
+    return is([
+      failures,
+      yield* evaluate(() => (globalThis as any).got),
+      yield* evaluate(() => (globalThis as any).strays)
+    ], [
+      [],
+      20,
+      []
+    ])
+  }).pipe(
+    on(
+      "Swaps",
+      `<style>button, b, b * {position:absolute;top:20px;width:120px;height:30px} b * {top:0}</style><main style="display:block;height:300px"><button>Here</button><b></b></main>
+    <script>const [here] = document.getElementsByTagName("button"), [other] = document.getElementsByTagName("b"); got = 0; strays = []; let i = 0
+    const kinds = ['<button>Delete</button>', '<a href="#gone">Link</a>', "<select><option>1</select>", '<input type="checkbox">', "<input>"]
+    here.onpointerdown = () => got++
+    for (const t of ["pointerdown", "mousedown", "click", "focusin", "change"]) addEventListener(t, (e) => e.target === here || strays.push(t + " " + e.target.localName))
+    const swap = () => { const left = here.style.left !== "0px"; here.style.left = left ? "0px" : "300px"; other.style.left = left ? "300px" : "0px"; if (left) other.innerHTML = kinds[i++ % 5] }; swap(); setInterval(swap, 65)</script>`
+    )
+  ),
+  "what the page draws anew, and what never holds still": Effect.gen(function*() {
+    yield* Page.click(Locator.text("Two"))
+    yield* Page.click(Locator.role("button", { name: "Often" }))
+    yield* Page.click(Locator.text("Beat"))
+    yield* Page.click(Locator.text("Run"))
+    return is(yield* Page.title, "Two Often Beat Run")
+  }).pipe(on(
+    "",
+    `<style>@keyframes beat{50%{transform:scale(1.2)}}@keyframes run{to{transform:translateX(600px)}}</style><ul></ul><div></div><button style="animation:beat .6s infinite">Beat</button><br><button style="animation:run 4s linear infinite">Run</button>
+    <script>onclick = (e) => document.title = (document.title + " " + e.target.textContent).trim(); const [ul] = document.getElementsByTagName("ul"), [div] = document.getElementsByTagName("div"); let over
+    const draw = () => { ul.innerHTML = ["One", "Two", "Three"].map((t) => "<li" + (t === over ? " style='color:red'" : "") + ">" + t).join("") }; draw(); ul.onmouseover = (e) => { if (e.target.textContent !== over) { over = e.target.textContent; draw() } }
+    setInterval(() => { div.innerHTML = Math.random() + " <button>Often</button>" }, 60)</script>`
+  )),
+  "out of view: a drop, and the wheel": Effect.gen(function*() {
+    yield* Page.drag(Locator.text("Card"), Locator.testId("done"))
+    yield* Page.drag(Locator.text("Knob"), Locator.testId("end"))
+    yield* Page.scroll({ y: 120, over: Locator.testId("list") })
+    return is(
+      [yield* Page.title, yield* evaluate(() => document.querySelector("[data-testid=list]")!.scrollTop)],
+      ["card dropped, knob at end", 120]
+    )
+  }).pipe(on(
+    "",
+    `<div draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'card')">Card</div><div style="user-select:none" onmousedown="held = true">Knob</div><div style="height:2000px"></div>
+    <div data-testid="done" ondragover="event.preventDefault()" ondrop="event.preventDefault(); document.title = event.dataTransfer.getData('text/plain') + ' dropped'">Done</div><div style="height:2000px"></div>
+    <div data-testid="end" onmouseup="if (held) document.title += ', knob at end'">End</div><div style="height:2000px"></div><div data-testid="list" style="height:100px;overflow:auto"><div style="height:900px">list</div></div><script>held = false</script>`
+  )),
+  "a control that CSS turns off": Effect.gen(function*() {
+    const { message } = yield* Effect.flip(Page.click(Locator.text("Save")))
+    yield* Page.click(Locator.text("Icon"))
+    return is([message, yield* Page.title], [`Couldn't click "Save": button "Save" is disabled.`, "Icon"])
+  }).pipe(
+    Effect.provideService(Page.Patience, "1 second"),
+    on(
+      "",
+      `<div><button style="pointer-events:none">Save</button></div><button><span style="pointer-events:none">Icon</span></button><script>onclick = (e) => document.title += e.target.textContent</script>`
+    )
+  ),
+  "inside frames and shadow roots": Effect.gen(function*() {
+    const text = yield* Page.text
+    yield* Page.click(Locator.role("button", { name: "In frame" }))
+    yield* Page.click(Locator.role("button", { name: "In shadow" }))
+    yield* Page.fill(Locator.label("Deep"), "typed")
+    return is([
+      /Frame words/.test(text),
+      /slotted/.test(text),
+      yield* Page.title,
+      yield* Page.textOf(Locator.label("Deep"))
+    ], [true, true, "framed shadowed", "typed"])
+  }).pipe(
+    on(
+      "",
+      `<p>Top</p><div style="height:900px"></div><iframe src="/inner" style="margin:30px;border:5px solid"></iframe><x-card><i>slotted</i></x-card>
+    <script>customElements.define("x-card", class extends HTMLElement { connectedCallback() { const r = this.attachShadow({ mode: "open" }); r.innerHTML = "<button>In shadow</button><slot></slot><label>Deep <input></label>"; r.querySelector("button").onclick = () => { document.title = (document.title + " shadowed").trim() } } })</script>`,
+      {
+        "start.example/inner": html(
+          "Inner",
+          `<p>Frame words</p><div style="height:400px"></div><button onclick="top.document.title = 'framed'">In frame</button>`
+        )
+      }
+    )
+  ),
+  "an old page of frames": Effect.gen(function*() {
+    yield* Page.goto(start)
+    const text = yield* Page.text
+    yield* Page.fill(Locator.label("Word"), "typed")
+    yield* Page.click(Locator.role("button", { name: "Go" }))
+    return is([text.split("\n"), yield* Page.textOf(Locator.text(/^did/))], [
+      ["LEFT", "RIGHT", "Word Go", "-"],
+      "did typed"
+    ])
+  }).pipe(pages({
+    "start.example/": HttpServerResponse.html(
+      `<frameset rows="50%,50%"><frameset cols="50%,50%"><frame src="/left"><frame src="/right"></frameset><frame src="/form"></frameset>`
+    ),
+    "start.example/left": html("Left", "LEFT"),
+    "start.example/right": html("Right", "RIGHT"),
+    "start.example/form": html(
+      "Form",
+      `<label>Word <input></label> <button onclick="p.textContent = 'did ' + document.querySelector('input').value">Go</button><p id="p">-</p>`
+    )
+  })),
+  "a window of Chrome's own over the page": Effect.gen(function*() {
+    // A real server, as Chrome asks for a password only where the network itself says that one is needed.
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          port: 0,
+          fetch: ({ url }) =>
+            url.endsWith("/private")
+              ? new Response("Who are you?", { status: 401, headers: { "www-authenticate": `Basic realm="x"` } })
+              : new Response(
+                `<title>Start</title><button onclick="document.title = 'gone'">Go</button><iframe src="/private"></iframe>`,
+                { headers: { "content-type": "text/html" } }
+              )
+        })
+      ),
+      (server) => Effect.promise(() => server.stop(true))
+    )
+    yield* Page.goto(server.url.href)
+    const said = yield* Page.click(Locator.text("Go")).pipe(
+      Effect.as("clicked"),
+      Effect.catch(({ message }) => Effect.succeed(message))
+    )
+    const pressed = yield* Page.press("a").pipe(
+      Effect.as("pressed"),
+      Effect.catch(({ message }) => Effect.succeed(message))
+    )
+    const typed = yield* Page.type("a").pipe(
+      Effect.as("typed"),
+      Effect.catch(({ message }) => Effect.succeed(message))
+    )
+    const { product } = yield* Browser.send("Browser.getVersion")
+    // A headless shell has no windows of its own, so there both arrive.
+    return is(
+      [said, yield* Page.title, pressed, typed],
+      product.startsWith("Headless") ? ["clicked", "gone", "pressed", "typed"] : [
+        `Couldn't click "Go": button "Go" is covered by a window of Chrome's own.`,
+        "Start",
+        `Couldn't press a: page is covered by a window of Chrome's own.`,
+        `Couldn't type "a": page is covered by a window of Chrome's own.`
+      ]
+    )
+  }).pipe(Effect.scoped, Effect.provide(another)),
+  "a click in the middle of another site's frame": Effect.gen(function*() {
+    yield* Page.click(Locator.attr("title", "Pay"))
+    yield* Page.waitFor(Locator.text("paid")).pipe(Effect.timeout("3 seconds"))
+    return undefined
+  }).pipe(
+    on(
+      "Pay",
+      `<p id="p">?</p><iframe title="Pay" src="https://pay.example/" style="width:300px;height:80px"></iframe><script>onmessage = (e) => { p.textContent = e.data }</script>`,
+      { "pay.example/": html("Pay", `<script>onclick = () => parent.postMessage("paid", "*")</script>`) }
+    )
+  ),
+  "a frame of another site, by points": Effect.gen(function*() {
+    const outline = Outline.format(yield* Page.outline)
+    const [frame] = yield* Page.find(Locator.attr("title", "Pay"))
+    const { x, y } = frame!.box
+    yield* Page.click({ x: x + 60, y: y + 20 })
+    yield* Page.type("4242")
+    yield* Page.press("Enter")
+    yield* Page.waitFor(Locator.text("paid 4242")).pipe(Effect.timeout("3 seconds"))
+    return /\[e\d+ iframe "Pay"\] \(another site's/.test(outline) && !/hidden words/.test(outline) ? undefined : outline
+  }).pipe(
+    on(
+      "Card",
+      `<p id="p">?</p><iframe title="Pay" src="https://pay.example/" style="width:300px;height:80px"></iframe><script>onmessage = (e) => { p.textContent = "paid " + e.data }</script>`,
+      {
+        "pay.example/": html(
+          "Pay",
+          `<style>body{margin:0}</style><input style="width:200px;height:30px"><p>hidden words</p><script>document.querySelector("input").onkeydown = (e) => { if (e.key === "Enter") parent.postMessage(e.target.value, "*") }</script>`
+        )
+      }
+    )
+  ),
+  "two tabs act at once": Effect.gen(function*() {
+    const one = (name: string) =>
+      Effect.gen(function*() {
+        yield* Page.goto(start)
+        for (let i = 0; i < 3; i++) {
+          yield* Page.fill(Locator.label("Word"), `${name}${i}`)
+          yield* Page.press("Enter")
+          yield* Page.waitFor(Locator.role("listitem").pipe(Locator.showing(`${name}${i}`)))
+        }
+        const shown = yield* Page.screencast.pipe(Stream.take(2), Stream.runCollect, Effect.timeoutOption("3 seconds"))
+        return [
+          yield* evaluate(() => Array.from(document.querySelectorAll("li"), (li) => li.textContent).join()),
+          Option.isSome(shown)
+        ]
+      }).pipe(Effect.provide(Page.layer))
+    return is(yield* Effect.all([one("a"), one("b"), one("c")], { concurrency: 3 }), [["a0,a1,a2", true], [
+      "b0,b1,b2",
+      true
+    ], ["c0,c1,c2", true]])
+  }).pipe(
+    on(
+      "Tabs",
+      `<label>Word <input></label><ul></ul><i id="n"></i><script>document.querySelector("input").onkeydown = (e) => { if (e.key === "Enter") { document.querySelector("ul").innerHTML += "<li>" + e.target.value + "</li>" } }
+    setInterval(() => { n.textContent = Math.random() }, 100)</script>`
+    )
+  ),
+  "what a page tells": Effect.gen(function*() {
+    const seen: Array<string> = []
+    const ready = yield* Deferred.make<void>()
+    const watching = yield* Page.events.pipe(
+      Stream.runForEach((event) =>
+        Effect.sync(() => seen.push(event._tag === "Acted" ? `Acted ${Act.format(event.act)}` : event._tag))
+      ),
+      Effect.forkChild({ startImmediately: true })
+    )
+    const failed = yield* Effect.forkChild(Stream.runHead(failedRequests), { startImmediately: true })
+    yield* Deferred.succeed(ready, undefined)
+    yield* Page.click(Locator.text("Do"))
+    yield* Effect.sleep("500 millis")
+    yield* Page.goto("https://start.example/next")
+    yield* Fiber.interrupt(watching)
+    const why = Option.getOrThrow(yield* Fiber.join(failed))
+    const order = seen.filter((name) => !/Pointer/.test(name))
+    return is([order.toSorted(), order.at(-1), why.why], [
+      [
+        "Acted click \"Do\"",
+        "Acted go to https://start.example/next",
+        "DialogAnswered",
+        "Loaded",
+        "Navigated",
+        "Navigated",
+        "OpenedTab",
+        "RequestFailed",
+        "Requested",
+        "Requested",
+        "Responded",
+        "ScriptFailed",
+        "ScriptFailed"
+      ],
+      "Loaded",
+      "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+    ])
+  }).pipe(
+    Browser.onRequest("https://blocked.example/*", Browser.block),
+    on(
+      "Events",
+      `<button onclick="console.error('bad'); setTimeout(() => { throw new Error('worse') }); history.pushState({}, '', '/pushed'); alert('hi'); fetch('https://blocked.example/').catch(() => {}); window.open('/pop')">Do</button>`,
+      { "start.example/next": html("Next", ""), "start.example/pop": html("Pop", "") }
+    )
+  ),
+  "what changed, and by which act": Effect.gen(function*() {
+    const seen: Array<string> = []
+    const watching = yield* Page.changes.pipe(
+      Stream.runForEach((change) => Effect.sync(() => seen.push(Change.format([change])))),
+      Effect.forkChild({ startImmediately: true })
+    )
+    yield* Effect.sleep("200 millis")
+    yield* Page.click(Locator.text("Apply"))
+    yield* Page.waitForGone(Locator.text("Working…"))
+    yield* Effect.sleep("200 millis")
+    yield* Fiber.interrupt(watching)
+    const net = yield* Page.click(Locator.text("Apply")).pipe(Change.during, Effect.map(Change.format))
+    return is([seen, net], [[
+      `"Total" changed from "€90" to "€84", after click "Apply"`,
+      `"Working…" appeared, after click "Apply"`,
+      `"Working…" went, after click "Apply"`
+    ], `"Total" changed from "€84" to "€78"\n"Working…" came and went`])
+  }).pipe(
+    on(
+      "Shop",
+      `<p>Total <b id="t">€90</b></p><button onclick="t.textContent = '€' + (t.textContent.slice(1) - 6); const w = document.createElement('p'); w.textContent = 'Working…'; document.body.append(w); setTimeout(() => w.remove(), 300)">Apply</button>`
+    )
+  ),
+  "a clock isn't a click's doing": Effect.gen(function*() {
+    const seen: Array<string> = []
+    const watching = yield* Page.changes.pipe(
+      Stream.runForEach((change) =>
+        Effect.sync(() => seen.push(`${change.element.name}${change.followed ? " by an act" : ""}`))
+      ),
+      Effect.forkChild({ startImmediately: true })
+    )
+    yield* Effect.sleep("500 millis")
+    yield* Page.click(Locator.text("Add"))
+    yield* Effect.sleep("500 millis")
+    yield* Fiber.interrupt(watching)
+    return is([...new Set(seen)].toSorted(), ["Count by an act", "Time"])
+  }).pipe(
+    on(
+      "Clock",
+      `<p>Time <b id="t">0</b></p><p>Count <b id="n">0</b></p><button onclick="n.textContent = +n.textContent + 1">Add</button><script>setInterval(() => { t.textContent = +t.textContent + 1 }, 150)</script>`
+    )
+  ),
+  "a secret, typed in a way of one's own": Effect.gen(function*() {
+    const given: Array<string> = []
+    const typed: Array<string> = []
+    const byLetter = Effect.provideService(Presentation.Typing, (text) => {
+      given.push(text)
+      return Stream.fromIterable(text).pipe(Stream.tap((letter) => Effect.sync(() => typed.push(letter))))
+    })
+    yield* Page.fill(Locator.label("Pin"), Redacted.make("hü👩‍🚀 2")).pipe(byLetter)
+    yield* Page.fill(Locator.label("Name"), "Ada").pipe(byLetter)
+    const values = yield* evaluate(() => Array.from(document.querySelectorAll("input"), (field) => field.value))
+    return is([given, new Set(typed.slice(0, given[0]?.length)).size, values], [[given[0], "Ada"], 1, [
+      "hü👩‍🚀 2",
+      "Ada"
+    ]]) ??
+      (/^•+$/.test(given[0] ?? "") ? undefined : given[0])
+  }).pipe(on("Pin", `<label>Pin <input></label><label>Name <input></label>`)),
+  "nothing happens that can't": Effect.gen(function*() {
+    yield* Page.fill(Locator.label("Name"), "Ada")
+    const said = yield* Effect.forEach(
+      [
+        Page.press("Ctrl+A"),
+        Page.check(Locator.label("Name")),
+        Page.click(Locator.text("Go")).pipe(Act.guard(() => Effect.succeed(false)))
+      ],
+      (act) => Effect.map(Effect.flip(act), (error) => `${error.message} ${error.reachedPage}`),
+      { concurrency: 1 }
+    )
+    return is([said, yield* Page.textOf(Locator.label("Name")), yield* Page.title], [
+      [
+        "Couldn't press Ctrl+A: nothing matches the key Ctrl. The nearest: Control. false",
+        `Couldn't tick it: textbox "Name" is another kind of element. false`,
+        `Couldn't click "Go": A guard said no. false`
+      ],
+      "Ada",
+      "0"
+    ])
+  }).pipe(on("0", `<label>Name <input></label><button onclick="document.title = 1">Go</button>`)),
+  "behind another tab": Effect.gen(function*() {
+    yield* Page.click(Locator.text("Open"))
+    yield* Effect.sleep("500 millis")
+    const [took] = yield* Effect.timed(
+      Effect.gen(function*() {
+        yield* Page.fill(Locator.label("Name"), "Ada")
+        yield* Page.scroll({ y: 200 })
+        yield* Page.still
+      }).pipe(Effect.timeoutOption("10 seconds"))
+    )
+    const page = yield* evaluate(
+      () => [document.visibilityState, document.hasFocus(), document.querySelector("input")!.value, scrollY]
+    )
+    return is([(yield* Browser.pages).length, page, Number.parseInt(String(took)) < 3e9], [2, [
+      "visible",
+      true,
+      "Ada",
+      200
+    ], true])
+  }).pipe(
+    on(
+      "Behind",
+      `<a href="/next" target="_blank">Open</a> <label>Name <input></label><div style="height:3000px"></div>`,
+      { "start.example/next": html("Next", "") }
+    )
+  ),
+  "back, reload, gone": Effect.gen(function*() {
+    yield* Page.goto("https://start.example/next")
+    yield* Page.back
+    const first = yield* Page.title
+    yield* evaluate(() => {
+      document.title = "touched"
+    })
+    yield* Page.reload
+    const again = yield* Page.title
+    const nothing = yield* Effect.flip(Effect.andThen(Page.back, Page.back).pipe(Effect.andThen(Page.back)))
+    return is([first, again, nothing.message], [
+      "First",
+      "First",
+      "Couldn't go back: the page before this one didn't load: there is none."
+    ])
+  }).pipe(on("First", "", { "start.example/next": html("Next", "") })),
+  "typing at a steady pace, and ready by a sign": Effect.gen(function*() {
+    const [took] = yield* Effect.timed(Page.fill(Locator.label("Name"), "ten letter").pipe(steadyTyping))
+    return Number.parseInt(String(took)) > 5e8 && (yield* Page.textOf(Locator.label("Name"))) === "ten letter" &&
+        (yield* Page.find(Locator.testId("app-loaded"))).length === 1
+      ? undefined
+      : `took ${took}`
+  }).pipe(
+    on(
+      "Type",
+      `<label>Name <input></label><script>setTimeout(() => { document.body.innerHTML += "<i data-testid=app-loaded>.</i>" }, 700)</script>`
+    ),
+    readyHere
+  ),
+  "what goes on in the viewport": Effect.gen(function*() {
+    yield* Page.scroll({ y: 800 })
+    const y = yield* evaluate(() => scrollY)
+    yield* Page.scroll({ y: 120, over: Locator.testId("list") })
+    const inner = yield* evaluate(() => [scrollY, document.querySelector("[data-testid=list]")!.scrollTop])
+    const seen = Outline.text(Outline.inView(yield* Page.outline))
+    yield* Page.hover(Locator.text("Menu"))
+    const menu = yield* Page.find(Locator.text("Item"))
+    return is([y, inner, /Top/.test(seen), /Menu/.test(seen), menu.length], [800, [800, 120], false, true, 1])
+  }).pipe(
+    on(
+      "Scroll",
+      `<style>#m div{display:none}#m:hover div{display:block}</style><h1>Top</h1><div style="height:900px"></div><div data-testid="list" style="height:100px;overflow:auto"><div style="height:900px">list</div></div>
+    <div id="m">Menu<div>Item</div></div><div style="height:2000px"></div>`
+    )
+  )
+}
+await runAll(checks)
+void Presentation
+void PageEvent

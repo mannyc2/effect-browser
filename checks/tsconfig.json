@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node", "bun"],
+    // No hosted browser yet: a Chromium on this machine stands in for it.
+    "paths": { "@effect-browser/browserbase": ["./browserbase.ts"] }
+  },
+  "include": ["**/*.ts"]
+}

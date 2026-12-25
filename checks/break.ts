@@ -1,0 +1,209 @@
+/**
+ * Breaks one behaviour at a time in a copy of the library, and says which tests notice. A break that no test notices is a
+ * behaviour that could go away unseen. `bun checks/break.ts [part of a name…]` does only some.
+ */
+import { $ } from "bun"
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+type Break = readonly [what: string, file: string, from: string, to: string]
+const breaks: ReadonlyArray<Break> = [
+  // Turns
+  [
+    "acts don't take turns",
+    "internal/page/turns.ts",
+    "turn.withPermit(owning(turn, gate.hold)(whole))",
+    "owning(turn, gate.hold)(whole)"
+  ],
+  ["a read doesn't wait for acts", "internal/page/turns.ts", "own.has(turn) ? Effect.void : last", "Effect.void"],
+  [
+    "pauseUntil stops nothing",
+    "internal/page/turns.ts",
+    "acting.take(EVERYONE)",
+    "Effect.sync(() => open.openUnsafe())"
+  ],
+  ["a person's own acts wait too", "internal/page/turns.ts", "own.has(gate.hold) ? inTurn(whole) : ", ""],
+  // Guards
+  ["guards run outside in", "internal/page/performing.ts", "yield* Hooks", "Array.reverse(yield* Hooks)"],
+  ["a guard sees its own acts", "internal/page/performing.ts", "Array.drop(hooks, i + 1)", "hooks"],
+  ["a refusal is ignored", "Act.ts", `passes === false ? refuse("A guard said no.") : perform`, "perform"],
+  ["a guard's failure loses its words", "Act.ts", "refuse(why(cause))", `refuse("no")`],
+  ["a refusal doesn't name its act", "Act.ts", "          Effect.mapError(named(act)),\n", ""],
+  // Secrets
+  [
+    "a secret encodes as it is",
+    "internal/page/actTypes.ts",
+    `Redacted.isRedacted(text) ? "<redacted>" : text`,
+    "Redacted.isRedacted(text) ? `${Redacted.value(text)}` : text"
+  ],
+  [
+    "a secret shows in words",
+    "Act.ts",
+    `Redacted.isRedacted(text) ? "<redacted>" : quoted(text)`,
+    "Redacted.isRedacted(text) ? `${Redacted.value(text)}` : quoted(text)"
+  ],
+  ["a password shows", "internal/document/mirror.ts", "isSecret(e) ?", "e.id ?"],
+  ["a password shows once the page shows it", "internal/document/parts.ts", ") secrets.add(e)", ") return true"],
+  [
+    "a password written as a plain text shows",
+    "internal/page/performing.ts",
+    "isSecret === true && Predicate.isString(text) ? Redacted.make(text) : text",
+    "isSecret === true ? text : text"
+  ],
+  [
+    "an address shows its secrets",
+    "internal/page/addresses.ts",
+    "return value !== \"\" && (",
+    "return name === \"\" && ("
+  ],
+  [
+    "an address encodes with its secrets",
+    "internal/page/addresses.ts",
+    "encode: withoutSecrets",
+    "encode: identity<string>"
+  ],
+  // Harm
+  [
+    "an act goes on though what it was for has changed",
+    "internal/page/performing.ts",
+    "Array.isReadonlyArrayEmpty(hooks) || isSame(act, now)",
+    "true"
+  ],
+  ["a price that moves stops an act", "internal/page/approval.ts", "return moves ? words : name", "return name"],
+  [
+    "a space presses the control that has the cursor",
+    "internal/testing/tab.ts",
+    `/[ \\n]/.test(written(text)) ?`,
+    "text === \"\" ?"
+  ],
+  ["a model opens the computer's files", "internal/tools/handlers.ts", "isWeb(url)\n        ?", "url\n        ?"],
+  // Input
+  ["an unknown key is typed", "internal/page/keys.ts", "(key) => !isKnown(key)", "() => false"],
+  ["a text field can be ticked", "Page.ts", "const now = ticked(node)", "const now = HtmlLocator.checked(node)"],
+  ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
+  ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],
+  // Tabs
+  [
+    "a new tab isn't set up",
+    "internal/testing/tab.ts",
+    "for (const setup of setups) yield*",
+    "for (const setup of [...setups].slice(1)) yield*"
+  ],
+  [
+    "the first tab isn't set up",
+    "TestBrowser.ts",
+    "Effect.forEach(Array.fromIterable(tabs), setup,",
+    "Effect.forEach(Array.empty<Tab>(), setup,"
+  ],
+  ["a failed setup is ignored", "Browser.ts", "Effect.andThen(FiberSet.join(setups), Effect.never)", "Effect.never"],
+  [
+    "a blank tab can't be read",
+    "internal/testing/tab.ts",
+    `open("about:blank", "")`,
+    `new shared.Window({ url: "about:blank" })`
+  ],
+  [
+    "a command that answers is only told",
+    "internal/chrome/waiting.ts",
+    "(?!NetworkConditionsByRule)",
+    ""
+  ],
+  ["cookies are set without waiting", "internal/chrome/waiting.ts", "|Cookie$", ""],
+  [
+    "live pictures can't be given up",
+    "internal/chrome/pictures.ts",
+    `yield* session.send("Page.startScreencast", { ...jpeg, everyNthFrame: 1 })`,
+    `yield* Effect.uninterruptible(session.send("Page.startScreencast", { ...jpeg, everyNthFrame: 1 }))`
+  ],
+  ["a command fails between two pages", "internal/chrome/cdp.ts", "while: isBetweenPages", "while: () => false"],
+  // Requests
+  ["the outermost rule answers first", "internal/page/requests.ts", "of Array.reverse(rules)", "of rules"],
+  [
+    "a rule that fails lets a request go on",
+    "Browser.ts",
+    "cause\n                ),\n                block",
+    "cause\n                ),\n                pass"
+  ],
+  ["a route that isn't there blocks", "Browser.ts", "Cause.hasInterruptsOnly(cause) || isNoRoute(cause)", "false"],
+  [
+    "a rule's scope closes before its answer is read",
+    "internal/testing/tab.ts",
+    "Effect.scoped(Effect.flatMap(rules.answerTo(asked), read))",
+    "Effect.flatMap(Effect.scoped(rules.answerTo(asked)), read)"
+  ],
+  [
+    "a field that can only be read is filled",
+    "internal/document/reach.ts",
+    `if (can === "fill" && is(e, "input", "textarea") && e.readOnly) return "disabled"`,
+    ""
+  ],
+  [
+    "typing goes on in a field that can only be read",
+    "internal/testing/tab.ts",
+    `=== "disabled") return input`,
+    `=== "never") return input`
+  ],
+  [
+    "an act that came to nothing seems to have reached the page",
+    "internal/page/performing.ts",
+    "if (isMiss(act, reason)) reachedPage = false",
+    ""
+  ],
+  // Changes and presentation
+  ["changes don't name their act", "internal/page/changes.ts", "lastAct(), restless", "undefined, restless"],
+  [
+    "perform overrides one's own part",
+    "internal/page/unlessSet.ts",
+    "around.mapUnsafe.has(part.key) ? around : ",
+    ""
+  ]
+]
+
+interface Report {
+  readonly testResults: ReadonlyArray<{
+    readonly message: string
+    readonly assertionResults: ReadonlyArray<{ readonly status: string; readonly fullName: string }>
+  }>
+}
+const here = join(import.meta.dir, "..")
+const root = mkdtempSync(join(tmpdir(), "broken-"))
+const one = async ([what, file, from, to]: Break, i: number) => {
+  const copy = join(root, `${i}`)
+  for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
+    cpSync(join(here, part), join(copy, part), { recursive: true, verbatimSymlinks: true })
+  }
+  symlinkSync(join(here, "node_modules"), join(copy, "node_modules"))
+  const path = join(copy, "packages/browser/src", file)
+  const text = readFileSync(path, "utf8")
+  const places = text.split(from).length - 1
+  if (places !== 1) return `NOT FOUND ${what} (${places} places)`
+  writeFileSync(path, text.replace(from, () => to))
+  const out = join(copy, "out.json")
+  await $`bun --bun node_modules/.bin/vitest run --testTimeout 3000 --reporter=json --outputFile=${out}`.cwd(copy)
+    .quiet().nothrow()
+  if (!existsSync(out)) return `DIDN'T RUN ${what}`
+  const { testResults }: Report = JSON.parse(readFileSync(out, "utf8"))
+  const failed = testResults.flatMap(({ assertionResults, message }) => {
+    const names = assertionResults.filter(({ status }) => status === "failed").map(({ fullName }) => fullName)
+    return names.length > 0 || message === "" ? names : [message.slice(0, 200)]
+  })
+  rmSync(copy, { recursive: true })
+  return failed.length === 0 ? `UNNOTICED ${what}` : `noticed   ${what}: ${failed.join(" | ")}`
+}
+
+const chosen = process.argv.slice(2)
+const queue = breaks.filter(([what]) => chosen.length === 0 || chosen.some((part) => what.includes(part)))
+const results: Array<string> = []
+let next = 0
+await Promise.all(Array.from({ length: 4 }, async () => {
+  for (let i = next++; i < queue.length; i = next++) {
+    const break_ = queue[i]
+    if (break_ !== undefined) results[i] = await one(break_, i)
+  }
+}))
+rmSync(root, { recursive: true })
+console.log(results.join("\n"))
+const noticed = results.filter((result) => result.startsWith("noticed")).length
+console.log(`${noticed} of ${results.length} noticed`)
+if (noticed < results.length) process.exitCode = 1

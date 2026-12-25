@@ -1,0 +1,132 @@
+/** What differs between two outlines of a page, element by element. */
+import * as Array from "effect/Array"
+import * as DateTime from "effect/DateTime"
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Stream from "effect/Stream"
+import * as String from "effect/String"
+import * as Locators from "effect/ui/testing/Locator"
+import { Act } from "./actTypes.ts"
+import { Change } from "./changeTypes.ts"
+import { Element, type Node, type Outline, type Ref } from "./outlineTypes.ts"
+import { tidy } from "./text.ts"
+import * as Tree from "./tree.ts"
+
+/** An act that reached the page, and when it last did. */
+export interface Done {
+  readonly act: Act
+  readonly at: number
+}
+const isLoad = Act.isAnyOf(["Goto", "Back", "Reload"])
+
+const states = ["disabled", "aria-expanded", "aria-checked", "aria-selected", "aria-pressed"]
+const stateOf = ({ attrs }: Node): string => {
+  const on = Array.filter(states, (name) => attrs[name] !== undefined)
+  return Array.join(Array.map(on, (name) => tidy(`${String.replace(name, "aria-", "")} ${attrs[name]}`)), ", ") ||
+    "plain"
+}
+/** What an element itself shows, without what the elements in it show. */
+const own = ({ children, props: { checked, value } }: Node): string => {
+  if (checked !== undefined) return checked ? "ticked" : "clear"
+  return value ?? tidy(Array.join(Array.map(children, (child) => child.tag === undefined ? child.text : " "), ""))
+}
+const shows = (node: Node): string => tidy(node.props.value ?? Locators.textOf(node)) || node.name
+
+const places = (root: Node): ReadonlyMap<Ref, Tree.Path> => {
+  const all = new Map<Ref, Tree.Path>()
+  const visit = (node: Node, around: ReadonlyArray<Node>) => {
+    const path: Tree.Path = [node, ...around]
+    all.set(node.ref, path)
+    Array.forEach(node.children, (child) => child.tag === undefined ? undefined : visit(child, path))
+  }
+  visit(root, [])
+  return all
+}
+/** What a value belongs to, where the element itself has no name but its text: the text before it, or the head of its row. */
+const caption = ([node, parent]: Tree.Path): string => {
+  if (node.name !== "" && node.name !== shows(node)) return node.name
+  const before = Array.takeWhile(parent?.children ?? [], (child) => child !== node)
+  return String.takeRight(tidy(Array.join(Array.map(before, Locators.textOf), " ")), 40)
+}
+
+/** `restless` collects the elements that change by themselves. What they do later isn't an act's doing either. */
+export const between = (
+  before: Outline,
+  after: Outline,
+  at: DateTime.Utc,
+  done?: Done,
+  restless: Set<Ref> = new Set()
+): ReadonlyArray<Change> => {
+  const recent = done !== undefined && DateTime.toEpochMillis(at) - done.at < 3000 ? done.act : undefined
+  if (before.root.ref !== after.root.ref) {
+    const { root, title, url } = after
+    return [
+      new Change({
+        kind: "appeared",
+        element: new Element({ ref: root.ref, role: "document", name: title, within: "", leadsTo: url }),
+        after: String.takeLeft(tidy(Locators.textOf(root)), 500),
+        at,
+        times: 1,
+        ...(recent !== undefined && { followed: recent })
+      })
+    ]
+  }
+  const change = (kind: Change["kind"], path: Tree.Path, texts: Pick<Change, "before" | "after">) => {
+    const [{ ref }] = path
+    // What a page does once it has opened is its own doing.
+    const followed = recent === undefined || isLoad(recent) || restless.has(ref) ? undefined : recent
+    if (followed === undefined) restless.add(ref)
+    const element = Tree.elementAt(path, after.url, kind === "changed" ? caption(path) : undefined)
+    return new Change({ kind, element, ...texts, at, times: 1, ...(followed !== undefined && { followed }) })
+  }
+  const changed = (path: Tree.Path, before: string, after: string) =>
+    before === after ? [] : [change("changed", path, { before, after })]
+
+  const old = places(before.root)
+  const now = places(after.root)
+  // What is in something that came or went did so with it.
+  const isIn = (all: ReadonlyMap<Ref, Tree.Path>, [, parent]: Tree.Path) => parent !== undefined && all.has(parent.ref)
+  const went = new Set(Array.filter(old.values(), (path) => !now.has(path[0].ref) && isIn(now, path)))
+  const stayedOrCame = Array.flatMap(Array.fromIterable(now.values()), (path): ReadonlyArray<Change> => {
+    const [node, parent] = path
+    const was = old.get(node.ref)
+    if (was !== undefined) {
+      return [...changed(path, own(was[0]), own(node)), ...changed(path, stateOf(was[0]), stateOf(node))]
+    }
+    if (!isIn(old, path)) return []
+    const text = shows(node)
+    // A page that draws itself anew puts other elements in the place of the same ones.
+    const twin = Array.findFirst(
+      went,
+      ([other, around]) => around?.ref === parent?.ref && other.tag === node.tag && other.role === node.role
+    )
+    return Option.match(twin, {
+      onNone: () => text === "" ? [] : [change("appeared", path, { after: text })],
+      onSome: (twin) => {
+        went.delete(twin)
+        return changed(path, shows(twin[0]), text)
+      }
+    })
+  })
+  const gone = Array.filter(went, ([node]) => shows(node) !== "")
+  return [...stayedOrCame, ...Array.map(gone, (path) => change("went", path, { before: shows(path[0]) }))]
+}
+
+/** What changes from one outline of a page to the next, with the last act where it was that act's doing. */
+export const follow = <E>(
+  outlines: Stream.Stream<Outline, E>,
+  lastAct: () => Done | undefined
+): Stream.Stream<Change, E> =>
+  Stream.suspend(() => {
+    const restless = new Set<Ref>()
+    return Stream.mapAccumEffect(outlines, () =>
+      Option.none<Outline>(), (before, after) =>
+      Effect.map(DateTime.now, (at) => [
+        Option.some(after),
+        Option.match(before, {
+          onNone: () => [],
+          onSome: (before) =>
+            between(before, after, at, lastAct(), restless)
+        })
+      ]))
+  })

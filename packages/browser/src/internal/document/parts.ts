@@ -1,0 +1,91 @@
+/** What the parts of our script share. Sent as source, so it uses nothing from outside itself. */
+import type { Box } from "../page/outlineTypes.ts"
+
+export const parts = () => {
+  const refs = new WeakMap<Element, string>()
+  const elements = new Map<string, WeakRef<Element>>()
+  let last = 0
+
+  /** Also right for an element of another document, which `instanceof` isn't. */
+  const is = <K extends keyof HTMLElementTagNameMap>(
+    node: Node | null | undefined,
+    ...tags: ReadonlyArray<K>
+  ): node is HTMLElementTagNameMap[K] =>
+    node !== null && node !== undefined && "localName" in node && tags.some((tag) => tag === node.localName)
+  /** An iframe, or one frame of a frameset, which is like it in all that matters here. */
+  const isFrame = (node: Node): node is HTMLIFrameElement =>
+    "localName" in node && (node.localName === "iframe" || node.localName === "frame")
+  const isInput = (node: Node | null | undefined, types: RegExp): node is HTMLInputElement =>
+    is(node, "input") && types.test(node.type)
+  const isElement = (node: Node): node is Element => node.nodeType === 1
+  const isText = (node: Node): node is Text => node.nodeType === 3
+  /** A document, or the insides of an element that has a tree of its own. */
+  const isRoot = (node: Node): node is Document | ShadowRoot => "activeElement" in node
+  const isEditable = (node: Node | null): boolean =>
+    node !== null && "isContentEditable" in node && node.isContentEditable === true
+  const textIn = (e: Element): string => "innerText" in e && typeof e.innerText === "string" ? e.innerText : ""
+
+  const styleOf = (e: Element, part?: string) => (e.ownerDocument.defaultView ?? window).getComputedStyle(e, part)
+  /** Of a control drawn by its label, such as a hidden checkbox, the label. */
+  const drawnBy = (e: Element): Element => {
+    if (!isInput(e, /^(checkbox|radio|file)$/)) return e
+    const box = e.getBoundingClientRect()
+    const style = styleOf(e)
+    if (box.width > 1 && box.height > 1 && style.visibility === "visible" && style.opacity !== "0") return e
+    return [...e.labels ?? []].find((label) => label.getBoundingClientRect().height > 1) ?? e
+  }
+  /** Where a frame's document lies in the viewport of the page. */
+  const offset = (e: Element): readonly [x: number, y: number] => {
+    const frame = e.ownerDocument.defaultView?.frameElement
+    if (!frame || e.ownerDocument === document) return [0, 0]
+    const [x, y] = offset(frame)
+    const box = frame.getBoundingClientRect()
+    return [x + box.x + frame.clientLeft, y + box.y + frame.clientTop]
+  }
+  const boxOf = (e: Element, { height, width, x, y }: DOMRect = e.getBoundingClientRect()): Box => {
+    const [dx, dy] = offset(e)
+    return { x: x + dx, y: y + dy, width, height }
+  }
+
+  const secrets = new WeakSet<Element>()
+  const forSecrets = /(^|\s)(current-password|new-password|one-time-code|cc-(number|csc|exp(-month|-year)?))(\s|$)/i
+  /** Whether it is a field for a password, a card or a code. Once it is it stays one, though a page may show what it holds. */
+  const isSecret = (e: Element): boolean => {
+    const dots = styleOf(e).getPropertyValue("-webkit-text-security")
+    if (
+      isInput(e, /^password$/) || forSecrets.test(e.getAttribute("autocomplete") ?? "") || !/^(none)?$/.test(dots)
+    ) secrets.add(e)
+    return secrets.has(e)
+  }
+
+  return {
+    is,
+    isFrame,
+    isInput,
+    isElement,
+    isText,
+    isRoot,
+    isEditable,
+    textIn,
+    styleOf,
+    drawnBy,
+    offset,
+    boxOf,
+    isSecret,
+    /** The fields that held a secret once. */
+    secrets,
+    labelOf: (option: HTMLOptionElement): string => (option.label || option.text).trim(),
+    element: (ref: string): Element | undefined => elements.get(ref)?.deref(),
+    refOf: (e: Element): string => {
+      const ref = refs.get(e) ?? `e${++last}`
+      if (!refs.has(e)) {
+        refs.set(e, ref)
+        elements.set(ref, new WeakRef(e))
+      }
+      return ref
+    },
+    /** The number of the last element named, here or in the documents before. */
+    lastRef: (known = 0): number => last = Math.max(last, known)
+  }
+}
+export type Parts = ReturnType<typeof parts>

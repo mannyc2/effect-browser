@@ -1,0 +1,41 @@
+{
+  "name": "effect-browser-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "checks"
+  ],
+  "scripts": {
+    "prepare": "effect-tsgo patch",
+    "fmt": "dprint fmt",
+    "types": "tsc -p packages/browser && tsc -p packages/browser/test && tsc -p packages/chromium && tsc -p checks",
+    "lint": "dprint check && effect-tsgo oxlint --type-aware --deny-warnings packages",
+    "test": "vitest run",
+    "breaks": "bun checks/break.ts",
+    "readme": "bun checks/readme.ts",
+    "size": "bun checks/size.ts",
+    "chrome:page": "cd checks && bun acts.ts && bun tools.ts",
+    "chrome:browser": "cd checks && bun run.ts && bun rules.ts && bun lost.ts",
+    "chrome": "bun run --parallel chrome:page chrome:browser",
+    "quick": "bun run types && bun run lint && bun run test && bun run readme",
+    "ready": "bun run quick && bun run --parallel breaks chrome:page chrome:browser"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.2.2",
+    "@effect/tsgo": "0.76.0",
+    "@effect/vitest": "4.2.1",
+    "@oxlint/plugins": "1.96.0",
+    "@types/node": "26.6.11",
+    "@types/bun": "1.4.5",
+    "devtools-protocol": "0.0.1781925",
+    "dprint": "0.66.3",
+    "effect": "4.2.2",
+    "happy-dom": "21.0.4",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.1.1-rc",
+    "vitest": "5.1.2"
+  },
+  "packageManager": "bun@1.4.2"
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tgz
+*.log
+.DS_Store
+# Written by the checks: the README's code, and programs on trial.
+*.generated.ts
+*.generated/

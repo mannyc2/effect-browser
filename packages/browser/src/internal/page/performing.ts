@@ -1,0 +1,170 @@
+/** Does acts one at a time, each inside the guards around it, and tells what became of it. */
+import * as Array from "effect/Array"
+import * as Clock from "effect/Clock"
+import * as DateTime from "effect/DateTime"
+import * as Effect from "effect/Effect"
+import * as Match from "effect/Match"
+import * as Predicate from "effect/Predicate"
+import * as Redacted from "effect/Redacted"
+import * as Result from "effect/Result"
+import * as Schedule from "effect/Schedule"
+import * as String from "effect/String"
+import { format } from "../../Act.ts"
+import { Patience } from "../../Page.ts"
+import { NotUsable, PageError, type Reason } from "../../PageError.ts"
+import { Act, type Request, type Target } from "./actTypes.ts"
+import { withoutSecrets } from "./addresses.ts"
+import { isSame, placeOf } from "./approval.ts"
+import type { Done } from "./changes.ts"
+import { couldnt } from "./couldnt.ts"
+import { inWords, isPoint } from "./find.ts"
+import * as Keys from "./keys.ts"
+import type { Element, Point } from "./outlineTypes.ts"
+import { type Id, PageEvent, type Tab } from "./pageTypes.ts"
+import { Hooks, type Turns } from "./turns.ts"
+
+/** Tells an event of a page, on the page's clock. */
+export type Tell = (
+  event: (on: { readonly at: DateTime.Utc; readonly page: Id }) => PageEvent
+) => Effect.Effect<unknown>
+
+/** The points an act was asked for at, where that was a point and not an element. */
+export interface Points {
+  readonly on: Point | undefined
+  readonly to: Point | undefined
+}
+
+/** What a kind of browser does itself. */
+export interface Doing {
+  readonly page: () => Tab
+  readonly turns: Turns
+  /** Waits until the tab can be acted on. */
+  readonly ready: Effect.Effect<void>
+  readonly url: Effect.Effect<string, Reason>
+  /** The one element that is meant, once it is there, or the one that has the cursor. */
+  readonly aim: (target: Target | "cursor") => Effect.Effect<Element, Reason>
+  /** Does an act. `reached` runs right before the page can first notice it. */
+  readonly carryOut: (act: Act, points: Points, reached: Effect.Effect<void>) => Effect.Effect<void, Reason>
+  readonly did: (done: Done) => void
+  readonly tell: Tell
+}
+
+/** The page moved or replaced what an act is for, before the act came to it. */
+const isMoving = (reason: Reason) => reason._tag === "NotUsable" && reason.because === "moving"
+/** Whether an act came to nothing at all, so that the page can't have noticed it. A drag may have begun. */
+const isMiss = (act: Act, { _tag }: Reason) => act._tag !== "Drag" && (_tag === "NotFound" || _tag === "NotUsable")
+const pointOf = (target: Target | undefined) => target !== undefined && isPoint(target) ? target : undefined
+const pointsOf = (request: Request): Points => ({
+  on: pointOf("on" in request ? request.on : "over" in request ? request.over : undefined),
+  to: request._tag === "Drag" ? pointOf(request.to) : undefined
+})
+/** What is written in a field for a secret is one, though the program may not say so. */
+const written = ({ isSecret }: Element, text: string | Redacted.Redacted) =>
+  isSecret === true && Predicate.isString(text) ? Redacted.make(text) : text
+/** An act in words, before its target is found. */
+const tried = (request: Request): string => {
+  const act = ({ _tag, on }: { readonly _tag: string; readonly on: Target }) =>
+    `${String.toLowerCase(_tag)} ${inWords(on)}`
+  return Match.valueTags(request, {
+    Goto: ({ to }) => `go to ${withoutSecrets(to)}`,
+    Back: () => "go back",
+    Reload: () => "reload",
+    Click: act,
+    Hover: act,
+    Drag: ({ on, to }) => `drag ${inWords(on)} to ${inWords(to)}`,
+    Fill: act,
+    Type: () => "type",
+    Press: ({ keys }) => `press ${keys}`,
+    Scroll: ({ over }) => over === undefined ? "scroll" : `scroll ${inWords(over)}`,
+    Select: ({ on }) => `select in ${inWords(on)}`
+  })
+}
+
+/** What a tab's `perform` does, in this kind of browser. */
+export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doing): Tab["perform"] => {
+  /** Finds what an act is for, and gives the act on the page that has it. */
+  const plan = (request: Request) =>
+    Match.valueTags(request, {
+      Goto: ({ to }) => Effect.map(url, (url) => Act.cases.Goto.make({ url, to })),
+      Back: () => Effect.map(url, (url) => Act.cases.Back.make({ url })),
+      Reload: () => Effect.map(url, (url) => Act.cases.Reload.make({ url })),
+      Click: ({ button, count, on }) =>
+        Effect.zipWith(aim(on), url, (element, url) => Act.cases.Click.make({ url, element, button, count })),
+      Hover: ({ on }) => Effect.zipWith(aim(on), url, (element, url) => Act.cases.Hover.make({ url, element })),
+      Drag: ({ on, to }) =>
+        Effect.zipWith(
+          Effect.zip(aim(on), aim(to)),
+          url,
+          ([element, to], url) => Act.cases.Drag.make({ url, element, to })
+        ),
+      Fill: ({ on, text }) =>
+        Effect.zipWith(aim(on), url, (element, url) =>
+          Act.cases.Fill.make({ url, element, text: written(element, text) })),
+      Type: ({ text }) =>
+        Effect.zipWith(aim("cursor"), url, (element, url) =>
+          Act.cases.Type.make({ url, element, text: written(element, text) })),
+      Press: ({ keys }) =>
+        Effect.andThen(
+          Keys.chord(keys),
+          Effect.zipWith(aim("cursor"), url, (element, url) =>
+            Act.cases.Press.make({ url, element, keys }))
+        ),
+      Scroll: ({ by, over }) =>
+        over === undefined
+          ? Effect.map(url, (url) =>
+            Act.cases.Scroll.make({ url, by }))
+          : Effect.zipWith(aim(over), url, (over, url) =>
+            Act.cases.Scroll.make({ url, by, over })),
+      Select: ({ on, options }) =>
+        Effect.zipWith(aim(on), url, (element, url) =>
+          Act.cases.Select.make({ url, element, options }))
+    })
+
+  const whole = Effect.fnUntraced(function*(request: Request) {
+    yield* ready
+    const startedAt = yield* DateTime.now
+    const act = yield* plan(request).pipe(
+      Effect.mapError(couldnt(tried(request)))
+    )
+    let reachedPage = false
+    const reached = Effect.map(Clock.currentTimeMillis, (at) => {
+      reachedPage = true
+      did({ act, at })
+    })
+    const plannedAt = yield* Clock.currentTimeMillis
+    const hooks = yield* Hooks
+    /** The act as the page is now. Where it had to pass a guard, it has to be the one that passed. */
+    const anew = plan(request).pipe(
+      Effect.filterOrFail(
+        (now) => Array.isReadonlyArrayEmpty(hooks) || isSame(act, now),
+        (now) => new NotUsable({ target: placeOf(act), because: "changed", by: placeOf(now) })
+      )
+    )
+    const once = (act: Act) => carryOut(act, pointsOf(request), reached)
+    const happen = Effect.gen(function*() {
+      const isOld = act._tag !== "Goto" && (yield* Clock.currentTimeMillis) - plannedAt >= 100
+      const patience = yield* Patience
+      const again = Effect.flatMap(anew, once).pipe(
+        Effect.retry({ while: isMoving, schedule: Schedule.during(patience) })
+      )
+      yield* Effect.flatMap(isOld ? anew : Effect.succeed(act), once).pipe(Effect.catchIf(isMoving, () => again))
+    }).pipe(
+      Effect.mapError((reason) => {
+        if (isMiss(act, reason)) reachedPage = false
+        return new PageError({ tried: format(act), reason, reachedPage })
+      })
+    )
+    const guarded = Array.reduceRight(
+      hooks,
+      happen,
+      (perform, hook, i) => Effect.provideService(hook(perform, act, page()), Hooks, Array.drop(hooks, i + 1))
+    )
+    const result = yield* Effect.result(guarded)
+    // What shows from now on is this act's doing too.
+    if (reachedPage) yield* reached
+    const failure = Result.isFailure(result) ? { error: result.failure.message } : {}
+    yield* tell((on) => PageEvent.cases.Acted.make({ ...on, act, startedAt, reachedPage, ...failure }))
+    return yield* Effect.fromResult(result)
+  })
+  return (request) => turns.act(whole(request))
+}

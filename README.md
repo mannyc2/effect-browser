@@ -1,0 +1,258 @@
+# effect-browser
+
+Use Chrome from Effect programs, by steps of your own or a language model's. This one searches a site and prints the page:
+
+```ts
+import { Browserbase } from "@effect-browser/browserbase"
+import { Chromium } from "@effect-browser/chromium"
+import { NodeRuntime, NodeServices } from "@effect/platform-node"
+import { Console, Effect, FileSystem, Layer, Schema, Stream } from "effect"
+import { Locator, Outline, Page } from "effect-browser"
+import { FetchHttpClient } from "effect/http"
+
+const search = Effect.fn("search")(function*(words: string) {
+  yield* Page.goto("https://news.example")
+  yield* Page.fill(Locator.label("Search"), words)
+  yield* Page.press("Enter")
+  yield* Page.waitFor(Locator.role("heading", { name: /results/ }))
+  yield* Console.log(Outline.format(yield* Page.outline)) // the page in words, as a model reads it
+}, Effect.timeout("30 seconds"))
+
+const local = search("effect").pipe(Effect.provide(Chromium.layer), Effect.provide(NodeServices.layer))
+const hosted = search("effect").pipe(Effect.provide(Browserbase.layer), Effect.provide(FetchHttpClient.layer))
+NodeRuntime.runMain(local)
+```
+
+**It isn't on npm yet.** What npm has under this name is the library before this one, from
+[effect-agent-browserbase](https://github.com/mannyc2/effect-agent-browserbase), with another API. To try this one, clone it. It
+needs [Bun](https://bun.sh), and a Chrome or Chromium installed, or `CHROMIUM_PATH` set to where one is.
+
+```sh
+git clone https://github.com/mannyc2/effect-browser.git && cd effect-browser && bun install
+bun checks/smoke.ts # searches a made-up news site and signs in. Put programs of your own beside it.
+```
+
+- **You provide the page.** `Page` functions work on the page at hand, the service `Page.Page`. `Chromium.layer` starts a
+  `Browser.Browser` and gives its first page, each time you provide it. `Browserbase.layer` does so elsewhere, with the key in
+  `BROWSERBASE_API_KEY`. (Its package isn't built yet: the checks use a stand-in with the same layer.)
+- **You pipe a program through how it's done:** `program.pipe(Browser.onDialog(…))`, `program.pipe(Act.guard(…))`.
+- **Time is yours.** Input waits up to 10 seconds for its target, and `Page.waitFor` for ever. Bound them with `Effect.timeout`.
+
+## Everything a page does
+
+Without parentheses it is an effect, or a stream where the list says so.
+
+- **Go:** `goto(url)`, `back`, `reload`, `close`, `resize({ width: 1280, height: 720 })`.
+- **Act:** `click(target)`, `click(target, { button: "right", count: 2 })`, `hover(target)`, `drag(from, to)`,
+  `fill(field, text)` in place of what a field holds, `type(text)` where the cursor is, `press("Control+A")`,
+  `select(field, "Norway")`, `check(field)` and `check(field, false)` for a checkbox, `scroll({ y: 600 })`. A `text` can be
+  `Redacted`, and is so by itself in a field for a password, a card or a code.
+  `Page.click(row).pipe(Page.holding("Shift"))` keeps a key down. What the page moves or draws anew meanwhile is found again. A
+  press that would get to something else in its place never reaches the page.
+- **Read:** `text`, `textOf(target)`, `title`, `url`, `outline`; `find(locator)` gives every match now, and none is `[]`;
+  `evaluate(schema, run, ...args)` runs a function in the page.
+- **Wait:** `waitFor(locator)` gives the first element to show, `waitForGone(locator)` ends when none is left.
+  After `goto` a page is `settled` already. `still` waits for the picture of a canvas to stop moving.
+- **See:** `screenshot` and `screenshotOf(target)` give `{ data, mediaType, box, shownAt }`, where `data` is the JPEG's bytes.
+- **Follow,** as streams: `follow(read)` gives what any read gives, now and each time that changes. `screencast` gives
+  screenshots, `changes` what changed, and `events` navigations, requests, errors and acts.
+- **Another tab,** as a layer: `layer` is a new one, `layerOpenedBy(effect)` the one that a click opens, `layerId(id)` one
+  that is open.
+- **Chrome's own protocol:** `send(command, params)` gives Chrome's typed answer, `on(event)` is a stream.
+  `addInitScript(run, ...args)` runs a function before a page's own scripts.
+
+A **target** is a `Locator` that only one element matches, an element that `find` gave, or a point `{ x, y }`.
+`Locator.role("button", { name: "Send" })`, `label("Email")`, `text("Add")`, `placeholder("Search")` and `testId("cart")` find
+elements. **A string is the whole name, label or text.** For a part of it, use a RegExp: `label(/email/i)`. Two functions
+narrow any of them down: `Locator.role("listitem").pipe(Locator.showing("Lisbon"))` to what shows a text, since only controls,
+headings, rows and cells have theirs as a name, and `button.pipe(Locator.inside(row))` to what is inside something else.
+
+```ts
+const Rows = Schema.Array(Schema.Struct({ city: Schema.String, degrees: Schema.FiniteFromString }))
+// The function runs in the page, so it sees the page's globals and nothing of the program's.
+const weather = Page.evaluate(
+  Rows,
+  () =>
+    Array.from(document.querySelectorAll<HTMLTableRowElement>("#today tbody tr"), (row) => ({
+      city: row.cells[0]?.innerText,
+      degrees: row.cells[1]?.innerText
+    }))
+)
+
+const photo = Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem
+  yield* fs.writeFile("page.jpg", (yield* Page.screenshot).data)
+})
+
+// Every function fails with one `PageError`. `isRetryable` is true only if the page can't have noticed the first try. Its
+// `reason` is `NotFound`, `Ambiguous`, `NotUsable`, `NotLoaded`, `Refused`, `ScriptThrew`, `PageGone` or `BrowserLost`.
+const send = Page.click(Locator.role("button", { name: "Send" })).pipe(
+  Effect.retry({ times: 2, while: (error) => error.isRetryable }),
+  Effect.catchReason("PageError", "NotFound", () => Console.log("Nothing to send."))
+)
+
+// Each effect given `Page.layer` has a tab of its own, which closes when that effect ends. So do all you want there in one.
+const cities = Effect.forEach(
+  ["oslo", "bergen"],
+  (city) => Page.goto(`https://${city}.example`).pipe(Effect.andThen(Page.text), Effect.provide(Page.layer)),
+  { concurrency: 2 }
+)
+const receipt = Page.text.pipe(
+  Effect.provide(Page.layerOpenedBy(Page.click(Locator.role("link", { name: "Receipt" }))))
+)
+
+const prices = Page.follow(Page.textOf(Locator.testId("price"))).pipe(Stream.runForEach((price) => Console.log(price)))
+const three = Page.follow(Page.find(Locator.role("listitem"))).pipe( // wait until something of your own is so
+  Stream.takeUntil((items) => items.length >= 3),
+  Stream.runDrain
+)
+const cookies = Page.send("Storage.getCookies").pipe(Effect.map(({ cookies }) => cookies.map((cookie) => cookie.name)))
+```
+
+## Decide for every tab
+
+These hold for all that a program does, in every tab, a model's tool calls included.
+
+```ts
+import { Act, Browser } from "effect-browser"
+import { HttpServerResponse } from "effect/http"
+const visit = search("effect").pipe(
+  // The page's `confirm` and `prompt` boxes: `true` for OK, `false` for Cancel, or a prompt's text. Without this, Cancel.
+  Browser.onDialog((dialog) => Effect.succeed(dialog.message.startsWith("Leave"))),
+  // Requests whose whole address matches: answer them, `Browser.block` them, or let them go with `Browser.pass`.
+  Browser.onRequest("*://tracker.example/*", Browser.block),
+  Browser.onRequest({ resourceType: "Image" }, Browser.block), // or "Font", "Media", "Script", "Stylesheet"
+  // Stay on one site, wherever a link or a script leads. A guard on `goto` alone wouldn't do that.
+  Browser.onRequest(
+    { resourceType: "Document" },
+    ({ url }) => url.startsWith("https://news.example/") ? Browser.pass : Browser.block
+  ),
+  // An answer is what `HttpRouter.add` takes: a response, an effect or a function.
+  Browser.onRequest(
+    "*/api/user",
+    (request) => request.method === "GET" ? HttpServerResponse.json({ name: "Ada" }) : Browser.pass
+  ),
+  // Every open tab, and each new one before its scripts run.
+  Browser.onPage(Page.addInitScript((theme) => localStorage.setItem("theme", theme), "dark")),
+  // Every act, before it happens. `perform` does it, and `false` or a failure refuses it. An act is data: its `_tag` is
+  // `Click`, `Press`, `Fill` and so on, and `element` has the `role` and `name` of what it is done to, and where a link leads.
+  // If that has changed by the time a slow guard lets it pass, the act fails with `NotUsable`.
+  Act.transform((perform, act) => Effect.andThen(Effect.log(Act.format(act)), perform)),
+  Act.guard((act) => Effect.succeed(act._tag !== "Click" || act.element.name !== "Buy"))
+)
+const captcha = Act.pauseUntil(Page.waitFor(Locator.text(/Thank you/))) // the program's own acts wait while a person acts
+```
+
+## Let a model do it
+
+```ts
+import { BrowserTools } from "effect-browser"
+import { Chat, Decision, DecisionModel, McpProtocol, McpServer } from "effect/ai"
+const Hotel = Schema.Struct({ name: Schema.String, stars: Schema.Number })
+const hotel = Effect.gen(function*() { // needs a LanguageModel, and a Browser and Page to start from
+  const chat = yield* Chat.empty
+  const task = { prompt: "Which hotel in Bergen has the best view?", toolkit: BrowserTools.toolkit, maxSteps: 50 }
+  yield* chat.streamText(task).pipe(Stream.runDrain) // the model uses the tools until it is done, 50 rounds at most
+  return (yield* chat.generateObject({ prompt: "Give your answer.", schema: Hotel })).value
+  // or in plain words: (yield* chat.generateText({ prompt: "Give your answer." })).text
+}).pipe(Effect.provide(BrowserTools.layer))
+
+const Posting = Decision.make({
+  input: Act.Act,
+  decisions: { posts: Decision.probability({ instructions: "Doing this posts something in public." }) }
+})
+const quiet = hotel.pipe(Act.guard(Effect.fnUntraced(function*(act) {
+  if (act._tag !== "Click" && act._tag !== "Press") return
+  const { answers } = yield* DecisionModel.decide(Posting, { input: act })
+  if (answers.posts.probability > 0.5) return yield* Act.refuse("It would post in public.") // the model is told
+})))
+
+const server = McpServer.layerStdio({
+  name: "browser",
+  version: "1.0.0",
+  protocols: [McpProtocol.v2025_11_25],
+  registrations: McpServer.toolkit(BrowserTools.toolkit)
+})
+const mcp = Layer.launch(server.pipe( // for any MCP client: NodeRuntime.runMain(mcp)
+  Layer.provide(BrowserTools.layer),
+  Layer.provide(Chromium.layer),
+  Layer.provide(NodeServices.layer)
+))
+```
+
+`BrowserTools.toolkit` is all of `Look`, `Find`, `Screenshot`, `Wait`, `Tabs`, which only read, and `Goto`, `Back`, `SwitchTab`,
+`Click`, `Hover`, `Drag`, `Fill`, `Type`, `Press`, `Select`, `Scroll`. For some of them use `Toolkit.make(BrowserTools.Look, …)`
+from `effect/ai`, with the same layer. `Toolkit.merge` adds tools of your own. `Goto` takes a model to web addresses only, not
+to files of your computer.
+
+Secrets stay out of all words and JSON, so out of a model's sight and your logs: what a field for a password, a card or a code
+holds is `••••`, what is written there is `<redacted>`, and an address goes without its passwords and tokens. Your program has
+each address whole, and a screenshot shows what the page does.
+
+## Follow it, show it, keep it going
+
+```ts
+import { Change, Moment, Presentation } from "effect-browser"
+import { LanguageModel, Prompt } from "effect/ai"
+import { ChildProcess } from "effect/process"
+// What changed in each minute, and a screenshot of how it ended, as a prompt that holds both.
+const alerts = Moment.every("1 minute").pipe(
+  Stream.map((moment) => Prompt.setSystem(Moment.toPrompt(moment), "Does anything here look wrong?")),
+  Stream.mapEffect((prompt) => LanguageModel.generateText({ prompt })),
+  Stream.runForEach((answer) => Console.log(answer.text))
+)
+const added = Page.click(Locator.text("Add")).pipe(Change.during, Effect.map(Change.format)) // what a click changed
+const sizes = Page.screencast.pipe( // the page live: a slow reader skips to the newest picture
+  Stream.runForEach((shot) => Console.log(shot.shownAt, shot.data.length))
+)
+const shown = search("effect").pipe(Presentation.perform) // with a pointer, typing and pauses like a person's
+
+// It ends when the browser is lost, or after 2 hours, and starts again on a new one: `forever` goes around `provide`.
+const forDays = <E>(show: Effect.Effect<never, E, Browser.Browser | Page.Page>) =>
+  show.pipe(
+    Browser.untilLost,
+    Effect.timeoutOption("2 hours"),
+    Effect.provide(Browserbase.layer),
+    Effect.forever
+  )
+// Two parts share a browser. Once it is lost, both go on in the next.
+const together = Effect.gen(function*() {
+  const browsers = yield* Browser.keep(Browserbase.layer)
+  yield* sizes.pipe(Browser.untilLost, Effect.provide(browsers.get), Effect.forever, Effect.forkScoped)
+  return yield* alerts.pipe(Browser.untilLost, Effect.provide(browsers.get), Effect.forever)
+})
+const mine = search("effect").pipe( // in a new tab of a Chrome that runs already with --remote-debugging-port=9222
+  Effect.provide(Browser.layerUrl("http://127.0.0.1:9222")),
+  Effect.provide(FetchHttpClient.layer)
+)
+const contained = search("effect").pipe( // with flags of your own: in most containers Chromium needs `--no-sandbox`
+  Effect.provide(Chromium.layerCommand(ChildProcess.make("/usr/bin/chromium", ["--headless", "--no-sandbox"]))),
+  Effect.provide(NodeServices.layer)
+)
+```
+
+## Test it without a browser
+
+This one needs `happy-dom` installed. Links and forms lead on, fields hold what is typed, and a page's own scripts don't run.
+
+```ts
+import { assert, it } from "@effect/vitest"
+import { TestBrowser } from "effect-browser"
+it.effect("searches", () =>
+  Effect.gen(function*() {
+    yield* search("effect")
+    assert.deepStrictEqual(yield* TestBrowser.acts, [ // a click is `click "Send"`, a secret `fill "Pin" with <redacted>`
+      `go to https://news.example`,
+      `fill "Search" with "effect"`,
+      `press Enter`
+    ])
+  }).pipe(Effect.provide(TestBrowser.layer({ // the HTML at each address
+    "https://news.example": `<form action="/results"><label>Search <input name="q"></label></form>`,
+    "https://news.example/results": `<h1>3 results</h1>`
+  }))))
+```
+
+What has a default can be swapped with `Effect.provideService`: `Page.Patience` and `Page.Ready` for waiting, `Presentation.Path`,
+`Typing` and `Scrolling` for viewers, `BrowserTools.ScreenshotSize` for models.
+
+`Locator` is Effect's own, which Effect still marks as experimental, so this library names one minor version of `effect`.

@@ -1,0 +1,189 @@
+/** What must not leak or go wrong: secrets in fields and addresses, acts approved before a page changed, stray keys. */
+import { assert, describe, it } from "@effect/vitest"
+import * as Act from "effect-browser/Act"
+import * as Locator from "effect-browser/Locator"
+import * as Outline from "effect-browser/Outline"
+import * as Page from "effect-browser/Page"
+import * as TestBrowser from "effect-browser/TestBrowser"
+import * as Array from "effect/Array"
+import * as Effect from "effect/Effect"
+import { flow } from "effect/Function"
+import * as Redacted from "effect/Redacted"
+import * as Schema from "effect/Schema"
+import * as String from "effect/String"
+
+const toJson = /*#__PURE__*/ Schema.encodeEffect(
+  /*#__PURE__*/ Schema.fromJsonString(/*#__PURE__*/ Schema.toCodecJson(Act.Act))
+)
+/** Keeps each act of a program, in words and as JSON. */
+const keeping = (kept: Array<string>) =>
+  Act.guard(Effect.fnUntraced(function*(act) {
+    kept.push(Act.format(act), yield* Effect.orDie(toJson(act)))
+  }))
+const failing = flow(Effect.flip<void, { readonly message: string }, Page.Page>, Effect.map(({ message }) => message))
+
+describe("a field for a secret", () => {
+  const site = TestBrowser.layer({
+    "https://pay.example/saved": `<label>Password <input type="password" value="hunter2"></label>`,
+    "https://pay.example":
+      `<label>Password <input type="password"></label><label>Card <input autocomplete="cc-number"></label>
+      <label>Code <input autocomplete="section-a one-time-code"></label><label>Name <input autocomplete="name"></label>`
+  })
+  it.effect("keeps what a program writes there as it is", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://pay.example")
+      const kept: Array<string> = []
+      yield* Effect.gen(function*() {
+        yield* Page.fill(Locator.label("Password"), "hunter2")
+        yield* Page.type("!")
+        yield* Page.fill(Locator.label("Card"), "4111111111111111")
+        yield* Page.fill(Locator.label("Code"), "123456")
+        yield* Page.fill(Locator.label("Name"), "Ada")
+      }).pipe(keeping(kept))
+      const held = yield* Page.evaluate(
+        Schema.Array(Schema.String),
+        () => globalThis.Array.from(document.querySelectorAll("input"), ({ value }) => value)
+      )
+      assert.deepStrictEqual(held, ["hunter2!", "4111111111111111", "123456", "Ada"])
+      kept.push(Outline.format(yield* Page.outline), ...yield* TestBrowser.acts)
+      const said = Array.join(kept, "\n")
+      for (const secret of ["hunter2", "4111", "123456"]) assert.notInclude(said, secret)
+      for (const words of [`fill "Card" with <redacted>`, "type <redacted>", `"Code" = "••••"`, `"Name" = "Ada"`]) {
+        assert.include(said, words)
+      }
+      assert.include(said, `"isSecret":true`)
+    }).pipe(Effect.provide(site)))
+
+  it.effect("stays one when the page shows what it holds", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://pay.example/saved")
+      yield* Page.evaluate(Schema.Void, () => {
+        document.querySelector("input")?.setAttribute("type", "text")
+      })
+      yield* Page.click(Locator.label("Password"))
+      yield* Page.type("!")
+      assert.include(Outline.format(yield* Page.outline), `"Password" = "••••"`)
+      assert.deepStrictEqual(Array.takeRight(yield* TestBrowser.acts, 1), ["type <redacted>"])
+    }).pipe(Effect.provide(site)))
+})
+
+describe("an address", () => {
+  const cases = [
+    ["https://ada:pw@a.example/x?q=1", "https://a.example/x?q=1"],
+    [
+      "https://a.example/?access_token=abc&chain=eth#id_token=def",
+      "?access_token=<redacted>&chain=eth#id_token=<redacted>"
+    ],
+    ["https://a.example/cb?code=4f9aQ81kd02mzPq7&state=x", "cb?code=<redacted>&state=x"],
+    ["https://a.example/stock?code=AAPL&tokenAddress=0xdead", "stock?code=AAPL&tokenAddress=0xdead"],
+    [
+      "https://a.example/p;jsessionid=9A?user%5Bpassword%5D=x%26y",
+      "p;jsessionid=<redacted>?user%5Bpassword%5D=<redacted>"
+    ],
+    [
+      "https://a.example/#/in?next=https%3A%2F%2Fb.example%3Ftoken%3Dabc%26lang%3Dno",
+      "%3Ftoken%3D<redacted>%26lang%3Dno"
+    ],
+    ["data:text/html,<a href='?token=abc'>x</a>", "?token=abc"]
+  ] as const
+  it.effect("goes without its secrets into words and data, but not to a program", () =>
+    Effect.gen(function*() {
+      for (const [to, wanted] of cases) {
+        const act = Act.Act.cases.Goto.make({ url: to, to })
+        const json = yield* toJson(act)
+        assert.include(Act.format(act), wanted)
+        assert.strictEqual(String.split(json, wanted).length, 3, json)
+        assert.strictEqual(act.to, to)
+      }
+    }))
+
+  const site = TestBrowser.layer({
+    "https://a.example": `<a href="/b?token=abc&page=2">Next</a>`,
+    "https://a.example/b": `<title>B</title><p>Two</p>`
+  })
+  it.effect("does so where a page has it", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      const kept: Array<string> = []
+      yield* Page.click(Locator.text("Next")).pipe(keeping(kept))
+      assert.strictEqual(yield* Page.url, "https://a.example/b?token=abc&page=2")
+      kept.push(
+        Outline.format(yield* Page.outline),
+        yield* failing(Page.goto("https://nobody:pw@b.example/?token=abc"))
+      )
+      const said = Array.join(kept, "\n")
+      for (const secret of ["abc", "nobody", "pw"]) assert.notInclude(said, secret)
+      assert.include(said, `"leadsTo":"https://a.example/b?token=<redacted>&page=2"`)
+    }).pipe(Effect.provide(site)))
+})
+
+describe("an act that a guard lets pass", () => {
+  const site = TestBrowser.layer({
+    "https://shop.example":
+      `<button id="pay">Pay €10</button><div id="tip" data-testid="tip">Tip €1</div><table><tr><td>Coin</td><td id="price" data-testid="price">64,123.50</td>
+      <td><button id="buy">Buy</button></td></tr></table><ul><li><b id="who">Ada</b> <button id="delete">Delete</button></li></ul>`
+  })
+  /** Clicks, while a slow guard lets the page change. */
+  const clicking = (target: Locator.Locator, change: () => void) =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://shop.example")
+      yield* Page.click(target).pipe(
+        Act.guard(() => Effect.andThen(Page.evaluate(Schema.Void, change), Effect.sleep("150 millis")))
+      )
+    })
+  it.live("is not done to something else", () =>
+    Effect.gen(function*() {
+      const failures = yield* Effect.forEach(
+        [
+          clicking(Locator.role("button", { name: /Pay/ }), () =>
+            document.querySelector("#pay")?.setAttribute("aria-label", "Pay €1000")),
+          clicking(Locator.testId("tip"), () =>
+            document.querySelector("#tip")?.replaceChildren("Tip €100")),
+          clicking(Locator.text("Delete"), () => document.querySelector("#who")?.replaceChildren("Bob")),
+          clicking(Locator.text("Buy"), () => history.pushState(null, "", "/other"))
+        ],
+        failing,
+        { concurrency: 1 }
+      )
+      const at = "at https://shop.example/"
+      assert.deepStrictEqual(failures, [
+        `Couldn't click "Pay €10": button "Pay €10" ${at} changed while a guard decided, to button "Pay €1000" ${at}.`,
+        `Couldn't click "Tip €1": div "Tip €1" ${at} changed while a guard decided, to div "Tip €100" ${at}.`,
+        `Couldn't click "Delete": button "Delete" in listitem "Ada Delete" ${at} changed while a guard decided, to ` +
+        `button "Delete" in listitem "Bob Delete" ${at}.`,
+        `Couldn't click "Buy": button "Buy" in row "Coin 64,123.50 Buy" ${at} changed while a guard decided, to ` +
+        `button "Buy" in row "Coin 64,123.50 Buy" ${at}other.`
+      ])
+      assert.strictEqual(Array.filter(yield* TestBrowser.acts, String.startsWith("click")).length, 0)
+    }).pipe(Effect.provide(site)))
+
+  it.live("is done though a price beside it moves, or the element is drawn anew", () =>
+    Effect.gen(function*() {
+      const price = () => document.querySelector("#price")?.replaceChildren("64,125.10")
+      yield* clicking(Locator.text("Buy"), price)
+      yield* clicking(Locator.testId("price"), price)
+      yield* clicking(Locator.text("Buy"), () => {
+        const buy = document.querySelector("#buy")
+        buy?.replaceWith(buy.cloneNode(true))
+      })
+      assert.strictEqual(Array.filter(yield* TestBrowser.acts, (act) => act === `click "Buy"`).length, 2)
+    }).pipe(Effect.provide(site)))
+})
+
+describe("typing with the cursor on a control", () => {
+  const site = TestBrowser.layer({
+    "https://a.example": `<button onclick="document.title = 'gone'">Delete all</button><label>Name <input></label>`
+  })
+  it.effect("presses nothing by a space, but leaves letters to the page", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      yield* Page.click(Locator.text("Delete all"))
+      const wrong = `Couldn't type "hello world": button "Delete all" is another kind of element.`
+      assert.strictEqual(yield* failing(Page.type("hello world")), wrong)
+      assert.include(yield* failing(Page.type(Redacted.make("a\n"))), "type <redacted>: button")
+      yield* Page.type("hello")
+      yield* Page.click(Locator.label("Name"))
+      yield* Page.type("hello world")
+      assert.strictEqual(yield* Page.textOf(Locator.label("Name")), "hello world")
+    }).pipe(Effect.provide(site)))
+})

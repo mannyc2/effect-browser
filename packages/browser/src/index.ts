@@ -1,0 +1,13 @@
+/** Effect programs that use a web browser. Start with `Page` and `Locator`. */
+export * as Act from "./Act.ts"
+export * as Browser from "./Browser.ts"
+export * as BrowserTools from "./BrowserTools.ts"
+export * as Change from "./Change.ts"
+export * as Locator from "./Locator.ts"
+export * as Moment from "./Moment.ts"
+export * as Outline from "./Outline.ts"
+export * as Page from "./Page.ts"
+export * as PageError from "./PageError.ts"
+export * as PageEvent from "./PageEvent.ts"
+export * as Presentation from "./Presentation.ts"
+export * as TestBrowser from "./TestBrowser.ts"

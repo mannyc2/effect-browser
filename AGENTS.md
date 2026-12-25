@@ -1,0 +1,14 @@
+# Working here
+
+- `bun run ready` is the gate: types, lint, tests, the README's code, breakages and a real Chrome. It takes a minute.
+  `CHROMIUM_PATH` names the Chrome to use. Run `bun run chrome` with an installed Chrome and with a headless shell before you
+  call a change to `internal/chrome` or `internal/document` done, as the two differ. `bun checks/public.ts` visits real sites.
+- The rules for Effect code are those of [effect-diagram](https://github.com/mannyc2/effect-diagram): its `docs/patterns.md` and
+  `docs/layout.md`. The linter knows most.
+- Read `node_modules/effect/AGENTS.md` before you write Effect code, and look for a function in Effect before you write one.
+- Keep it small. `bun run size` says how large each part is: before you add, look for what can go.
+- A new behaviour gets a test that fails without it. `checks/break.ts` breaks behaviours on purpose: add yours.
+- The README is the whole manual. When a newcomer with nothing else guesses wrong, change the library or the README.
+  `bun checks/trial.ts FOLDER` runs ten programs written that way.
+- No model calls and no hosted browsers in checks: models are scripted, and a local Chromium stands in for Browserbase.
+- Never name the library's users, or commit keys, addresses of sessions or account ids.

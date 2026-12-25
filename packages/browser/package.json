@@ -1,0 +1,31 @@
+{
+  "name": "effect-browser",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Use Chrome from Effect programs, by steps of your own or a language model's",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mannyc2/effect-browser.git",
+    "directory": "packages/browser"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./internal/*": null
+  },
+  "dependencies": {
+    "devtools-protocol": "0.0.1781925"
+  },
+  "peerDependencies": {
+    "effect": "~4.2.2",
+    "happy-dom": "^21.0.4"
+  },
+  "peerDependenciesMeta": {
+    "happy-dom": {
+      "optional": true
+    }
+  }
+}
