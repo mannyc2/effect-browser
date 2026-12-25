@@ -3,6 +3,7 @@ import * as Array from "effect/Array"
 import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as Base64 from "effect/encoding/Base64"
+import * as Exit from "effect/Exit"
 import * as Formatter from "effect/Formatter"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Url from "effect/http/Url"
@@ -16,6 +17,7 @@ import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
 import * as SubscriptionRef from "effect/SubscriptionRef"
+import type * as Take from "effect/Take"
 import type * as HappyDom from "happy-dom"
 import { format } from "../../Act.ts"
 import { CommandFailed, NotFound, NotLoaded, NotUsable, type Reason, ScriptThrew } from "../../PageError.ts"
@@ -79,7 +81,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
   function*(shared, opener) {
     const { done, gate, last, opened, rules, scope, setups, site, tabs } = shared
     const id = Id.make(`test-${++last.tab}`)
-    const events = yield* PubSub.unbounded<PageEvent>()
+    const events = yield* PubSub.unbounded<Take.Take<PageEvent>>()
     const nothing = Tree.make({ url: "about:blank", title: "", root: undefined })
     const shown = yield* SubscriptionRef.make<Outline>(nothing)
     const scripts: Array<string> = []
@@ -95,7 +97,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
     let lastAct: Changes.Done | undefined
 
     const tell: Performing.Tell = (event) =>
-      Effect.flatMap(DateTime.now, (at) => PubSub.publish(events, event({ at, page: id })))
+      Effect.flatMap(DateTime.now, (at) => PubSub.publish(events, [event({ at, page: id })]))
     const ask = <K extends keyof World>(method: K, ...args: Parameters<World[K]>) =>
       trusted<ReturnType<World[K]>>(window.eval(Script.ask(method, ...args)))
     const does = <K extends keyof Pretend>(method: K, ...args: Parameters<Pretend[K]>) => {
@@ -249,10 +251,11 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
       screenshot,
       screencast: Stream.concat(Stream.fromEffect(pictured(viewport)), Stream.never),
       changes: Changes.follow(SubscriptionRef.changes(shown), () => lastAct),
-      events: Stream.fromPubSub(events),
-      close: Effect.andThen(
-        Effect.sync(() => tabs.delete(page)),
-        tell((on) => PageEvent.cases.Closed.make({ ...on, because: "closed" }))
+      events: Stream.fromPubSubTake(events),
+      close: Effect.sync(() => tabs.delete(page)).pipe(
+        Effect.andThen(tell((on) => PageEvent.cases.Closed.make({ ...on, because: "closed" }))),
+        Effect.andThen(PubSub.end(events, Exit.void)),
+        Effect.asVoid
       ),
       addInitScript: (source) => Effect.sync(() => scripts.push(source)),
       // A page's own scripts don't run here, so none would notice the size of the window or a key that is held.

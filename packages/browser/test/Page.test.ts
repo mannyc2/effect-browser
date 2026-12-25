@@ -7,7 +7,9 @@ import * as Page from "effect-browser/Page"
 import * as TestBrowser from "effect-browser/TestBrowser"
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import { flow } from "effect/Function"
+import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
@@ -74,6 +76,18 @@ describe("going places", () => {
         `Couldn't go back: the page before this one didn't load: there is none.`
       ])
     }).pipe(Effect.provide(news)))
+
+  it.effect("tells what happens in a tab until that is closed", () =>
+    Effect.gen(function*() {
+      const context = yield* Layer.build(Page.layer)
+      const told = yield* Effect.forkChild(
+        Stream.runCollect(Stream.map(Page.events, ({ _tag }) => _tag)).pipe(Effect.provideContext(context)),
+        { startImmediately: true }
+      )
+      yield* Effect.andThen(Page.goto("https://news.example"), Page.close).pipe(Effect.provideContext(context))
+      const all = yield* Fiber.join(told)
+      assert.deepStrictEqual([Array.contains(all, "Loaded"), Array.takeRight(all, 1)], [true, ["Closed"]])
+    }).pipe(Effect.scoped, Effect.provide(news)))
 
   it.effect("finds a tab again by its id, until it is closed", () =>
     Effect.gen(function*() {

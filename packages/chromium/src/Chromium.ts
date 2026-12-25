@@ -2,12 +2,14 @@
  * Starts a Chromium on this machine for as long as the program runs. Each time one of these layers is provided, it starts
  * another. To share one, provide it once around all that use it.
  */
+import * as Cdp from "@effect-browser/cdp/Cdp"
 import * as Browser from "effect-browser/Browser"
 import type * as Page from "effect-browser/Page"
 import * as Array from "effect/Array"
 import * as Config from "effect/Config"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
@@ -81,28 +83,36 @@ export const headless: Effect.Effect<ChildProcess.StandardCommand, ChromiumError
         ...noKeychain
       ]))
 
-const listening = /^DevTools listening on (ws:.+)$/
-/** The address that a Chromium writes once it listens. The rest of what it writes says why, if it never does. */
-const addressOf = Effect.fnUntraced(function*(chromium: ChildProcessSpawner.ChildProcessHandle) {
-  const address = yield* Deferred.make<string, ChromiumError>()
+type Started = Effect.Success<ReturnType<typeof Cdp.socketPipe>>
+/** The connection to a Chromium once it answers, and once it listens on a port too if that was asked for. */
+const answering = Effect.fnUntraced(function*({ chrome, socket }: Started, hasPort: boolean) {
+  const listens = yield* Deferred.make<void>()
   const log: Array<string> = []
   const never = (what: string) =>
     Effect.failSync(() => new ChromiumError({ message: Array.join([what, ...log], "\n") }))
-  yield* chromium.stderr.pipe( // to its end, as a full pipe would block Chromium
+  const writing = yield* chrome.stderr.pipe( // to its end, as a full pipe would block Chromium
     Stream.decodeText(),
     Stream.splitLines,
-    Stream.runForEach((line): Effect.Effect<unknown> => {
-      const [, url] = listening.exec(line) ?? []
-      return url === undefined ? Effect.sync(() => log.push(line)) : Deferred.succeed(address, url)
-    }),
+    Stream.runForEach((line): Effect.Effect<unknown> =>
+      String.startsWith(line, "DevTools listening on ")
+        ? Deferred.succeed(listens, undefined)
+        : Effect.sync(() => log.push(line))
+    ),
     Effect.ignore,
-    Effect.andThen(Deferred.complete(address, never("Chromium ended while it started."))),
     Effect.forkScoped
   )
-  return yield* Effect.timeoutOrElse(Deferred.await(address), {
-    duration: "30 seconds",
-    orElse: () => never("Chromium didn't start within 30 seconds.")
-  })
+  const reader = yield* socket.reader
+  const writer = yield* socket.writer
+  yield* writer.write(`{"id":0,"method":"Browser.getVersion"}`)
+  yield* reader.pull.pipe(
+    Effect.andThen(hasPort ? Deferred.await(listens) : Effect.void),
+    Effect.catch(() => Effect.andThen(Fiber.await(writing), never("Chromium ended while it started."))),
+    Effect.timeoutOrElse({
+      duration: "30 seconds",
+      orElse: () => never("Chromium didn't start within 30 seconds.")
+    })
+  )
+  return { reader, writer }
 })
 
 /** Without this, Chrome covers a page with a warning once a leaked password is typed there, and the page gets no click. */
@@ -133,22 +143,33 @@ const isShort = (path: string) => String.length(path) <= 50
  * Asks Chromium to close, and waits until it has. A signal ends its helpers too, and they write down what pages stored only
  * now and then.
  */
-const closed = Effect.fnUntraced(
-  function*(address: string, chromium: ChildProcessSpawner.ChildProcessHandle) {
-    const socket = yield* Socket.makeWebSocket(address)
-    yield* socket.reader
-    const writer = yield* socket.writer
-    yield* writer.write(`{"id":1,"method":"Browser.close"}`)
-    yield* chromium.exitCode
-  },
-  Effect.scoped,
-  Effect.interruptible,
-  Effect.timeout("10 seconds")
-)
+const closed = ({ reader, writer }: Effect.Success<ReturnType<typeof answering>>, { chrome }: Started) => {
+  const reading = Effect.andThen(Effect.ignore(Effect.forever(reader.pull)), Effect.never) // to its end, as above
+  return writer.write(`{"id":0,"method":"Browser.close"}`).pipe(
+    Effect.andThen(Effect.raceFirst(chrome.exitCode, reading)),
+    Effect.timeoutOption("10 seconds"),
+    Effect.ignore
+  )
+}
 
-/** The provider itself, for `Browser.layer`: a socket to the Chromium that a command starts. */
+/**
+ * Chromium ends by itself once this program is gone. But if that was killed, nobody is left to remove the folder. So a shell
+ * waits for the end of what it reads, which comes when this program has ended, however that was. It gives Chromium ten seconds
+ * then. On a system without a shell, such as Windows, the folder stays.
+ */
+const afterwards = `read -r _; for _ in 1 2 3 4 5 6 7 8 9; do kill -0 "$1" && sleep 1; done; sleep 1; rm -rf "$0"`
+const removing = (folder: string, { chrome }: Started) =>
+  Effect.ignore(
+    ChildProcess.make("sh", ["-c", afterwards, folder, `${chrome.pid}`], { stdout: "ignore", stderr: "ignore" })
+  )
+
+/**
+ * The provider itself, for `Browser.layer`: a socket to the Chromium that a command starts. It goes over a pipe, so nobody else
+ * can speak to this Chromium, unless the command has a `--remote-debugging-port` for them.
+ */
 export const socket = (command: ChildProcess.Command): Browser.Provider<ChromiumError, Needs> =>
-  Layer.unwrap(
+  Layer.effect(
+    Socket.Socket,
     Effect.gen(function*() {
       if (command._tag !== "StandardCommand") {
         return yield* new ChromiumError({ message: "Give one command, not a pipe of several." })
@@ -158,12 +179,9 @@ export const socket = (command: ChildProcess.Command): Browser.Provider<Chromium
       const own = yield* newProfile
       const keeps = has("user-data-dir")
       const profile = keeps ? [] : [`--user-data-dir=${own}`, ...noKeychain]
-      const port = has("remote-debugging-port") ? [] : ["--remote-debugging-port=0"]
       const { env, extendEnv = env === undefined } = command.options
-      const chromium = yield* ChildProcess.make(
-        command.command,
-        [...command.args, ...flags, ...port, ...profile, "about:blank"],
-        {
+      const started = yield* Cdp.socketPipe(
+        ChildProcess.make(command.command, [...command.args, ...flags, ...profile, "about:blank"], {
           ...command.options,
           env: { MAC_CHROMIUM_TMPDIR: own, ...(isShort(own) ? { TMPDIR: own } : {}), ...env },
           extendEnv,
@@ -171,13 +189,14 @@ export const socket = (command: ChildProcess.Command): Browser.Provider<Chromium
           stdout: "ignore",
           stderr: "pipe",
           forceKillAfter: "2 seconds"
-        }
+        })
       )
-      const address = yield* addressOf(chromium)
-      if (keeps) yield* Effect.addFinalizer(() => Effect.ignore(closed(address, chromium)))
-      return Socket.layerWebSocket(address)
+      yield* removing(own, started)
+      const connection = yield* answering(started, has("remote-debugging-port"))
+      if (keeps) yield* Effect.addFinalizer(() => closed(connection, started))
+      return Socket.make({ reader: Effect.succeed(connection.reader), writer: Effect.succeed(connection.writer) })
     }).pipe(Effect.mapError(inWords))
-  ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
+  )
 
 /**
  * The one your own command starts, such as another executable, more flags or a profile to keep. With a `--user-data-dir`,

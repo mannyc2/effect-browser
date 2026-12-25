@@ -6,6 +6,7 @@ import * as Option from "effect/Option"
 import * as Record from "effect/Record"
 import * as String from "effect/String"
 import { NotFound } from "../../PageError.ts"
+import { ending } from "./ending.ts"
 
 type Known = readonly [code: string, keyCode: number, text?: string]
 const named: Readonly<Record<string, Known>> = {
@@ -97,10 +98,9 @@ export const hold = <E2, R2>(
 <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | E2, R | R2> =>
   Array.reduceRight(keys, effect, (inner: Effect.Effect<A, E | E2, R | R2>, key, i) => {
     const before = [...held, ...Array.take(keys, i)]
-    return Effect.acquireUseRelease(
-      send(turn("keyDown", key, before)),
-      () => inner,
-      () => Effect.ignore(send(turn("keyUp", key, before)))
+    // Who is interrupted while it goes down can't know whether it did, so it goes up in any case.
+    return Effect.andThen(send(turn("keyDown", key, before)), inner).pipe(
+      Effect.ensuring(ending(send(turn("keyUp", key, before))))
     )
   })
 
