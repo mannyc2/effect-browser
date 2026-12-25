@@ -200,10 +200,10 @@ const nesting = `<div role=listbox aria-label=Reports>
   </script>`
 const deliberate = () => sleep(300).then((): true => true)
 const ticking = watching(`<p>Updated <span id=clock>0</span></p>
-  <div id=card onclick="this.dataset.n=1" style="position:absolute;left:100px;top:100px;width:300px;height:120px">Bitcoin 64,210</div>
+  <div id=card onclick="this.dataset.n=1" style="position:absolute;left:100px;top:100px;width:300px;height:120px">Bitcoin $64,210.00</div>
   <div style="height:3000px"></div>
   <script>let n = 0
-    setInterval(() => { clock.textContent = String(++n); card.textContent = "Bitcoin " + (64210 + n) }, 50)</script>`)
+    setInterval(() => { clock.textContent = String(++n); card.textContent = "Bitcoin $" + (64210 + n / 4).toFixed(2) }, 50)</script>`)
 
 export default [
   behaviour(
@@ -1394,9 +1394,14 @@ export default [
           `<button id=corner style="position:fixed;left:0;top:0;width:90px;height:60px">Corner</button><div style="height:3000px"></div>`
         ),
         async (page) => {
-          await t.fails(page.click({ x: Number.NaN, y: 2 }))
-          await t.fails(page.hover({ x: 2, y: Infinity }))
-          await t.fails(page.scroll({ y: Number.NaN }))
+          const senseless: Record<string, () => Task<void>> = {
+            "a click": () => page.click({ x: Number.NaN, y: 2 }),
+            "a hover": () => page.hover({ x: 2, y: Infinity }),
+            "a scroll": () => page.scroll({ y: Number.NaN })
+          }
+          const done: Array<string> = []
+          for (const [name, act] of Object.entries(senseless)) await act().then(() => done.push(name), () => {})
+          t.is(done, [], "what is said to be done")
           await t.sleep(200)
           t.is(await logOf(page), [], "what the page noticed")
           await page.click("Corner")
