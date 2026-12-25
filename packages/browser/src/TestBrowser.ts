@@ -28,9 +28,10 @@ export const acts: Effect.Effect<ReadonlyArray<string>, never, TestBrowser> = /*
 )
 
 /**
- * A browser whose web is the HTML given for each address, whatever its query. Links and forms lead where they point, fields
- * hold what is typed, and `Page.evaluate` runs, but not the pages' own scripts. An address that isn't given can't be loaded,
- * unless `Browser.onRequest` answers it. Input whose target isn't there fails at once. Nothing is drawn: pictures are blank,
+ * A browser whose web is the HTML given for each address. Give that without a query: it is found with any, and
+ * `Browser.onRequest` can tell them apart. Links and forms lead where they point, a form also by Enter, fields hold what is
+ * typed, and `Page.evaluate` runs, but not the pages' own scripts. An address that isn't given can't be loaded, unless
+ * `Browser.onRequest` answers it. Input whose target isn't there fails at once. Nothing is drawn: pictures are blank,
  * and only `hidden` and styles in the page hide.
  *
  * Forms and keys do what they do in Chrome, but for what needs a layout, a clipboard or a menu. A click in a text puts the

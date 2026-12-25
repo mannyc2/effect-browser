@@ -98,8 +98,8 @@ Chrome ignores `--remote-debugging-port` and the pipe unless `--user-data-dir` n
 ## Commands
 
 `Page.navigate`, `Runtime.evaluate`: each domain of the protocol is a module, and each command a function of its name. It takes
-the parameters that Chrome describes, or none where all of them are optional, and gives Chrome's answer. What Chrome says about it is on hover, as well as whether it is
-experimental or deprecated.
+the parameters that Chrome describes, or none where all of them are optional, and gives Chrome's answer. What Chrome says about
+it is on hover, as well as whether it is experimental or deprecated.
 
 A command fails with one of two errors:
 
@@ -235,6 +235,32 @@ export const withoutImages = <A, E, R>(program: Effect.Effect<A, E, R>) =>
   }).pipe(Effect.scoped)
 ```
 
+A request can also be held once its response is there. This one changes each page on its way that says it is HTML in UTF-8:
+
+```ts
+import { Cdp, Fetch } from "@effect-browser/cdp"
+import { Effect } from "effect"
+import { Base64 } from "effect/encoding"
+
+export const rewriting = (change: (html: string) => string) =>
+  Effect.gen(function*() {
+    yield* Cdp.answer(Fetch.requestPaused, ({ requestId, responseHeaders = [], responseStatusCode }) =>
+      Effect.gen(function*() {
+        const type = responseHeaders.find(({ name }) =>
+          /^content-type$/i.test(name)
+        )?.value ?? ""
+        if (responseStatusCode !== 200 || !/html.*utf-8/i.test(type)) return // it goes on as it is
+        const { base64Encoded, body } = yield* Fetch.getResponseBody({ requestId })
+        const html = base64Encoded ? yield* Effect.fromResult(Base64.decodeString(body)) : body
+        // Chrome has unpacked the body, so what these two say is no longer so.
+        const headers = responseHeaders.filter(({ name }) => !/^content-(encoding|length)$/i.test(name))
+        const answer = { requestId, responseCode: 200, responseHeaders: headers, body: Base64.encode(change(html)) }
+        yield* Fetch.fulfillRequest(answer)
+      }))
+    yield* Fetch.enable({ patterns: [{ resourceType: "Document", requestStage: "Response" }] })
+  }) // it goes on until the scope around it closes
+```
+
 Every question gets exactly one answer. When the handler returns without one, fails or is interrupted, when Chrome refuses its
 answer, or when nobody answers this kind at all, Chrome gets the one in the last column. A handler that fails is logged as a
 warning. Each question has its own fiber, so a slow handler holds up no other.
@@ -269,7 +295,8 @@ export const inspect = Effect.gen(function*() {
 ## Every tab, frame and worker
 
 `Cdp.forEachTarget(setup)` runs an effect on every target below the session at hand, now and later. On the browser's session
-that is every tab, popup, frame of another site and worker. On a tab's it is the frames and workers in it.
+that is every tab, popup, frame of another site and worker. On a tab's it is the frames and workers in it, but not the tab: run
+the effect there yourself too, as [har](examples/har.ts) does.
 
 ```ts
 import { Cdp, Page, Runtime } from "@effect-browser/cdp"
@@ -300,8 +327,9 @@ export const watch = Cdp.forEachTarget((target) =>
 - Each target has its own `Session` and its own `Scope`. The scope closes when the target does, or crashes, and its finalizers
   get the `SessionEnded` that says which. A crashed tab that is loaded again is a new target.
 - **A target may end right after its last events.** `Cdp.listen` has run its handler on each by then. A fork that reads them from
-  a queue has one more turn, and is interrupted where it waits for something else. If it has to finish, fork it in a scope
-  outside, together with its `Cdp.subscribe`: it ends by itself, as the queue does.
+  a queue has one more turn, and is interrupted where it waits for something else. What has to finish, such as a report of a
+  crash, belongs in a scope outside: `const outside = yield* Effect.scope` before `forEachTarget`, and `Effect.forkIn(outside)`
+  in it, as in [tabs](examples/tabs.ts). A `Cdp.subscribe` that it reads has to be in that scope too, and ends by itself.
 - **To open a tab that this sets up**, create it with `about:blank`, ask it anything, such as
   `Runtime.evaluate({ expression: "0" })` under `Cdp.onTarget(targetId, …)`, and then have it go to the page. It answers once it
   is set up. One that goes sooner, or that is created with the address of the page, loads all the same, but Chrome sometimes
@@ -431,7 +459,7 @@ They are in [`examples`](examples), and run against a real Chrome in this packag
 - The main frame of a tab has the id of its target, and no `parentId`.
 - Pictures and bodies come as base64. `Base64.decode` from `effect/encoding` makes bytes of it.
 - In a page that has just begun to load, `Page.navigate` returns when Chrome has begun, not when the page is there. Wait for
-  `Page.loadEventFired`.
+  `Page.loadEventFired`. For a page that can't be loaded it succeeds too, with an `errorText` in what it gives.
 - `Page.addScriptToEvaluateOnNewDocument` does nothing unless `Page` is on, though Chrome doesn't say so.
 - `Target.setAutoAttach` with a `filter` and `waitForDebuggerOnStart` stops the workers that the filter leaves out, for ever.
   `Cdp.forEachTarget` with `types` doesn't.
@@ -453,8 +481,7 @@ They are in [`examples`](examples), and run against a real Chrome in this packag
 - **Without Effect**, use `chrome-remote-interface`, or Puppeteer's `CDPSession`. This package is for programs made of effects.
 - **For a protocol other than the pinned one**: the types here are of one version, and `chrome-remote-interface` can load those
   of the Chrome it speaks to.
-- **Where each microsecond counts**, `chrome-remote-interface` on Node and Puppeteer's `Connection` on Bun are faster. See
-  [Speed](#speed).
+- **Where each microsecond counts**, take the fastest of those below.
 
 ## Speed
 
