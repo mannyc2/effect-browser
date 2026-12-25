@@ -124,6 +124,7 @@ const ends = [
     ["Chromium.test.ts:52"],
     async (t) => {
       const one = program(t, "end", undefined, t.chrome, "effect-browser-port-life-")
+      await t.until(() => one.started().length > 1 || one.said().includes("ENDED"), "it starts a Chrome", 20_000)
       await one.ready()
       t.ok(await one.ended(), "it ends")
       await leavesNothing(t, one, "end")
