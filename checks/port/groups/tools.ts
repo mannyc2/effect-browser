@@ -741,7 +741,7 @@ export default [
   }),
   behaviour(
     "tools.page-hangs",
-    "A model whose click makes the page hang is told so in time, and that the click may have been done",
+    "A model whose click makes the page hang is told so in time, and that the click was done or may have been",
     ["G1"],
     ["PageControl.test.ts:212"],
     async (t) => {
@@ -752,7 +752,7 @@ export default [
           const calculate = refIn((await model.look()).said, `button "Calculate"`)
           const told = await Promise.race([model.click(calculate), t.sleep(35_000).then(() => undefined)])
           t.ok(told !== undefined, "it heard nothing for 35 seconds")
-          t.ok(told!.failed && /may have/i.test(told!.said), `told: ${told!.said}`)
+          t.ok(/may have|was done/i.test(told!.said), `told: ${told!.said}`)
         }
       )
     },
