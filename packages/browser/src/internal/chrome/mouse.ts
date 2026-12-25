@@ -12,6 +12,7 @@ import { Page, Patience } from "../../Page.ts"
 import { NotUsable, type Reason } from "../../PageError.ts"
 import { Path, Scrolling } from "../../Presentation.ts"
 import type { Ability } from "../document/documentTypes.ts"
+import { ending } from "../page/ending.ts"
 import * as Keys from "../page/keys.ts"
 import type { Box, Element, Point } from "../page/outlineTypes.ts"
 import { PageEvent, type Tab } from "../page/pageTypes.ts"
@@ -160,7 +161,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
     yield* Effect.acquireUseRelease(
       mouse("mousePressed", { ...left, clickCount: 1 }),
       () => carry,
-      (_, exit) => Exit.isSuccess(exit) ? letGo : Effect.ignore(Effect.andThen(Effect.ignore(takeOut), letGo))
+      (_, exit) => Exit.isSuccess(exit) ? letGo : ending(Effect.andThen(Effect.ignore(takeOut), letGo))
     )
   }, Effect.scoped)
   const scroll = Effect.fnUntraced(function*(by: Point, over: Aimed | undefined, reached: Effect.Effect<void, Reason>) {

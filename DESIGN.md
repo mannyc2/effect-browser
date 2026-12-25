@@ -141,7 +141,7 @@ sees before each turn.
 
 - A picture shows what the page does, a card's number too. Only words and data go without secrets.
 - A program's type doesn't say how its acts are done, so a forgotten guard is no type error. A guard sees acts only:
-  `Page.send` and `Page.evaluate` go past it.
+  `Page.send` and `Page.evaluate` go past it, and so does `Page.holding`: to hold Enter down may send a form.
 - A picture shows the window and nothing beyond it. To see all of a long page, a program makes the window as long, and the page
   notices that. Changes are told of the whole page, so a `Moment` may tell of one that its picture doesn't show.
 - What a page marks as `aria-busy` isn't looked at. `goto` ends early where nothing new shows while the content takes long.

@@ -20,7 +20,6 @@ import { type Dialog, type Events as Told, Id, type PageEvent, type Tab } from "
 import * as Performing from "../page/performing.ts"
 import * as Time from "../page/time.ts"
 import * as Tree from "../page/tree.ts"
-import { trusted } from "../page/trusted.ts"
 import type { Gate } from "../page/turns.ts"
 import * as Document from "./document.ts"
 import * as Events from "./events.ts"
@@ -97,7 +96,7 @@ export const make: (
         turns,
         page: () => page,
         ready: running,
-        url: Effect.map(document.run("location.href"), trusted<string>),
+        url: document.place,
         urlToLeave: document.address,
         carryOut: Input.make(session, document, tell, () => page),
         did: (done) => {
