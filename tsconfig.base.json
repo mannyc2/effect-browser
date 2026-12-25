@@ -128,7 +128,8 @@
               "**/packages/browser/src/internal/document/world.ts",
               "**/packages/browser/src/internal/document/pretend.ts",
               "**/packages/diagram/src/internal/pageTime.ts",
-              "**/packages/diagram/src/internal/picture.ts"
+              "**/packages/diagram/src/internal/picture.ts",
+              "**/packages/browser/src/internal/document/keyboard.ts"
             ],
             "options": {
               "diagnosticSeverity": {
