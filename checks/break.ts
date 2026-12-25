@@ -113,7 +113,7 @@ const inBrowser: ReadonlyArray<Break> = [
     "elementAt(pressedBy(root, path), how)",
     "elementAt(path, how)"
   ],
-  ["a guard hears of no form", "internal/document/facts.ts", "isSender(e) ? { leadsTo: to }", "isSender(e) ? {}"],
+  ["a guard hears of no form", "internal/document/facts.ts", "{} : { leadsTo: to }", "{} : {}"],
   [
     "Enter in a field seems to lead nowhere",
     "internal/page/tree.ts",
