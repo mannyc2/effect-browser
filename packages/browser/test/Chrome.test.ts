@@ -1,8 +1,9 @@
 /** What a tab and the rules say to Chrome, over a made-up one. */
-import { Fetch, Input, Page, type Protocol, Target, TestCdp } from "@effect-browser/cdp"
+import { Fetch, Input, Page, type Protocol, Runtime, Target, TestCdp } from "@effect-browser/cdp"
 import * as Cdp from "@effect-browser/cdp/Cdp"
 import { assert, it } from "@effect/vitest"
 import * as Array from "effect/Array"
+import * as Clock from "effect/Clock"
 import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
@@ -10,6 +11,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Queue from "effect/Queue"
 import * as Stream from "effect/Stream"
 import * as TestClock from "effect/testing/TestClock"
+import * as Document from "../src/internal/chrome/document.ts"
 import * as Pictures from "../src/internal/chrome/pictures.ts"
 import * as Requests from "../src/internal/chrome/requests.ts"
 import { here } from "../src/internal/chrome/session.ts"
@@ -33,8 +35,23 @@ const quiet = Effect.repeat(Effect.yieldNow, { times: 100 })
 /** What the pictures ask of a document. Another takes its place after `goes`. */
 const document = (goes: Effect.Effect<void> = Effect.never) => ({
   ask: () => Effect.succeed(trusted<never>({ box: { x: 0, y: 0, width: 4, height: 3 }, ratio: 1 })),
-  begun: () => goes
+  begun: goes
 })
+/** A live picture that Chrome's clock says was shown at this second. */
+const pictureAt = (timestamp: number, data = "/9g=") =>
+  TestCdp.emit(Page.screencastFrame, {
+    data,
+    metadata: {
+      timestamp,
+      deviceWidth: 4,
+      deviceHeight: 3,
+      offsetTop: 0,
+      pageScaleFactor: 1,
+      scrollOffsetX: 0,
+      scrollOffsetY: 0
+    },
+    sessionId: 1
+  })
 
 it.live("live pictures can be given up, though Chrome answers nothing while a page is on its way", () =>
   Effect.gen(function*() {
@@ -57,19 +74,12 @@ it.effect("live pictures are on the program's clock, however late each one comes
     /** Chrome's clock is years behind. */
     const shows = Effect.fnUntraced(function*(at: number, late: number) {
       yield* TestClock.setTime(1e12 + at + late)
-      const metadata = {
-        timestamp: at / 1000,
-        deviceWidth: 4,
-        deviceHeight: 3,
-        offsetTop: 0,
-        pageScaleFactor: 1,
-        scrollOffsetX: 0,
-        scrollOffsetY: 0
-      }
-      yield* TestCdp.emit(Page.screencastFrame, { data: "/9g=", metadata, sessionId: 1 })
+      yield* pictureAt(at / 1000)
       return (yield* Queue.take(seen)) - 1e12
     })
-    assert.deepStrictEqual([yield* shows(0, 90), yield* shows(100, 20), yield* shows(200, 300)], [90, 120, 220])
+    assert.deepStrictEqual([yield* shows(100, 90), yield* shows(200, 20), yield* shows(300, 300)], [190, 220, 320])
+    // Chrome's clock is set back by a tenth of a second, and nothing is known of it any more.
+    assert.strictEqual(yield* shows(200, 500), 700)
   }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([]))))
 
 it.live("asks for a picture again where the page has drawn nothing yet, or went away meanwhile", () => {
@@ -87,6 +97,175 @@ it.live("asks for a picture again where the page has drawn nothing yet, or went 
       TestCdp.reply(Page.captureScreenshot, () => answers.shift() ?? Effect.succeed({ data: "/9g=" }))
     ])),
     Effect.timeout("2 seconds")
+  )
+})
+
+it.effect("a page is still once Chrome has no other picture of it, though no live one ever comes", () => {
+  const taken = ["/9g=", "/9k="]
+  return Effect.gen(function*() {
+    const { still } = yield* Pictures.make(document(), Effect.void)
+    let isStill = false
+    yield* still.pipe(
+      Effect.andThen(Effect.sync(() => {
+        isStill = true
+      })),
+      Effect.forkScoped({ startImmediately: true })
+    )
+    yield* quiet
+    yield* TestClock.adjust("500 millis")
+    yield* quiet
+    const before = isStill
+    yield* TestClock.adjust("500 millis")
+    yield* quiet
+    assert.deepStrictEqual([before, isStill], [false, true])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([
+      TestCdp.reply(Page.captureScreenshot, () => Effect.sync(() => ({ data: taken.shift() ?? "/9k=" })))
+    ]))
+  )
+})
+
+it.effect("a page is still though a live picture comes late, but not where one shows what came in between", () =>
+  Effect.gen(function*() {
+    const { screencast, still } = yield* Pictures.make(document(), Effect.void)
+    yield* Effect.forkScoped(Stream.runDrain(screencast), { startImmediately: true })
+    yield* TestClock.setTime(1000)
+    yield* quiet
+    yield* pictureAt(1)
+    yield* TestClock.adjust("500 millis")
+    const ends = Effect.forkScoped(Effect.andThen(still, Clock.currentTimeMillis), { startImmediately: true })
+    const passes = (time: number) => Effect.andThen(TestClock.adjust(time), quiet)
+    const late = yield* ends
+    yield* quiet
+    yield* pictureAt(1.2, "/9k=")
+    yield* passes(500)
+    const moved = yield* ends
+    yield* passes(100)
+    yield* pictureAt(2.1)
+    yield* quiet
+    yield* passes(400)
+    yield* passes(500)
+    assert.deepStrictEqual([yield* Fiber.join(late), yield* Fiber.join(moved)], [2000, 3000])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([TestCdp.reply(Page.captureScreenshot, () => Effect.succeed({ data: "/9k=" }))]))
+  ))
+
+it.effect("a page whose browser is lost isn't still", () =>
+  Effect.gen(function*() {
+    const { still } = yield* Pictures.make(document(), Effect.void)
+    const waiting = yield* Effect.forkScoped(Effect.flip(still), { startImmediately: true })
+    yield* quiet
+    yield* pictureAt(0)
+    yield* quiet
+    yield* TestCdp.lose
+    assert.strictEqual((yield* Fiber.join(waiting))._tag, "BrowserLost")
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([TestCdp.reply(Page.captureScreenshot, () => Effect.never)]))
+  ))
+
+const named = TestCdp.reply(Page.addScriptToEvaluateOnNewDocument, () => Effect.succeed({ identifier: "1" }))
+
+it.effect("a tab has left once it is elsewhere or only a frame went, and not where the page refuses", () => {
+  const setsOut = Effect.andThen(
+    TestCdp.emit(Page.frameStartedNavigating, {
+      frameId: "tab",
+      url: "https://a.example/",
+      loaderId: "1",
+      navigationType: "historySameDocument"
+    }),
+    TestCdp.emit(Page.frameStartedLoading, { frameId: "tab" })
+  )
+  const stops = TestCdp.emit(Page.frameStoppedLoading, { frameId: "tab" })
+  const url = "https://a.example/#b"
+  const isThere = TestCdp.emit(Page.navigatedWithinDocument, { frameId: "tab", url, navigationType: "other" })
+  const answers = [
+    Effect.void,
+    Effect.andThen(setsOut, Effect.andThen(isThere, stops)),
+    Effect.andThen(setsOut, stops)
+  ]
+  return Effect.gen(function*() {
+    const tab = yield* Document.follow("tab", "https://a.example/", { ref: 0 })
+    const session = yield* here
+    const left = tab.left(session.send(Page.reload()))
+    const went = [yield* left, yield* left]
+    const refused = yield* Effect.forkScoped(left, { startImmediately: true })
+    yield* quiet
+    yield* TestClock.adjust("1 second")
+    assert.deepStrictEqual([...went, yield* Fiber.join(refused)], [true, true, false])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([named, TestCdp.reply(Page.reload, () => answers.shift() ?? Effect.void)]))
+  )
+})
+
+it.effect("a page that hangs on its way elsewhere is stopped once that is given up, or after half a minute", () =>
+  Effect.gen(function*() {
+    const tab = yield* Document.follow("tab", "https://a.example/", { ref: 0 })
+    const stops = Effect.andThen(
+      quiet,
+      Effect.map(asked, (all) => Array.filter(all, (method) => method === "Page.stopLoading").length)
+    )
+    const givenUp = Effect.gen(function*() {
+      const act = yield* Effect.forkScoped(tab.shown, { startImmediately: true })
+      yield* quiet
+      yield* Fiber.interrupt(act)
+      return yield* stops
+    })
+    const leaves = TestCdp.emit(Page.frameRequestedNavigation, {
+      frameId: "tab",
+      reason: "anchorClick",
+      url: "https://a.example/",
+      disposition: "currentTab"
+    })
+    const where = yield* givenUp
+    yield* leaves
+    const onItsWay = yield* givenUp
+    yield* TestCdp.emit(Page.frameStoppedLoading, { frameId: "tab" })
+    yield* TestClock.adjust("20 seconds")
+    yield* leaves
+    yield* quiet
+    yield* TestClock.adjust("29 seconds")
+    const waiting = yield* stops
+    yield* TestClock.adjust("1 second")
+    assert.deepStrictEqual([where, onItsWay, waiting, yield* stops], [0, 1, 1, 2])
+  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([named]))))
+
+it.effect("a page that hangs is where Chrome last said, and its script is ended before it is left", () => {
+  const url = "https://a.example/#b"
+  let hangs = true
+  const result = { type: "string", value: url } as const
+  const says = Effect.suspend(() => hangs ? Effect.never : Effect.succeed({ result }))
+  return Effect.gen(function*() {
+    const tab = yield* Document.follow("tab", "https://a.example/", { ref: 0 })
+    yield* TestCdp.emit(Page.navigatedWithinDocument, { frameId: "tab", url, navigationType: "other" })
+    const ended = Effect.map(asked, Array.filter((method) => method === "Runtime.terminateExecution"))
+    const passes = (time: number) => Effect.andThen(TestClock.adjust(time), quiet)
+    const leaves = Effect.forkScoped(Effect.tap(tab.address, () => tab.freed), { startImmediately: true })
+    const left = yield* leaves
+    yield* quiet
+    yield* passes(1000)
+    yield* passes(1900)
+    const before = yield* ended
+    yield* passes(100)
+    const after = yield* ended
+    hangs = false
+    yield* passes(1000)
+    assert.deepStrictEqual([yield* Fiber.join(left), before.length, after.length], [url, 0, 1])
+    // One that waits for the answer to a dialog doesn't hang, however long that takes.
+    hangs = true
+    yield* Effect.forkScoped(tab.asking(Effect.sleep("1 minute")), { startImmediately: true })
+    const waits = yield* leaves
+    yield* quiet
+    yield* passes(59_000)
+    hangs = false
+    yield* passes(1000)
+    assert.deepStrictEqual([yield* Fiber.join(waits), (yield* ended).length], [url, 1])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([named, TestCdp.reply(Runtime.evaluate, () => says)]))
   )
 })
 

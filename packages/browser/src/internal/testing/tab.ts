@@ -223,6 +223,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
           ? pictured(viewport)
           : couldnt("take a screenshot")(new NotFound({ target: part, closest: [] })))
     }
+    const address = Effect.map(SubscriptionRef.get(shown), ({ url }) => url)
     const page: Tab = {
       id,
       opener,
@@ -234,7 +235,8 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
         turns,
         page: () => page,
         ready: Effect.void,
-        url: Effect.map(SubscriptionRef.get(shown), ({ url }) => url),
+        url: address,
+        urlToLeave: address,
         did: (now) => {
           // It is told twice of an act that takes a while.
           if (lastAct?.act !== now.act) done.push(format(now.act))

@@ -20,6 +20,7 @@ import type { Outline, Point } from "../page/outlineTypes.ts"
 import { next } from "../page/streams.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
+import * as Leaving from "./leaving.ts"
 import { type Failure, here } from "./session.ts"
 
 interface State {
@@ -33,6 +34,10 @@ interface State {
   readonly departures: number
   /** How often it got there. */
   readonly navigations: number
+  /** Where Chrome last said it is. */
+  readonly url: string
+  /** A dialog of the page is being answered. */
+  readonly asks: boolean
   readonly changed: number
 }
 
@@ -41,7 +46,7 @@ export interface Last {
   ref: number
 }
 
-export interface Document {
+export interface Document extends Leaving.Leaving {
   /** Runs an expression as the page's own scripts would, and gives what it comes to. */
   readonly run: (expression: string) => Effect.Effect<unknown, Failure | ScriptThrew>
   /** Calls our own script. Where the document went away meanwhile, it asks the next one. */
@@ -68,6 +73,8 @@ export interface Document {
    * the tab left: a page may refuse to be left.
    */
   readonly left: (go: Effect.Effect<unknown, Failure>) => Effect.Effect<boolean, Failure>
+  /** Runs what answers a dialog of the page, which does nothing else meanwhile. */
+  readonly asking: <A>(answer: Effect.Effect<A>) => Effect.Effect<A>
 }
 
 /** The function of the page that our script calls after each change. */
@@ -84,9 +91,10 @@ const patienceToLeave = "30 seconds"
 /** Follows the document of a tab. A new tab may answer nothing yet, so this doesn't wait for answers. */
 export const follow: (
   targetId: string,
+  url: string,
   last: Last
 ) => Effect.Effect<Document, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
-  function*(targetId, last) {
+  function*(targetId, url, last) {
     const { ended, send, tell } = yield* here
     const state = yield* SubscriptionRef.make<State>({
       world: undefined,
@@ -94,6 +102,8 @@ export const follow: (
       loading: false,
       departures: 0,
       navigations: 0,
+      url,
+      asks: false,
       changed: 0
     })
     const underWay = new Map<string, number>()
@@ -111,8 +121,9 @@ export const follow: (
         Effect.raceFirst(ended)
       )
     const moved = ({ changed }: State) => ({ changed: changed + 1 })
-    const navigated = (now: State) => ({
+    const navigated = (url: string) => (now: State) => ({
       ...moved(now),
+      url,
       leaving: undefined,
       navigations: now.navigations + 1
     })
@@ -152,11 +163,11 @@ export const follow: (
       Page.frameStoppedLoading,
       ({ frameId }) => updateFor(frameId, () => ({ leaving: undefined, loading: false }))
     )
-    yield* Cdp.listen(Page.frameNavigated, ({ frame }) => update(frame.id === targetId ? navigated : moved))
     yield* Cdp.listen(
-      Page.navigatedWithinDocument,
-      ({ frameId }) => updateFor(frameId, navigated)
+      Page.frameNavigated,
+      ({ frame: { id, url, urlFragment = "" } }) => update(id === targetId ? navigated(`${url}${urlFragment}`) : moved)
     )
+    yield* Cdp.listen(Page.navigatedWithinDocument, ({ frameId, url }) => updateFor(frameId, navigated(url)))
     yield* Cdp.listen(
       Network.requestWillBeSent,
       ({ requestId, type = "Other" }) =>
@@ -197,6 +208,13 @@ export const follow: (
       return Tree.make(seen)
     })
 
+    const leaving = Leaving.make({
+      asked: Effect.map(evaluate({ expression: "location.href" }), trusted<string>),
+      known: until(({ asks, url }) => asks ? undefined : url),
+      stop,
+      tell
+    })
+
     const waitsForRequest = Effect.map(
       Clock.currentTimeMillis,
       (now) => Array.some(Array.fromIterable(underWay.values()), (since) => now - since < patience)
@@ -217,6 +235,9 @@ export const follow: (
       ask,
       read,
       settled,
+      ...leaving,
+      asking: (answer) =>
+        Effect.andThen(update(() => ({ asks: true })), answer).pipe(Effect.ensuring(update(() => ({ asks: false })))),
       run: (expression) => evaluate({ expression }),
       seen: SubscriptionRef.changes(state).pipe(
         Stream.map(({ changed }) => changed),

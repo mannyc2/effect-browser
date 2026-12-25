@@ -120,13 +120,16 @@ export const between = (
   })
   const gone = Array.filter(went, ([node]) => shows(node) !== "")
 
-  // What came and went before the page was read again. What it was in then may have gone too.
+  // What came and went before the page was read again: told as if it had been read meanwhile. What it was in may be gone too.
   const isBlank = (path: Tree.Path | undefined) => path === undefined || shows(path[0]) === ""
   const brief = Array.filter(
     Tree.glimpsed(before, after),
     ({ node }) => shows(node) !== "" && isBlank(old.get(node.ref)) && isBlank(there.get(node.ref))
   )
   const cameAndWent = Array.flatMap(brief, ({ node, within }) => {
+    const text = shows(node)
+    const line = old.get(node.ref) && there.get(node.ref)
+    if (line !== undefined) return [...changed(line, "", text), ...changed(line, text, "")]
     const around = Array.findFirst(within, (ref) => there.has(ref) || old.has(ref)).pipe(
       Option.flatMapNullishOr((ref) => there.get(ref) ?? old.get(ref)),
       Option.getOrElse((): Tree.Path => [after.root])
@@ -139,7 +142,6 @@ export const between = (
     if (isOnlyIn(old, there) && isOnlyIn(there, old)) return []
     if (Array.some(brief, (other) => Array.contains(within, other.node.ref))) return []
     const path: Tree.Path = [node, ...around]
-    const text = shows(node)
     return [change("appeared", path, { after: text }), change("went", path, { before: text })]
   })
   return [

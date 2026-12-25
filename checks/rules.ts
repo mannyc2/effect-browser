@@ -236,6 +236,27 @@ const checks: Record<string, Check> = {
       "a.example/": html("Next", "")
     })
   ),
+  "a page that a rule doesn't let go": Effect.gen(function*() {
+    yield* Page.goto("https://a.example/")
+    yield* Page.goto("https://start.example/")
+    yield* Page.fill(Locator.label("Name"), "x")
+    const refused = yield* Effect.forEach(
+      [Page.goto("https://a.example/"), Page.reload, Page.back],
+      (going) =>
+        Effect.map(Effect.flip(going), ({ reason }) => reason._tag === "NotLoaded" ? reason.why : reason._tag),
+      { concurrency: 1 }
+    ).pipe(Browser.onDialog(() => Effect.succeed(false)))
+    return is([refused, yield* Page.textOf(Locator.label("Name"))], [refused.map(() => "net::ERR_ABORTED"), "x"])
+  }).pipe(
+    pages({
+      "start.example/": html(
+        "Start",
+        `<label>Name <input></label><script>onbeforeunload = (e) => { e.preventDefault(); return "stay" }</script>`
+      ),
+      "a.example/": html("Next", "")
+    }),
+    Effect.timeout("20 seconds")
+  ),
   "cookies, a theme and a size": Effect.gen(function*() {
     yield* Page.goto("https://start.example/")
     const seen = yield* Page.evaluate(Schema.Any, () => {

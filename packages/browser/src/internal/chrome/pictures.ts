@@ -99,23 +99,29 @@ export const make: (
       screenshot,
       screencast,
       still: Effect.suspend(() => {
-        let shown: Uint8Array | undefined
-        let changes = 0
-        const isStill = Effect.gen(function*() {
-          const before = [yield* taken(jpeg.quality), changes]
-          yield* Effect.sleep("500 millis")
-          return Equal.equals(before, [yield* taken(jpeg.quality), changes])
+        let live: Uint8Array | undefined
+        let changedAt = 0
+        const asked = Effect.zip(Time.millis, taken(jpeg.quality))
+        // A tab that is covered may draw only what it is asked for, so this waits for no live picture.
+        const compared = Effect.gen(function*() {
+          let before = yield* asked
+          for (;;) {
+            yield* Effect.sleep("500 millis")
+            const after = yield* asked
+            // A live picture that comes late may show what went on before.
+            if (after[1] === before[1] && changedAt < before[0]) return
+            before = after
+          }
         })
         return screencast.pipe(
-          Stream.runForEach(({ data }) =>
+          Stream.runForEach(({ data, shownAt }) =>
             Effect.sync(() => {
-              if (shown !== undefined && !Equal.equals(shown, data)) changes++
-              shown = data
+              if (live !== undefined && !Equal.equals(live, data)) changedAt = DateTime.toEpochMillis(shownAt)
+              live = data
             })
           ),
           Effect.andThen(Effect.never),
-          Effect.raceFirst(Effect.repeat(isStill, { until: (is) => is })),
-          Effect.asVoid
+          Effect.raceFirst(compared)
         )
       })
     }

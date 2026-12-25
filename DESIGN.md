@@ -21,7 +21,7 @@ program never names it, and one that needs another puts it in its place.
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | the folder itself                | What users see, and nothing else                                                                         |
 | `internal/chrome`                | One tab of a real Chrome over its own protocol: tabs, input, pictures, requests                          |
-| `internal/document`              | Our script in each page: its tree, what covers what, when it is quiet. Sent as source                    |
+| `internal/document`              | Our script in each page: its tree, what covers what, when it is quiet, what showed briefly. As source    |
 | `internal/page`                  | What every kind of browser shares: acts and their guards, turns, outlines in words, changes, keys, rules |
 | `internal/testing`               | One tab over happy-dom, with the same script                                                             |
 | `internal/tools`                 | The tools for a model, and how they follow it from tab to tab                                            |
@@ -72,6 +72,19 @@ ours. Every public function that does something is a span.
   cookies twice and `localStorage` each time, a headless shell the cookies each time.
 - **A change follows an act** if it comes within three seconds, unless that part of the page goes on by itself: its words
   changed twice in the last ten seconds without an act, as a clock's do, or lines came and went, as in a chat.
+- **What shows too briefly to be read is a change too.** A long page is read anew only once it has changed and the computer
+  gets to it, and by then a notice may be gone. So the page's script looks at what comes when it comes, by itself, and the
+  next reading tells of it. The whole page costs one more entry in a set for each element that shows something. Between two
+  readings the script looks at no more than 50 places of up to 50 elements each. Where more comes at once, a page is filling
+  in, and only what the next reading finds is told.
+- **A page on its way elsewhere can be called back.** Until the new document begins, Chrome asks the old one nothing, so a
+  server that never answers would keep the page from being read or clicked. When a `goto` or a click is given up, Chrome is told
+  to stop, as by the browser's stop button, and the page stays as it was. Where a link or a script leads, and nobody gives up,
+  the server has 30 seconds to answer.
+- **A page that hangs can be left.** Chrome would wait until its script is over, and one in an endless loop never is. So when
+  the page says nothing for three seconds, and no dialog of it waits for an answer, that script is ended first.
+- **A page is still** when two pictures of it, half a second apart, are the same and no live one differed in between. That no
+  live picture comes says nothing: the connection may have stalled, and a tab that another covers hardly draws.
 - **A page is settled** when it has loaded and nothing new has shown for half a second: 5 seconds at most, and one and a half
   where text only changes in place, like a clock.
 - **A locator has to mean one element.** If several match, nothing is done and the error lists them.

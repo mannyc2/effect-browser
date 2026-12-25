@@ -53,10 +53,10 @@ export const make: (
     const events = yield* PubSub.unbounded<PageEvent>()
     const tell: Performing.Tell = (event) =>
       Effect.flatMap(Time.now, (at) => PubSub.publish(events, event({ at, page: id })))
-    yield* Events.follow(targetId, tell, answer)
+    yield* Events.follow(targetId, tell, (dialog) => document.asking(answer(dialog)))
     // A tab that another one covers draws nothing and hardly takes input, unless it seems to be in front.
     yield* Cdp.tell(Emulation.setFocusEmulationEnabled({ enabled: true }))
-    const document = yield* Document.follow(targetId, last)
+    const document = yield* Document.follow(targetId, info.url, last)
     const { addInitScript, running, send, start } = yield* Waiting.make(targetId)
     const pictures = yield* Pictures.make(document, running)
     const turns = gate.page()
@@ -92,6 +92,7 @@ export const make: (
         page: () => page,
         ready: running,
         url: Effect.map(document.run("location.href"), trusted<string>),
+        urlToLeave: document.address,
         carryOut: Input.make(session, document, tell, () => page),
         did: (done) => {
           lastAct = done

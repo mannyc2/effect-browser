@@ -4,6 +4,8 @@ import * as Change from "effect-browser/Change"
 import * as Locator from "effect-browser/Locator"
 import * as Page from "effect-browser/Page"
 import * as TestBrowser from "effect-browser/TestBrowser"
+import * as Array from "effect/Array"
+import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Schema from "effect/Schema"
@@ -44,6 +46,66 @@ it.effect("tells each change as it comes, with the act it followed", () =>
       `"Name" changed from "old" to "Ada", after fill "Name" with "Ada"\n"Not saved" went, after fill "Name" with "Ada"`
     )
   }).pipe(Effect.provide(site)))
+
+it.effect("tells what came and went before the page was read again, but not each drawing of the same", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://brief.example")
+    const seen: Array<ReadonlyArray<string | undefined>> = []
+    yield* Page.changes.pipe(
+      Stream.runForEach(({ after, before, kind }) => Effect.sync(() => seen.push([kind, before, after]))),
+      Effect.forkScoped({ startImmediately: true })
+    )
+    yield* Effect.yieldNow
+    yield* Page.evaluate(Schema.Void, () => {
+      const [list, line, folded] = document.querySelectorAll<HTMLElement>("ul, p, div")
+      const notice = Object.assign(document.createElement("div"), { textContent: "Saved" })
+      document.body.append(notice)
+      if (line) line.textContent = "Sent"
+      if (folded) folded.hidden = false
+      const draw = (time: string) => () => {
+        if (list) list.innerHTML = `<li>${time}</li>`
+      }
+      // Each step begins once the page's observers have heard of the one before.
+      return Promise.resolve().then(() => {
+        notice.remove()
+        if (line) line.textContent = ""
+        if (folded) folded.hidden = true
+      }).then(draw("12:01")).then(draw("12:02")).then(draw("12:03"))
+    })
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 })
+    assert.deepStrictEqual(seen, [
+      ["changed", "12:00", "12:03"],
+      ["appeared", undefined, "Saved"],
+      ["went", "Saved", undefined],
+      ["changed", "", "Sent"],
+      ["changed", "Sent", ""],
+      ["appeared", undefined, "Folded"],
+      ["went", "Folded", undefined]
+    ])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestBrowser.layer({
+      "https://brief.example": `<ul><li>12:00</li></ul><p></p><div hidden>Folded</div>`
+    }))
+  ))
+
+it.effect("tells times that never go back, though the computer's clock does", () =>
+  Effect.gen(function*() {
+    const times: Array<number> = []
+    yield* Page.events.pipe(
+      Stream.runForEach(({ at }) => Effect.sync(() => times.push(DateTime.toEpochMillis(at)))),
+      Effect.forkScoped({ startImmediately: true })
+    )
+    yield* Effect.yieldNow
+    yield* TestClock.setTime(10_000)
+    yield* Page.goto("https://form.example")
+    yield* TestClock.setTime(4000)
+    yield* Page.fill(name, "Ada")
+    yield* TestClock.setTime(5000)
+    const { shownAt } = yield* Page.screenshot
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 })
+    assert.deepStrictEqual(Array.dedupeAdjacent([...times, DateTime.toEpochMillis(shownAt)]), [10_000, 11_000])
+  }).pipe(Effect.scoped, Effect.provide(site)))
 
 it.effect("puts down to an act what a page once filled in, but not what goes on by itself", () =>
   Effect.gen(function*() {

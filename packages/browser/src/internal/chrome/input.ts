@@ -94,6 +94,7 @@ export const make = (
   // The rest
 
   const goto = Effect.fnUntraced(function*(url: string, reached: Effect.Effect<void, Reason>) {
+    yield* document.freed
     const { errorText = "" } = yield* session.send(Page.navigate({ url })).pipe(
       Effect.catchTag("CommandFailed", ({ message }) => Effect.succeed({ errorText: message })),
       // Without an answer from Chrome, the server may have got the request all the same.
@@ -106,6 +107,7 @@ export const make = (
   })
   /** Leaves the page for another one that Chrome knows. The page may ask whether to, and a rule for dialogs refuse. */
   const leave = Effect.fnUntraced(function*(url: string, go: Effect.Effect<void, Failure>) {
+    yield* document.freed
     if (yield* document.left(go)) return
     return yield* new NotLoaded({ url: withoutSecrets(url), why: "net::ERR_ABORTED" })
   })

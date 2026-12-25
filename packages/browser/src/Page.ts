@@ -120,7 +120,10 @@ const waitUntil = Effect.fnUntraced(
 
 // Going places
 
-/** Loads an address, and waits until it is ready. */
+/**
+ * Loads an address, and waits until it is ready. Where that is given up before the new page begins, as by `Effect.timeout`,
+ * the tab stays on the page it shows.
+ */
 export const goto = /*#__PURE__*/ Effect.fn("effect-browser/Page/goto")((url: string) =>
   Effect.andThen(perform({ _tag: "Goto", to: url }), ready)
 )
