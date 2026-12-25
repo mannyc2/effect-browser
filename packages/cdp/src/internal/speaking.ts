@@ -10,7 +10,7 @@ import type * as Scope from "effect/Scope"
 import { type Failure, SessionEnded } from "./failures.ts"
 import * as Frames from "./frames.ts"
 import { together } from "./options.ts"
-import { answered, letGo, newTarget } from "./questions.ts"
+import { answered, letGo, newTarget, questions } from "./questions.ts"
 import { type Asked, IsTold, type Sendable, type SessionService } from "./session.ts"
 import { keyOf, type Sessions } from "./sessions.ts"
 import { State } from "./state.ts"
@@ -29,17 +29,17 @@ const patiently = <A>(sending: Effect.Effect<A, Failure>) =>
     () => Effect.retry(Effect.delay(sending, "20 millis"), { while: isBetweenPages, times: 250 })
   )
 
-/** Adds something to one of a session's lists until the scope closes. */
+/** Adds something to one of a session's lists until the scope closes. The list is a new one, so who goes through it is done. */
 const during = <A>(all: Map<string, Set<A>>, method: string, one: A) =>
   Effect.acquireRelease(
-    Effect.sync(() => all.set(method, (all.get(method) ?? new Set()).add(one))),
+    Effect.sync(() => all.set(method, new Set([...all.get(method) ?? [], one]))),
     () => Effect.sync(() => all.get(method)?.delete(one))
   )
 
 /** `scope` is that of the connection. */
 export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): SessionService => {
-  const { calls, decide, drop, next, pass, post, states } = sessions
-  const { on, open } = state
+  const { askedFor, calls, decide, drop, hearing, isGone, next, pass, post, states } = sessions
+  const { on } = state
   const id = state.id === "" ? undefined : state.id
   const target = state.told?.targetInfo
 
@@ -61,15 +61,15 @@ export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): 
    * Answers an open question, which needs no other answer then unless Chrome refuses this one. What was said can't be taken
    * back, so whoever gave it may go before Chrome has heard it.
    */
-  const reply = ({ method }: Sendable, params: object | undefined, key: string, asked: Asked) =>
+  const reply = ({ method }: Sendable, params: object | undefined, asked: Asked) =>
     Effect.callback<unknown, Failure>((resume) => {
       const [holder] = asked.holders
       asked.isAnswered = true
       const done = (answer: Exit.Exit<unknown, Failure>) => {
         asked.isAnswered = Exit.isSuccess(answer)
-        if (asked.isAnswered && open.get(key) === asked) open.delete(key)
+        if (asked.isAnswered) states.get(asked.on)?.open.delete(asked)
         // Whoever gave it may have another. If that one is gone meanwhile, the next is asked.
-        if (asked.holders[0] !== holder || holder === undefined) next(state, asked)
+        if (asked.holders[0] !== holder || holder === undefined) next(asked)
         resume(answer)
       }
       calls.set(post(state, method, params), { state, method, done })
@@ -88,11 +88,8 @@ export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): 
           : Effect.flatMap(IsTold, (isTold) => ask(command, params, identity, !isTold))
       }
       const question = answered[command.method]
-      const key = question && keyOf(question, params)
-      const asked = key && open.get(key)
-      return key && asked && !asked.isAnswered && state.over === undefined
-        ? reply(command, params, key, asked) :
-        ask(command, params, identity)
+      const asked = question && askedFor(state, question, params)
+      return asked && state.over === undefined ? reply(command, params, asked) : ask(command, params, identity)
     }).pipe(spanned(command.method))
 
   return {
@@ -104,48 +101,56 @@ export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): 
         state.telling.add(fiber)
         fiber.addObserver(() => state.telling.delete(fiber))
       }),
+    told: Effect.suspend(() => Fiber.awaitAll(Array.flatMap([...state.children], ({ telling }) => [...telling]))),
     send,
     keepOn: Effect.fnUntraced(function*(command, off, params) {
       const { method } = command
       const own = { ...params }
-      const wanted = () => together(on.get(method) ?? [])
+      const all = () => on.get(method) ?? []
+      const leave = Effect.sync(() => {
+        on.set(method, Array.filter(all(), (other) => other !== own))
+      })
       yield* Effect.acquireRelease(
-        Effect.sync(() => on.set(method, [...on.get(method) ?? [], own])),
-        () =>
-          Effect.sync(() => {
-            const before = Frames.write(wanted())
-            const others = Array.filter(on.get(method) ?? [], (other) => other !== own)
-            on.set(method, others)
-            if (state.over !== undefined) return
-            if (Array.isReadonlyArrayEmpty(others)) post(state, off.method, off.params)
-            else if (Frames.write(wanted()) !== before) post(state, method, wanted())
-          })
+        Effect.sync(() => on.set(method, [...all(), own])),
+        Effect.fnUntraced(function*() {
+          if (!all().includes(own)) return
+          const before = Frames.write(together(all()))
+          yield* leave
+          // Chrome keeps the session of a target that has crashed, and all that is on there.
+          if (isGone(state)) return
+          if (Array.isReadonlyArrayEmpty(all())) post(state, off.method, off.params)
+          else if (Frames.write(together(all())) !== before) post(state, method, together(all()))
+        })
       )
-      return yield* send(command, wanted())
+      // What Chrome refuses isn't on, and mustn't spoil what others ask for later.
+      return yield* Effect.tapError(send(command, together(all())), () => leave)
     }),
     follow: Effect.fnUntraced(function*(methods, follower) {
       for (const method of methods) yield* during(state.followers, method, follower)
       if (state.over !== undefined) follower.end(state.over)
     }),
     hold: Effect.fnUntraced(function*(method, holder) {
+      const open = () => Array.flatMap(hearing(state, questions[method]), ({ open }) => [...open])
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          for (const asked of [...open.values()]) pass(state, asked, holder)
+          for (const asked of open()) pass(asked, holder)
         })
       )
       yield* during(state.holders, method, holder)
       if (state.over !== undefined) return holder.end(state.over)
-      for (const asked of open.values()) {
+      for (const asked of open()) {
         if (asked.question.method === method) asked.holders.push(holder)
       }
       if (method !== newTarget.method) return
-      // The targets that run already are new to this holder too.
+      // The targets that run already are new to this holder too, unless one may turn out to be the session of an `attach`.
       for (const { isOwn, over, told } of state.children) {
-        if (isOwn || over !== undefined || told === undefined || open.has(keyOf(newTarget, told))) continue
-        holder.ask({ question: newTarget, params: told, holders: [holder], isAnswered: false })
+        if (isOwn || over !== undefined || told === undefined || state.undecided.includes(told)) continue
+        if (askedFor(state, newTarget, told) !== undefined) continue
+        const key = keyOf(newTarget, told)
+        holder.ask({ on: state.id, key, question: newTarget, params: told, holders: [holder], isAnswered: false })
       }
     }),
-    pass: (asked, holder) => Effect.sync(() => pass(state, asked, holder)),
+    pass: (asked, holder) => Effect.sync(() => pass(asked, holder)),
     child: (id) => {
       const child = states.get(id)
       return child && speaking(sessions, child, scope)

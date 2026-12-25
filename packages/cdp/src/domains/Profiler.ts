@@ -25,7 +25,8 @@ export const setSamplingInterval = /*#__PURE__*/ command<[params: Protocol.Profi
   true
 )
 
-export const start = /*#__PURE__*/ command<[], void>("Profiler.start", true)
+/** It stays on until the scope closes, or longer if another part of the program has it on too. */
+export const start = /*#__PURE__*/ keptOn<[], void>("Profiler.start", { method: "Profiler.stop", params: {} }, true)
 
 /**
  * Enable precise code coverage. Coverage data for JavaScript executed before enabling precise code

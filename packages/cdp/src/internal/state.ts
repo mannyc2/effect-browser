@@ -15,7 +15,7 @@ export class State {
   readonly followers = new Map<string, Set<Follower>>()
   readonly holders = new Map<string, Set<Holder>>()
   /** The questions without an answer yet. */
-  readonly open = new Map<string, Asked>()
+  readonly open = new Set<Asked>()
   /** What is on, with the parameters that each part of the program gave for it. */
   readonly on = new Map<string, ReadonlyArray<object>>()
   /** What is told and not done yet. */

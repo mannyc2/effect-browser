@@ -75,21 +75,37 @@ export const reply = <Params extends ReadonlyArray<unknown>, Answer, Needs, R = 
   answer: (params: NonNullable<Params[0]>, sessionId: string | undefined) => Effect.Effect<Answer, CommandRefused, R>
 ): Reply<R> => ({ method: command.method, answer: (params, sessionId) => answer(trusted(params), sessionId) })
 
-/** Tabs, as every Chrome has them. The session of one is called `on` and its id. */
+/** Tabs, as every Chrome has them. The session of one is `on` and its id, and that of `forEachTarget` is `with` and its id. */
 const tabs = (): ReadonlyArray<Reply<TestCdp>> => {
   let last = 0
+  let isFollowed = false
+  const sessions = new Map<string, string>()
+  const begin = (how: "on" | "with", targetId: string) => {
+    let sessionId = `${how} ${targetId}`
+    for (let n = 2; sessions.has(sessionId); n++) sessionId = `${how} ${targetId} (${n})`
+    sessions.set(sessionId, targetId)
+    const targetInfo = { targetId, type: "page", title: "", url: "", attached: true, canAccessOpener: false }
+    const told = { sessionId, waitingForDebugger: how === "with", targetInfo }
+    return Effect.as(emit(Target.attachedToTarget, told), { targetId, sessionId })
+  }
   return [
-    reply(Target.createTarget, () => Effect.sync(() => ({ targetId: `tab ${++last}` }))),
-    reply(Target.attachToTarget, ({ targetId }) => {
-      const sessionId = `on ${targetId}`
-      const targetInfo = { targetId, type: "page", title: "", url: "", attached: true, canAccessOpener: false }
-      const told = { sessionId, waitingForDebugger: false, targetInfo }
-      return Effect.as(emit(Target.attachedToTarget, told), { sessionId })
+    reply(Target.setAutoAttach, ({ autoAttach }, on) =>
+      Effect.sync(() => {
+        if (on === undefined) isFollowed = autoAttach
+      })),
+    reply(Target.createTarget, () => {
+      const targetId = `tab ${++last}`
+      return isFollowed ? begin("with", targetId) : Effect.succeed({ targetId })
     }),
-    reply(
-      Target.closeTarget,
-      ({ targetId }) => Effect.as(emit(Target.detachedFromTarget, { sessionId: `on ${targetId}` }), { success: true })
-    )
+    reply(Target.attachToTarget, ({ targetId }) => begin("on", targetId)),
+    reply(Target.detachFromTarget, ({ sessionId = "" }) => Effect.sync(() => void sessions.delete(sessionId))),
+    reply(Target.closeTarget, ({ targetId }) => {
+      const ended = Array.filter(sessions.keys(), (sessionId) => sessions.get(sessionId) === targetId)
+      return Effect.forEach(ended, (sessionId) => {
+        sessions.delete(sessionId)
+        return emit(Target.detachedFromTarget, { sessionId })
+      }, { concurrency: 1 }).pipe(Effect.as({ success: true }))
+    })
   ]
 }
 
@@ -157,7 +173,7 @@ export const layer = <R = never>(
             )
           )
         }
-        return answer(params, sessionId).pipe(
+        return Effect.suspend(() => answer(params, sessionId)).pipe(
           Effect.provideService(TestCdp, {
             ...test,
             emit: (event, params, on = sessionId) => test.emit(event, params, on)

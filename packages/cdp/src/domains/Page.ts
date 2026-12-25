@@ -379,12 +379,14 @@ export const startScreencast = /*#__PURE__*/ keptOn<[params?: Protocol.Page.Star
 
 /**
  * Starts screencast video recording.
+ *
+ * It stays on until the scope closes, or longer if another part of the program has it on too.
  * @experimental
  */
-export const startScreenRecording = /*#__PURE__*/ command<
+export const startScreenRecording = /*#__PURE__*/ keptOn<
   [params?: Protocol.Page.StartScreenRecordingRequest],
   Protocol.Page.StartScreenRecordingResponse
->("Page.startScreenRecording")
+>("Page.startScreenRecording", { method: "Page.stopScreenRecording", params: {} })
 
 /**
  * Stops screencast video recording.

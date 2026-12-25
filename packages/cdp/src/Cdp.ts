@@ -12,6 +12,7 @@ import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Base64 from "effect/encoding/Base64"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FiberSet from "effect/FiberSet"
 import { cast, constVoid } from "effect/Function"
@@ -25,7 +26,7 @@ import * as Record from "effect/Record"
 import * as Redacted from "effect/Redacted"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
@@ -40,9 +41,9 @@ import { newTarget } from "./internal/questions.ts"
 import { type Asked, type Follower, type Holder, IsTold, Session, type SessionService } from "./internal/session.ts"
 import { trusted } from "./internal/trusted.ts"
 
-export { type Command, command, type Event, event, keptOn, type Question, question } from "./internal/definitions.ts"
+export { type Command, command, type Event, event, keptOn, type Question } from "./internal/definitions.ts"
 export { CommandRefused, type Failure, SessionEnded } from "./internal/failures.ts"
-export { Session } from "./internal/session.ts"
+export { Session, type SessionService } from "./internal/session.ts"
 
 /** Speaks to Chrome over the `Socket` at hand, whatever that is. The session is the one at the socket's other end. */
 export const layer: Layer.Layer<Session, SessionEnded, Socket.Socket> = /*#__PURE__*/ Layer.fresh(
@@ -105,9 +106,11 @@ export const ended: Effect.Effect<never, SessionEnded, Session> = /*#__PURE__*/ 
 )
 
 /**
- * Sends commands without waiting for them, in the order they are written. For what a finalizer has to say: Chrome may take its
- * time to answer, or not answer at all while a page is on its way. A session of `onTarget` or `attach` that is done with goes
- * once Chrome has answered them. What goes wrong is logged.
+ * Sends a command without waiting for it. For what a finalizer has to say: Chrome may take its time to answer, or not answer at
+ * all while a page is on its way. A session that is done with goes once Chrome has answered. What goes wrong is logged.
+ *
+ * Of an effect with several commands, each still waits for the one before, and the end of the connection cuts it short. So tell
+ * each by itself where nothing may be left out.
  */
 export const tell = <A, E, R>(commands: Effect.Effect<A, E, R>): Effect.Effect<void, never, R | Session> =>
   Effect.flatMap(
@@ -176,7 +179,7 @@ export const listen = <A, Handled extends Any>(
 ): Effect.Effect<void, never, Effect.Services<Handled> | Session | Scope.Scope> =>
   Effect.flatMap(
     running<Effect.Services<Handled>>(),
-    ({ run }) => follow<A>(event, { tell: (params) => run(whole(handler(params))), end: constVoid })
+    ({ run }) => follow<A>(event, { tell: (params) => run(calling(handler, params)), end: constVoid })
   )
 
 /** Begins effects from a plain function, at once and each in a fiber and a scope of its own, until the scope closes. */
@@ -234,11 +237,14 @@ export const answer = <Method extends string, A, Handled extends Any>(
   question: Question<Method, A>,
   handler: (params: A) => Handled
 ): Effect.Effect<void, never, Effect.Services<Handled> | Session | Scope.Scope> =>
-  each(question.method, ({ params }) => whole(handler(trusted<A>(params))))
+  each(question.method, ({ params }) => calling(handler, trusted<A>(params)))
 
 /** Any effect, named as a whole, so that the branches of a handler may need and fail with different things. */
 type Any = Effect.Effect<unknown, unknown, unknown>
 const whole: <E extends Any>(effect: E) => Effect.Effect<unknown, unknown, Effect.Services<E>> = cast
+/** Calls a handler inside of its effect, so that what it throws is a failure of that and of nobody else. */
+const calling = <A, Handled extends Any>(handler: (params: A) => Handled, params: A) =>
+  Effect.suspend(() => whole(handler(params)))
 
 /** Runs the handler in the moment that Chrome's question is read, so what it subscribes to first misses nothing after that. */
 const each = Effect.fnUntraced(function*<R>(
@@ -284,7 +290,7 @@ export const forEachTarget = <Setup extends Any>(
 ): Effect.Effect<void, Failure, Effect.Services<Setup> | Session | Scope.Scope> => {
   const { types } = options ?? {}
   return below({
-    setup: (target) => types?.includes(target.type) === false ? Effect.void : whole(setup(target)),
+    setup: (target) => types?.includes(target.type) === false ? Effect.void : calling(setup, target),
     // The browser's session tells of every tab, so there is none below another.
     isDeep: types === undefined || Array.some(types, (type) => type !== "page")
   }, {})
@@ -297,6 +303,10 @@ const below = <R>(
   which: { readonly filter?: Protocol.Target.TargetFilter }
 ): Effect.Effect<void, Failure, R | Session | Scope.Scope> =>
   Effect.gen(function*() {
+    const { tell, told } = yield* Session
+    const attaching = yield* Scope.make()
+    // This goes last, as Chrome ends the sessions with it, and forgets what was told on them and isn't done yet.
+    yield* Effect.addFinalizer(() => tell(Effect.andThen(told, Scope.close(attaching, Exit.void))))
     /** What has to be done for the targets that are there already. */
     let first: Array<Effect.Effect<unknown>> | undefined = []
     yield* each(newTarget.method, (asked, letGo) => {
@@ -325,7 +335,9 @@ const below = <R>(
         }).pipe(Effect.provideService(Session, session))
       })
     })
-    yield* autoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true, ...which })
+    yield* autoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true, ...which }).pipe(
+      Scope.provide(attaching)
+    )
     // By now Chrome has told of those.
     const there = first
     first = undefined
