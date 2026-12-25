@@ -434,14 +434,29 @@ They are in [`examples`](examples), and run against a real Chrome in this packag
 - **Without Effect**, use `chrome-remote-interface`, or Puppeteer's `CDPSession`. This package is for programs made of effects.
 - **For a protocol other than the pinned one**: the types here are of one version, and `chrome-remote-interface` can load those
   of the Chrome it speaks to.
-- **Where each microsecond for each event counts**, `chrome-remote-interface` on Node is faster, as the table shows.
+- **Where each microsecond counts**, `chrome-remote-interface` on Node and Puppeteer's `Connection` on Bun are faster. See
+  [Speed](#speed).
 
 ## Speed
 
-Against a server that answers at once, in place of Chrome, whose own time would hide the difference. `bun bench/compare.ts`
-makes this table:
+Against a server that answers at once, in place of Chrome, whose own time would hide the difference. `bun bench/compare.ts 15`
+makes these tables, of the best of 15 rounds, here on a computer that was busy with other things:
 
-SPEED
+| On Node                      | @effect-browser/cdp | chrome-remote-interface | puppeteer-core | against the faster |
+| ---------------------------- | ------------------: | ----------------------: | -------------: | -----------------: |
+| a command after another (µs) |                  79 |                      61 |             76 |               +29% |
+| 100 commands at once (ms)    |                1.90 |                    2.02 |           2.62 |                -6% |
+| 100,000 events (ms)          |                 269 |                     194 |            322 |               +39% |
+| an answer of 10 MB (ms)      |                  49 |                      39 |             35 |               +39% |
 
-A command to a real Chrome takes about a hundred microseconds or more. On events, a fifth of this package's time goes into
-counting bytes, by which Effect's `Socket` stops reading when a program doesn't keep up.
+| On Bun                       | @effect-browser/cdp | chrome-remote-interface | puppeteer-core | against the faster |
+| ---------------------------- | ------------------: | ----------------------: | -------------: | -----------------: |
+| a command after another (µs) |                  42 |                      34 |             28 |               +48% |
+| 100 commands at once (ms)    |                1.73 |                    1.66 |           0.95 |               +82% |
+| 100,000 events (ms)          |                 217 |                     279 |            133 |               +63% |
+| an answer of 10 MB (ms)      |                  28 |                      34 |             21 |               +32% |
+
+So a command costs 14 to 18 µs more than with the fastest library, for its fiber and its span: it can be interrupted, traced and
+retried like any effect. Chrome itself takes a hundred or more. An event costs less than a microsecond more, and most of that goes
+into counting its bytes, by which Effect's `Socket` stops reading when a program doesn't keep up. The same count makes the
+difference for 10 MB.
