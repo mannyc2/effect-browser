@@ -99,6 +99,8 @@ const folded = TestBrowser.layer({
   "https://folded.example": `<p style="opacity:0">clear notice <button>Hover</button></p>
     <details><summary>More</summary><p>folded words</p></details><details open><summary>Less</summary><p>open words</p></details>
     <label for="q" style="display:none">Query</label><input id="q" placeholder="Type here">
+    <span id="del" style="display:none">Delete</span><b id="ada">Ada</b><button aria-labelledby="del ada">x</button>
+    <label for="s" style="opacity:0">Size</label><input id="s">
     <div role="textbox" contenteditable autocomplete="one-time-code" aria-label="Seed">twelve words</div>
     <div role="tab" aria-selected="true">Mail <button aria-label="Close mail">x</button></div>
     <div inert><button>Behind</button></div>
@@ -127,6 +129,8 @@ describe("an outline", () => {
         `[button "Less" (open)]`,
         "open words",
         `[textbox "Query" = ""]`,
+        `Ada [button "Delete Ada"]`,
+        `[textbox "Size" = ""]`,
         `[textbox "Seed" = "••••"]`,
         `[tab "Mail Close mail" (selected)] [button "Close mail"]`,
         `[button "Behind" (disabled)]`,

@@ -21,7 +21,7 @@ import { inWords, isPoint } from "./find.ts"
 import * as Keys from "./keys.ts"
 import type { Element, Point } from "./outlineTypes.ts"
 import { type Id, PageEvent, type Tab } from "./pageTypes.ts"
-import { Held, Hooks, type Turns } from "./turns.ts"
+import { type Doing as Alone, Held, Hooks, type Turns } from "./turns.ts"
 
 /** Tells an event of a page, on the page's clock. */
 export type Tell = (
@@ -128,13 +128,13 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
           Act.cases.Select.make({ ...place, element, options }))
     })
 
-  const whole = Effect.fnUntraced(function*(request: Request) {
-    yield* ready
-    const startedAt = yield* DateTime.now
-    const act = yield* plan(request).pipe(
+  /** One try, on what was found before, if anything. What is no longer as the guards judged it is another act. */
+  const attempt = Effect.fnUntraced(function*(request: Request, alone: Alone, found?: Act) {
+    const act = yield* plan(found === undefined ? request : pinned(request, found)).pipe(
       Effect.mapError(couldnt(tried(request)))
     )
     let reachedPage = false
+    let another: Act | undefined
     const reached = Effect.map(Clock.currentTimeMillis, (at) => {
       reachedPage = true
       did({ act, at })
@@ -146,7 +146,10 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
         Effect.catchTag("NotFound", ({ target }) => new NotUsable({ target, because: "moving" })),
         Effect.filterOrFail(
           (now) => isSame(act, now),
-          (now) => new NotUsable({ target: placeOf(act), because: "changed", by: placeOf(now) })
+          (now) => {
+            another = now
+            return new NotUsable({ target: placeOf(act), because: "changed", by: placeOf(now) })
+          }
         )
       )
     const once = (now: Act) => carryOut(now, pointsOf(request), Effect.andThen(isStillSo(now), reached))
@@ -157,6 +160,7 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
       )
       yield* once(act).pipe(Effect.catchIf(isMoving, () => again))
     }).pipe(
+      alone,
       Effect.mapError((reason) => {
         if (isMiss(act, reason)) reachedPage = false
         return new PageError({ tried: format(act), reason, reachedPage })
@@ -170,9 +174,18 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
     const result = yield* Effect.result(guarded)
     // What shows from now on is this act's doing too.
     if (reachedPage) yield* reached
+    return { act, reachedPage, result, another: reachedPage || Result.isSuccess(result) ? undefined : another }
+  })
+  const whole = Effect.fnUntraced(function*(request: Request, alone: Alone) {
+    yield* ready
+    const startedAt = yield* DateTime.now
+    const first = yield* attempt(request, alone)
+    const { act, reachedPage, result } = first.another === undefined
+      ? first
+      : yield* attempt(request, alone, first.another)
     const failure = Result.isFailure(result) ? { error: result.failure.message } : {}
     yield* tell((on) => PageEvent.cases.Acted.make({ ...on, act, startedAt, reachedPage, ...failure }))
     return yield* Effect.fromResult(result)
   })
-  return (request) => turns.act(whole(request))
+  return (request) => turns.act((alone) => whole(request, alone))
 }

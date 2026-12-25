@@ -34,12 +34,13 @@ commands and nothing else. It knows nothing of this library.
 
 ## What Effect does inside
 
-A session of Chrome's is a service, so what sets a tab up runs on the tab at hand. `PubSub` and `Stream` carry events. A `Semaphore` with one permit keeps a tab's
-acts in the order asked, guards included. `SubscriptionRef` holds what a page shows, so a slow reader gets the newest. Effect's
-own locators find elements. `Context.Reference` holds the parts that have a default, `Scope` closes tabs and the browser, and
-`LayerRef` changes a browser under a running program. A request rule answers with an `HttpServerResponse`, as a route of
-Effect's own server does. `Toolkit` describes the tools for a model, so `Chat`, `McpServer` and `DecisionModel` need no code of
-ours. Every public function that does something is a span.
+A session of Chrome's is a service, so what sets a tab up runs on the tab at hand. `PubSub` and `Stream` carry events. A
+`TxRef` holds whose turn it is, so a tab's acts go in the order asked, guards included. `SubscriptionRef` holds what a
+page shows, so a slow reader gets the newest. Effect's own locators find elements. `Context.Reference` holds the parts
+that have a default, `Scope` closes tabs and the browser, and `LayerRef` changes a browser under a running program. A
+request rule answers with an `HttpServerResponse`, as a route of Effect's own server does. `Toolkit` describes the tools
+for a model, so `Chat`, `McpServer` and `DecisionModel` need no code of ours. Every public function that does something
+is a span.
 
 ## Decisions
 
@@ -82,6 +83,10 @@ ours. Every public function that does something is a span.
   and the act fails if its page, name, place or link has changed. A number in a row may move, as prices do, and a row may show
   buttons of its own under the pointer. That guards against accidents, not against a page that means harm, which can do anything
   when it is clicked.
+- **What a guard let pass is what happens.** Before a press, the element, what is around it and where it leads are compared
+  with what the guards judged. A price beside it may have moved a little, and a row may show buttons of its own. All else is
+  judged once more, and an act whose target has changed again by then fails. A plain number that changes always counts, as it
+  may be what tells one row from the next.
 - **A guard hears of the control, whatever was named.** A click at a point, or on the words in a button, is judged as one on the
   button or link around it, or on the field of a label, with the address where that leads or sends its form.
 - **A walk stops rather than guesses.** An act is done again only to an element of the same role, name and surroundings, on the

@@ -313,13 +313,17 @@ const checks: Record<string, Check> = {
     const dearer = evaluate(() => {
       document.querySelector("button")!.textContent = "Pay €1000"
     })
-    const wrong = yield* Effect.flip(Page.click(Locator.testId("pay")).pipe(Act.guard(() => dearer), slowly))
+    const wrong = yield* Page.click(Locator.testId("pay")).pipe(
+      Act.guard((act) => "element" in act && act.element.name === "Pay €10" ? dearer : Act.refuse("Too dear.")),
+      slowly,
+      Effect.flip
+    )
     // The price beside it moves, and the row is drawn anew.
     const drawn = evaluate(() => (globalThis as any).draw())
     yield* Page.click(Locator.role("button", { name: "Buy" })).pipe(Act.guard(() => drawn), slowly)
     const { message } = wrong
-    return is([message.replace(/ at https:\/\/start\.example\//g, ""), wrong.reachedPage, yield* Page.title], [
-      `Couldn't click "Pay €10": button "Pay €10" changed after a guard judged it, to button "Pay €1000".`,
+    return is([message, wrong.reachedPage, yield* Page.title], [
+      `Couldn't click "Pay €1000": Too dear.`,
       false,
       "bought"
     ])
@@ -328,28 +332,35 @@ const checks: Record<string, Check> = {
       "Live",
       `<button data-testid="pay" onclick="document.title = 'paid'">Pay €10</button><table><tbody id="rows"></tbody></table><script>
     let price = 64000
-    draw = () => { rows.innerHTML = "<tr><td>Coin</td><td>" + (price += 1.5) + "</td><td><button onclick=\\"document.title = 'bought'\\">Buy</button></td></tr>" }
+    draw = () => { rows.innerHTML = "<tr><td>Coin</td><td>" + (price += 1.5).toFixed(2) + "</td><td><button onclick=\\"document.title = 'bought'\\">Buy</button></td></tr>" }
     draw()</script>`
     )
   ),
   "what a guard let pass changes under the pointer, or right away": Effect.gen(function*() {
     const passes = Act.guard(() => Effect.void)
-    const why = <A, E extends Error>(act: Effect.Effect<A, E, Page.Page>) =>
-      Effect.map(Effect.flip(act), ({ message }) => message.replace(/ at https:\/\/start\.example\/|^.*?: /g, ""))
-    const link = yield* why(Page.click(Locator.text("Terms")).pipe(passes))
-    const button = yield* why(Page.click(Locator.role("button", { name: "Cancel" })).pipe(passes))
-    const point = yield* why(Page.click({ x: 50, y: 150 }).pipe(passes))
+    /** What a guard judges, which lets only the first of these pass. */
+    const judged = <A, E extends Error>(act: Effect.Effect<A, E, Page.Page>) => {
+      const all: Array<string> = []
+      const judging = Act.guard(act, (act) => {
+        const { leadsTo = "", name } = act._tag === "Click" || act._tag === "Press" ? act.element : { name: "" }
+        return all.push(`${name} ${leadsTo}`) === 1 ? Effect.void : Act.refuse("Not that.")
+      })
+      return Effect.as(Effect.flip(judging), all)
+    }
+    const link = yield* judged(Page.click(Locator.text("Terms")))
+    const button = yield* judged(Page.click(Locator.role("button", { name: /Cancel|Order/ })))
+    const point = yield* judged(Page.click({ x: 50, y: 150 }))
     yield* Page.click(Locator.label("Search"))
     const change = evaluate(() => document.forms[0]!.setAttribute("action", "/buy"))
-    const enter = yield* why(Page.press("Enter").pipe(Act.guard(() => change)))
+    const enter = yield* judged(Page.press("Enter").pipe(Act.guard(() => change)))
     const none = yield* Page.title
     yield* Page.click(Locator.role("link", { name: "Ada" })).pipe(passes)
     yield* Page.click(Locator.role("button", { name: "Open" })).pipe(passes)
     return is([link, button, point, enter, none, yield* Page.title], [
-      `link "Terms" to https://start.example/terms changed after a guard judged it, to link "Terms" to https://start.example/buy.`,
-      `button "Cancel" changed after a guard judged it, to button "Order".`,
-      `button "Low" changed after a guard judged it, to button "High".`,
-      `textbox "Search" in form to https://start.example/find changed after a guard judged it, to textbox "Search" in form to https://start.example/buy.`,
+      ["Terms https://start.example/terms", "Terms https://start.example/buy"],
+      ["Cancel ", "Order "],
+      ["Low ", "High "],
+      ["Search https://start.example/find", "Search https://start.example/buy"],
       "Hover",
       "Hover link open"
     ])
@@ -801,7 +812,9 @@ const checks: Record<string, Check> = {
         `[combobox "Size" = "Large"]`,
         `[treeitem "Fruit"]`,
         `[treeitem "Fig"]`,
-        "The Good Life, longword"
+        "The Good Life, longword",
+        "Recovery code: •••• ••••",
+        "Fades in once it is scrolled to"
       ],
       false,
       "Small"
@@ -816,7 +829,8 @@ const checks: Record<string, Check> = {
     <div role="tab" aria-selected="true">Mail <button aria-label="Close mail">x</button></div><div role="switch" aria-checked="true" aria-label="Wifi"></div>
     <fieldset disabled style="display:contents"><button>Save</button></fieldset><span inert><button>Behind</button></span><span role="group" aria-disabled="true"><button>Grouped</button></span>
     <select aria-label="Size"><option>Small</option><option selected>Large</option></select>
-    <ul role="tree"><li role="treeitem">Fruit<ul role="group"><li role="treeitem">Fig</li></ul></li></ul><p style="text-transform:capitalize">the good life, <span style="text-transform:none">long<wbr>word</span></p>`
+    <ul role="tree"><li role="treeitem">Fruit<ul role="group"><li role="treeitem">Fig</li></ul></li></ul><p style="text-transform:capitalize">the good life, <span style="text-transform:none">long<wbr>word</span></p>
+    <p>Recovery code: <span style="-webkit-text-security:disc">twelve words</span></p><p style="opacity:0;margin-top:3000px">Fades in once it is scrolled to</p>`
     )
   ),
   "a press in a frame that a style enlarges": Effect.gen(function*() {

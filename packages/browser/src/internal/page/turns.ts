@@ -30,20 +30,29 @@ interface Turn {
   readonly page: object
   /** The number of acts asked before it. */
   readonly nth: number
-  /** Who holds the browser goes first, then the guard of an act that is under way, then everyone else. */
+  /** What a guard of an act on this page does goes first, then what a guard elsewhere or a holder does, then all else. */
   readonly rank: 0 | 1 | 2
+  /** The acts whose guards ask for it, and the hold that it is done in. */
+  readonly own: ReadonlySet<unknown>
+  /** Its guards let it pass, so nothing sets it aside now. */
+  isBeingDone: boolean
 }
 interface State {
-  /** What the one who holds the browser owns. */
-  readonly holder: object | undefined
+  /** Who asked to have the browser alone. The first one has it, once the acts under way are over. */
+  readonly holders: ReadonlyArray<object>
   readonly asked: ReadonlyArray<Turn>
   readonly underWay: ReadonlyArray<Turn>
 }
 
+/** Runs what an act does to its page, once that is the act's alone. */
+export type Doing = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 /** The turns of one page. */
 export interface Turns {
-  /** Runs an act once those asked before it are over. */
-  readonly act: <A, E, R>(whole: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+  /**
+   * Runs an act once those asked before it are over. What it does once its guards have let it pass goes through `Doing`: a
+   * guard may have paused, and others may act since.
+   */
+  readonly act: <A, E, R>(whole: (doing: Doing) => Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   /** Waits until the acts asked so far are over, but for those that someone keeps from beginning. */
   readonly acted: Effect.Effect<void>
 }
@@ -56,41 +65,58 @@ export interface Gate {
    */
   readonly hold: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 }
+
+const isAmong = (turns: ReadonlyArray<unknown>, own: ReadonlySet<unknown>) => Array.some(turns, (turn) => own.has(turn))
+/** Whether a holder lets a turn go on: one of its own, one under way, and what the guard of one under way does. */
+const isLet = (turn: Turn, { holders, underWay }: State): boolean =>
+  Array.isReadonlyArrayEmpty(holders) || isAmong(Array.take(holders, 1), turn.own) ||
+  Array.contains(underWay, turn) || isAmong(underWay, turn.own)
+const isBefore = (a: Turn, b: Turn) => a.rank > b.rank || a.rank === b.rank && a.nth < b.nth
+/** Whether a guard of this act waits for a turn itself. Guards on two pages that act on each other's would wait for ever. */
+const isWaiting = (turn: Turn, { asked, underWay }: State): boolean =>
+  Array.some(asked, (other) => other.own.has(turn) && !Array.contains(underWay, other))
+const canBegin = (turn: Turn) => (now: State): boolean => {
+  const others = Array.filter(now.asked, (other) => other !== turn && other.page === turn.page && !turn.own.has(other))
+  const isInTheWay = (other: Turn) =>
+    Array.contains(now.underWay, other)
+      ? turn.rank === 0 || !isWaiting(other, now)
+      : isLet(other, now) && isBefore(other, turn)
+  return isLet(turn, now) && !Array.some(others, isInTheWay)
+}
+
 export const makeGate: Effect.Effect<Gate> = /*#__PURE__*/ Effect.sync(() => {
-  const state = TxRef.makeUnsafe<State>({ holder: undefined, asked: [], underWay: [] })
+  const state = TxRef.makeUnsafe<State>({ holders: [], asked: [], underWay: [] })
   let last = 0
   const change = (next: (now: State) => Partial<State>) => TxRef.update(state, (now) => ({ ...now, ...next(now) }))
   /** Waits until this is so, and makes the change at the same moment. */
   const once = (isSo: (now: State) => boolean, next: (now: State) => Partial<State> = () => ({})) =>
     Effect.tx(Effect.andThen(Effect.filterOrElse(TxRef.get(state), isSo, () => Effect.txRetry), change(next)))
-  const isFree = ({ holder }: State) => holder === undefined
-  /** What this fiber does is part of these. */
-  const mine = Effect.zipWith(TxRef.get(state), Own, ({ holder, underWay }, own) => ({
-    isHolder: holder !== undefined && own.has(holder),
-    acts: Array.filter(underWay, (turn) => own.has(turn))
-  }))
+  const begin = (turn: Turn) => once(canBegin(turn), ({ underWay }) => ({ underWay: Array.append(underWay, turn) }))
 
   const page = (): Turns => {
     const page = {}
-    const isHere = (turn: Turn) => turn.page === page
-    const canBegin = (turn: Turn) => ({ asked, holder, underWay }: State): boolean =>
-      (holder === undefined || turn.rank > 0) && !Array.some(underWay, isHere) &&
-      !Array.some(
-        asked,
-        (other) => isHere(other) && (other.rank > turn.rank || other.rank === turn.rank && other.nth < turn.nth)
-      )
+    /** Whether the act that this fiber is part of is one of this page. */
+    const isHere = ({ asked }: State, own: ReadonlySet<unknown>) =>
+      isAmong(Array.filter(asked, (turn) => turn.page === page), own)
     return {
-      act: Effect.fnUntraced(function*<A, E, R>(whole: Effect.Effect<A, E, R>) {
-        const { acts, isHolder } = yield* mine
-        if (Array.some(acts, isHere)) return yield* whole
-        const turn: Turn = { page, nth: last++, rank: isHolder ? 2 : Array.isArrayNonEmpty(acts) ? 1 : 0 }
+      act: Effect.fnUntraced(function*<A, E, R>(whole: (doing: Doing) => Effect.Effect<A, E, R>) {
+        const own = yield* Own
+        const now = yield* TxRef.get(state)
+        const rank = isHere(now, own) ? 2 : isAmong([...now.asked, ...now.holders], own) ? 1 : 0
+        const turn: Turn = { page, nth: last++, rank, own, isBeingDone: false }
+        const again = Effect.flatMap(
+          TxRef.get(state),
+          ({ underWay }) => Array.contains(underWay, turn) ? Effect.void : begin(turn)
+        )
+        const setBeingDone = (is: boolean) =>
+          Effect.sync(() => {
+            turn.isBeingDone = is
+          })
+        const doing: Doing = (effect) =>
+          again.pipe(Effect.andThen(setBeingDone(true)), Effect.andThen(effect), Effect.ensuring(setBeingDone(false)))
         return yield* Effect.acquireUseRelease(
           change(({ asked }) => ({ asked: Array.append(asked, turn) })),
-          () =>
-            Effect.andThen(
-              once(canBegin(turn), ({ underWay }) => ({ underWay: Array.append(underWay, turn) })),
-              owning(turn)(whole)
-            ),
+          () => Effect.andThen(begin(turn), owning(turn)(whole(doing))),
           () =>
             change(({ asked, underWay }) => ({
               asked: Array.filter(asked, (other) => other !== turn),
@@ -99,36 +125,30 @@ export const makeGate: Effect.Effect<Gate> = /*#__PURE__*/ Effect.sync(() => {
         )
       }),
       acted: Effect.gen(function*() {
-        const { acts } = yield* mine
-        if (Array.some(acts, isHere)) return
+        const own = yield* Own
+        if (isHere(yield* TxRef.get(state), own)) return
         const before = last
-        yield* once(({ asked, holder, underWay }) =>
-          !Array.some(asked, (turn) =>
-            isHere(turn) && turn.nth < before &&
-            (holder === undefined || turn.rank > 0 || Array.contains(underWay, turn)))
+        yield* once((now) =>
+          !Array.some(now.asked, (turn) => turn.page === page && turn.nth < before && isLet(turn, now))
         )
       })
     }
   }
 
   const hold = Effect.fnUntraced(function*<A, E, R>(effect: Effect.Effect<A, E, R>) {
-    const { acts, isHolder } = yield* mine
-    if (isHolder) return yield* effect
+    const own = yield* Own
+    if (isAmong(Array.take((yield* TxRef.get(state)).holders, 1), own)) return yield* effect
     const holder = {}
-    const alone = Effect.scoped(Effect.gen(function*() {
-      yield* Effect.acquireRelease(once(isFree, () => ({ holder })), () => change(() => ({ holder: undefined })), {
-        interruptible: true
-      })
-      yield* once(({ underWay }) => Array.isReadonlyArrayEmpty(underWay))
-      return yield* owning(holder)(effect)
-    }))
-    if (Array.isArrayEmpty(acts)) return yield* alone
-    const goOn = ({ underWay }: State) => ({ underWay: Array.union(underWay, acts) })
-    yield* change(({ underWay }) => ({ underWay: Array.difference(underWay, acts) }))
-    return yield* Effect.exit(alone).pipe(
-      Effect.tap(once(isFree, goOn)),
-      Effect.onInterrupt(() => change(goOn)),
-      Effect.flatten
+    return yield* Effect.acquireUseRelease(
+      change(({ holders, underWay }) => ({
+        holders: Array.append(holders, holder),
+        underWay: Array.filter(underWay, (turn) => turn.isBeingDone || !own.has(turn))
+      })),
+      () =>
+        once(({ holders, underWay }) => holders[0] === holder && Array.isReadonlyArrayEmpty(underWay)).pipe(
+          Effect.andThen(owning(holder)(effect))
+        ),
+      () => change(({ holders }) => ({ holders: Array.filter(holders, (other) => other !== holder) }))
     )
   })
   return { page, hold }

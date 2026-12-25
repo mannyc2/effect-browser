@@ -32,12 +32,15 @@ export const ScreenshotSize = /*#__PURE__*/ Context.Reference<number>("effect-br
 /** Where a model may go by itself. Other addresses open files of this computer, or pages of Chrome's own. */
 const isWeb = (url: string) => /^(https?:|data:|about:blank$)/i.test(url)
 
+const elsewhere = "It may be busy: wait for it, or go elsewhere."
+
 /** A box that the page put up, and what was done about it. */
 const boxed = ({ answer, kind, message }: Extract<PageEvent, { readonly _tag: "DialogAnswered" }>): string => {
   if (kind === "alert") return `A box said ${quoted(message)}.`
   const asked = kind === "beforeunload" ? "whether to leave the page" : quoted(message)
-  const said = answer === "true" ? "OK" : answer === "false" ? "Cancel" : quoted(answer)
-  return `A box asked ${asked}, and the answer was ${said}.`
+  if (answer === "false") return `A box asked ${asked}, and the answer was Cancel.`
+  // What a program writes there may be a secret.
+  return `A box asked ${asked}, and ${kind === "prompt" ? "it was answered" : "the answer was OK"}.`
 }
 
 /** The tools on the browser at hand, and the page that follows the model from tab to tab. */
@@ -49,8 +52,14 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
   /** Fails after a while, as a script of the page may never end. */
   const outline = Effect.timeoutOrElse(next(page.outlines), {
     duration: "10 seconds",
-    orElse: () => Effect.fail("The page doesn't answer. It may be busy: wait for it, or go elsewhere.")
+    orElse: () => Effect.fail(`The page doesn't answer. ${elsewhere}`)
   })
+  /** Ends once a script of the page lets nothing else run, however slow the page may be until then. */
+  const hangs = Effect.ignore(page.send("Runtime.evaluate", { expression: "0" })).pipe(
+    Effect.timeoutOption("10 seconds"),
+    Effect.delay("5 seconds"),
+    Effect.repeat({ until: Option.isNone })
+  )
   /** Pixels of the page for each pixel of the picture that the model saw last. */
   let zoom = 1
   const larger = ({ x, y }: Point): Point => ({ x: x * zoom, y: y * zoom })
@@ -80,11 +89,13 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       Effect.provideService(Page, page),
       Effect.mapError((error) => Predicate.isString(error) ? error : error.message)
     )
-  /** An act, and what the page made of it. */
-  const act = (doing: Effect.Effect<void, PageError, Page>) =>
+  /** An act, and what the page made of it. A page that hangs can still be left. */
+  const act = (doing: Effect.Effect<void, PageError, Page>, { isLeaving = false } = {}) =>
     call(Effect.scoped(Effect.gen(function*() {
       const from = yield* SubscriptionRef.get(tab)
-      const before = yield* outline
+      const before = isLeaving
+        ? yield* Effect.option(Effect.timeout(outline, "2 seconds"))
+        : Option.some(yield* outline)
       const opened: Array<Tab> = []
       yield* browser.opened.pipe(
         Stream.filter(({ opener }) => opener === from.id),
@@ -103,7 +114,8 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       )
       const done = yield* Deferred.make<void>()
       const became = Effect.gen(function*() {
-        const changes = yield* during(Effect.tap(doing, Deferred.succeed(done, undefined)))
+        const all = Effect.tap(doing, Deferred.succeed(done, undefined))
+        const changes = Option.isSome(before) ? yield* during(all) : yield* Effect.as(all, [])
         const [other] = opened
         yield* other === undefined ? keepOpen : SubscriptionRef.set(tab, other)
         if (page.id !== from.id) {
@@ -120,12 +132,21 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
           Array.filter(changes, ({ kind }) => kind === "came and went"),
           ({ after = "" }) => `Shown for a moment: ${quoted(after)}`
         )
-        return [difference(before, yield* outline), ...brief]
+        const after = yield* outline
+        return [
+          Option.match(before, { onNone: () => format(after), onSome: (before) => difference(before, after) }),
+          ...brief
+        ]
       })
-      const hangs = Effect.andThen(Deferred.await(done), Effect.sleep("5 seconds")).pipe(
-        Effect.as(["This was done, but the page doesn't answer since. It may be busy: wait for it, or go elsewhere."])
-      )
-      const lines = yield* Effect.raceFirst(became, hangs)
+      const stuck = Effect.gen(function*() {
+        yield* hangs
+        // An act on such a page takes a while to be given up.
+        if (Option.isSome(yield* Effect.timeoutOption(Deferred.await(done), "15 seconds"))) {
+          return [`This was done, but the page doesn't answer since. ${elsewhere}`]
+        }
+        return yield* Effect.fail(`The page doesn't answer, so this may not have been done. ${elsewhere}`)
+      })
+      const lines = yield* Effect.raceFirst(became, stuck)
       return Array.join(Array.filter([...boxes, ...lines], String.isNonEmpty), "\n") || "Nothing changed on the page."
     })))
 
@@ -177,9 +198,9 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       })),
     goto: ({ url }) =>
       isWeb(url)
-        ? act(Effect.andThen(page.perform({ _tag: "Goto", to: url }), page.settled))
+        ? act(Effect.andThen(page.perform({ _tag: "Goto", to: url }), page.settled), { isLeaving: true })
         : Effect.fail(`${quoted(url)} is no web address. Begin it with https://.`),
-    back: () => act(Effect.andThen(page.perform({ _tag: "Back" }), page.settled)),
+    back: () => act(Effect.andThen(page.perform({ _tag: "Back" }), page.settled), { isLeaving: true }),
     switch_tab: (params) =>
       call(Effect.gen(function*() {
         const number = globalThis.Number(String.replace(params.tab, /\D/g, ""))

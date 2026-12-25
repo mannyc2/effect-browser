@@ -14,32 +14,55 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "acts don't take turns",
     "internal/page/turns.ts",
-    "!Array.some(underWay, isHere) &&",
-    "true ||"
+    "return isLet(turn, now) && !Array.some(others, isInTheWay)",
+    "return true"
   ],
-  ["acts come in any order", "internal/page/turns.ts", " && other.nth < turn.nth", " && other.nth > turn.nth"],
-  ["a read doesn't wait for acts", "internal/page/turns.ts", "isHere(turn) && turn.nth < before &&", "false &&"],
+  ["acts come in any order", "internal/page/turns.ts", " && a.nth < b.nth", " && a.nth > b.nth"],
+  ["a read doesn't wait for acts", "internal/page/turns.ts", "turn.nth < before && isLet", "false && isLet"],
   [
     "a read waits for a person",
     "internal/page/turns.ts",
-    "(holder === undefined || turn.rank > 0 || Array",
-    "(true || Array"
+    "turn.nth < before && isLet(turn, now)",
+    "turn.nth < before"
   ],
-  ["pauseUntil stops nothing", "internal/page/turns.ts", "once(isFree, () => ({ holder }))", "once(isFree)"],
-  ["a person's own acts wait too", "internal/page/turns.ts", "rank: isHolder ? 2", "rank: isHolder ? 0"],
+  ["pauseUntil stops nothing", "internal/page/turns.ts", "holders: Array.append(holders, holder)", "holders"],
+  ["a person's own acts wait too", "internal/page/turns.ts", " || isAmong(Array.take(holders, 1), turn.own)", ""],
   [
     "a pause doesn't wait for the act under way",
     "internal/page/turns.ts",
-    "Array.isReadonlyArrayEmpty(underWay)",
+    "holders[0] === holder && Array.isReadonlyArrayEmpty(underWay)",
+    "holders[0] === holder"
+  ],
+  [
+    "a pause waits for itself",
+    "internal/page/turns.ts",
+    "if (isAmong(Array.take((yield*",
+    "if (false && isAmong(Array.take((yield*"
+  ],
+  ["a guard's pause waits for its own act", "internal/page/turns.ts", "turn.isBeingDone || !own", "true || !own"],
+  [
+    "an act doesn't wait for a person whom its guard gave up on",
+    "internal/page/turns.ts",
+    "Array.contains(underWay, turn) ? Effect.void : begin(turn)",
+    "Array.contains(underWay, turn) ? Effect.void : Effect.void"
+  ],
+  [
+    "guards that act on each other's pages wait for ever",
+    "internal/page/turns.ts",
+    "turn.rank === 0 || !isWaiting(other, now)",
     "true"
   ],
-  ["a pause waits for itself", "internal/page/turns.ts", "if (isHolder) return yield* effect", ""],
-  ["a guard's pause waits for its own act", "internal/page/turns.ts", "Array.difference(underWay, acts)", "underWay"],
   [
-    "a guard that gives up a pause loses its act",
+    "what a guard does overlaps",
     "internal/page/turns.ts",
-    "Effect.onInterrupt(() => change(goOn))",
-    "Effect.onInterrupt(() => Effect.void)"
+    "other !== turn && other.page",
+    "turn.rank < 2 && other.page"
+  ],
+  [
+    "a guard that judges twice waits for itself",
+    "internal/page/turns.ts",
+    "Effect.ensuring(setBeingDone(false))",
+    "Effect.ensuring(setBeingDone(true))"
   ],
   // Guards
   ["guards run outside in", "internal/page/performing.ts", "yield* Hooks", "Array.reverse(yield* Hooks)"],
@@ -64,9 +87,16 @@ const inBrowser: ReadonlyArray<Break> = [
   ["what is written in a secret editor shows", "internal/document/mirror.ts", " || isEditor(e) && isSecret(e)", ""],
   ["a code's name isn't known", "internal/page/addresses.ts", "/^otp|[^a-z]otp|O[Tt][Pp]/.test(name)", "false"],
   // Outlines
-  ["transparent words show", "internal/document/mirror.ts", ` || style.opacity === "0")`, ")"],
+  ["transparent words show", "internal/document/mirror.ts", ` || style.opacity === "0" && !isAhead(node))`, ")"],
   ["what is folded shows", "internal/document/mirror.ts", `if (is(e, "details") && !e.open)`, "if (false)"],
   ["a hidden label names nothing", "internal/document/facts.ts", ": unseenName(e)", ": undefined"],
+  [
+    "the hidden part of a name is lost",
+    "internal/document/facts.ts",
+    "!naming.some(isHidden)",
+    "!naming.every(isHidden)"
+  ],
+  ["a transparent label names nothing", "internal/document/facts.ts", `|| styleOf(node).opacity === "0")`, ")"],
   [
     "what a group turns off looks alive",
     "internal/document/facts.ts",
@@ -106,7 +136,27 @@ const inBrowser: ReadonlyArray<Break> = [
     "(now) => isSame(act, now),",
     "() => true,"
   ],
-  ["a price that is higher is the same one", "internal/page/approval.ts", ` && !/\\d/.test(between)`, ""],
+  [
+    "a price that is higher is the same one",
+    "internal/page/approval.ts",
+    "Math.max(was, now) / 100",
+    "Math.max(was, now)"
+  ],
+  ["the next number is the same one", "internal/page/approval.ts", "|\\d[\\d.,]*[.,]\\d+|", "|\\d[\\d.,]*|"],
+  ["a longer number is the same one", "internal/page/approval.ts", ` && !/\\d/.test(between)`, ""],
+  [
+    "another row's button is the same one",
+    "internal/page/approval.ts",
+    "isNamed(was.ref === now.ref)",
+    "isNamed(was.role === now.role)"
+  ],
+  [
+    "what has changed isn't judged again",
+    "internal/page/performing.ts",
+    "first.another === undefined",
+    "first.act !== undefined"
+  ],
+  ["a form's address holds the place on the page", "internal/document/facts.ts", `.replace(/#.*$/s, "")`, ""],
   [
     "a guard hears of an icon only",
     "internal/page/tree.ts",
@@ -126,7 +176,7 @@ const inBrowser: ReadonlyArray<Break> = [
     "if (/^dialog$/i.test(",
     "if (/^never$/i.test("
   ],
-  ["a price that moves stops an act", "internal/page/approval.ts", "return moves ? words : name", "return name"],
+  ["a price that moves stops an act", "internal/page/approval.ts", "String.replace(now, amount, \"\")]", "now]"],
   [
     "a space presses the control that has the cursor",
     "internal/testing/tab.ts",
@@ -321,7 +371,7 @@ const chosen = process.argv.slice(2)
 const queue = breaks.filter(({ it: [what] }) => chosen.length === 0 || chosen.some((part) => what.includes(part)))
 const results: Array<string> = []
 let next = 0
-const few = Math.max(2, Math.min(4, Math.floor(availableParallelism() / 2)))
+const few = Number(process.env["AT_ONCE"] ?? Math.max(2, Math.min(4, Math.floor(availableParallelism() / 2))))
 await Promise.all(Array.from({ length: few }, async () => {
   for (let i = next++; i < queue.length; i = next++) {
     const break_ = queue[i]

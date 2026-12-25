@@ -106,10 +106,7 @@ const surroundings = new Set([
 ])
 /** Where a press on an element leads, or on the link or button that it is in. */
 const leadsTo = (path: Path): string | undefined =>
-  Array.findFirst(path, ({ props, tag }) => props.leadsTo !== undefined || /^(button|input|select)$/.test(tag)).pipe(
-    Option.map(({ props }) => props.leadsTo),
-    Option.getOrUndefined
-  )
+  Option.getOrUndefined(Array.findFirst(path, ({ props }) => Option.fromUndefinedOr(props.leadsTo)))
 
 /** What else is to be said of an element: another name or ref, the point where it is meant, or that Enter is pressed in it. */
 interface Naming {
