@@ -116,7 +116,7 @@ describe("an address", () => {
         DialogAnswered.make({ ...on, kind: "prompt", message: "Password?", answer: "hunter2" }),
         DialogAnswered.make({ ...on, kind: "confirm", message: "Sure?", answer: "false" })
       ]
-      const [failed = "", prompt = "", confirm = ""] = yield* Effect.forEach(events, eventToJson, { concurrency: 1 })
+      const [failed = "", prompt = "", confirm = ""] = yield* Effect.forEach(events, (event) => eventToJson(event), { concurrency: 1 })
       assert.include(failed, "GET https://a.example/?access_token=<redacted>&page=2 failed")
       assert.include(prompt, `"answer":"<redacted>"`)
       assert.include(confirm, `"answer":"false"`)
