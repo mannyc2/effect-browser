@@ -768,6 +768,38 @@ const inBrowser: ReadonlyArray<Break> = [
     "isAct && nth <= unaware",
     "nth <= unaware"
   ],
+  // Somebody else's tabs
+  [
+    "a program's rules are for everybody's tabs",
+    "internal/chrome/requests.ts",
+    "if (isOwn && !(yield* isOwn(event))) return",
+    ""
+  ],
+  ["a frame in a frame has no rules", "internal/chrome/whose.ts", `{ types: ["iframe"] }`, "{ types: [] }"],
+  [
+    "a frame that a script writes has no rules",
+    "internal/chrome/whose.ts",
+    "Effect.sync(() => frames.add(frameId))",
+    "Effect.void"
+  ],
+  [
+    "a site's worker has no rules",
+    "internal/chrome/whose.ts",
+    "sites.add(site)",
+    "site"
+  ],
+  [
+    "somebody else's worker stops a rule",
+    "internal/chrome/requests.ts",
+    `if (isShared && type !== "service_worker") return`,
+    ""
+  ],
+  [
+    "a popup of the program's is somebody else's",
+    "internal/chrome/chrome.ts",
+    "[info.openerId, info.targetId]",
+    "[info.targetId]"
+  ],
   // Browsers, tabs and walks
   [
     "a browser that is lost is handed out again",

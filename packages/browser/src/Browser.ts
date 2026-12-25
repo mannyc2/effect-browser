@@ -81,6 +81,8 @@ export const layer: Layer.Layer<Browser | Page, BrowserLost, Socket.Socket> = /*
  * key. `Config.Redacted` keeps that secret. The layer closes its tab, not the browser.
  *
  * A dialog in a tab that the program didn't open is left to the person who sees it there, unless `Browser.onDialog` answers it.
+ * `Browser.onRequest` is only for the tabs that the program opened and what opens from there, and for the workers of a site that
+ * one of them has been at.
  */
 export const layerUrl = (
   url: string | Redacted.Redacted

@@ -22,9 +22,12 @@ import type { Answer } from "./events.ts"
 import * as Requests from "./requests.ts"
 import { here, named } from "./session.ts"
 import * as Tabs from "./tab.ts"
+import * as Whose from "./whose.ts"
 
 interface Open extends Tabs.Open {
   readonly scope: Scope.Scope
+  /** Counts it as the program's. */
+  readonly claimed: Effect.Effect<void>
   isSetUp: boolean
 }
 type OnDialog = (dialog: Dialog) => Effect.Effect<boolean | string>
@@ -38,7 +41,8 @@ const making = /*#__PURE__*/ Effect.fnUntraced(function*(isShared: boolean) {
   const scope = yield* Effect.scope
   const gate = yield* makeGate
   const last = { ref: 0 }
-  const onRequest = yield* Requests.make
+  const { claim, isOwn } = yield* Whose.make
+  const onRequest = yield* Requests.make(isShared ? isOwn : undefined)
   const tabs = new Set<Open>()
   const opened = yield* PubSub.unbounded<Take.Take<Tab>>()
   const setups = new Set<(tab: Tab) => Effect.Effect<void, never, Scope.Scope>>()
@@ -54,10 +58,15 @@ const making = /*#__PURE__*/ Effect.fnUntraced(function*(isShared: boolean) {
 
   yield* Cdp.forEachTarget(
     Effect.fnUntraced(function*(info: Protocol.Target.TargetInfo) {
-      if (!isShared || own.has(info.openerId ?? "")) own.add(info.targetId)
       const tab = yield* Tabs.make({ browser, info, gate, last, answer })
-      const open: Open = { ...tab, scope: yield* Effect.scope, isSetUp: false }
+      const around = yield* Effect.context<Cdp.Session | Scope.Scope>()
+      const claimed = Effect.suspend(() => {
+        own.add(info.targetId)
+        return isShared ? Effect.provide(claim(info.targetId), around) : Effect.void
+      })
+      const open: Open = { ...tab, claimed, scope: yield* Effect.scope, isSetUp: false }
       tabs.add(open)
+      if (!isShared || Array.some([info.openerId, info.targetId], (id) => own.has(id ?? ""))) yield* claimed
       // This waits first, so the tab is off the list before anybody else hears that it is gone.
       yield* Effect.flip(Cdp.ended).pipe(
         Effect.ensuring(Effect.sync(() => tabs.delete(open))),
@@ -97,7 +106,10 @@ const making = /*#__PURE__*/ Effect.fnUntraced(function*(isShared: boolean) {
   const newPage = Effect.gen(function*() {
     const watching = yield* PubSub.subscribe(opened)
     const { targetId } = yield* browser.send(Target.createTarget({ url: "about:blank" }))
+    // Chrome may tell of the tab before this or after.
     own.add(targetId)
+    const told = Array.findFirst(tabs, ({ page }) => page.id === targetId)
+    if (Option.isSome(told)) yield* told.value.claimed
     const created = Stream.fromSubscription(watching).pipe(
       Stream.flattenTake,
       Stream.filter(({ id }) => id === targetId)

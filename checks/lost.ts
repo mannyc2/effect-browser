@@ -17,7 +17,7 @@ import {
   Stream
 } from "effect"
 import { Browser, Locator, Page, type PageError } from "effect-browser"
-import { FetchHttpClient } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess } from "effect/process"
 import { Socket } from "effect/socket"
 import { tmpdir } from "node:os"
@@ -347,11 +347,44 @@ await runAll({
       return is(sure, hasBrowserHandler)
     }).pipe(Browser.onDialog(() => Effect.delay(Effect.succeed(true), "500 millis")), Effect.provide(layer))
   }).pipe(Effect.provide(NodeServices.layer)),
-  "a rule reaches what was open before": Effect.gen(function*() {
+  "a rule in a Chrome that somebody else uses": Effect.gen(function*() {
     const { layer, own } = yield* attached
+    const [theirs, mine] = [yield* senders, yield* senders]
+    const asked = ({ seen }: typeof mine) => seen.filter((path) => path.includes("/from"))
+    return yield* Effect.gen(function*() {
+      yield* opened(theirs.url)
+      yield* share
+      const go = Page.click(Locator.text("Go")).pipe(
+        Effect.andThen(soon(() => asked(theirs).length >= 8)),
+        Effect.provideService(Page.Page, yield* Page.Page)
+      )
+      return yield* Effect.gen(function*() {
+        const others = yield* heldBack(0, go)
+        yield* opened(mine.url)
+        const from = yield* heldBack(7)
+        return is([others, asked(theirs).length, from, asked(mine)], [
+          [],
+          8,
+          ["beacon", "frame", "image", "other", "page", "service", "worker"],
+          []
+        ])
+      }).pipe(Effect.provide(own))
+    }).pipe(Effect.provide(layer))
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  "a rule reaches what was open before": Effect.gen(function*() {
+    const { layer, port } = yield* attached
     const { seen, url } = yield* senders
     return yield* Effect.gen(function*() {
       yield* opened(url)
+      const { webSocketDebuggerUrl } = yield* HttpClient.get(`http://127.0.0.1:${port}/json/version`).pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ webSocketDebuggerUrl: Schema.String }))),
+        Effect.provide(FetchHttpClient.layer)
+      )
+      // As a provider gives it, for this program alone.
+      const own = Browser.layer.pipe(
+        Layer.provide(Socket.layerWebSocket(webSocketDebuggerUrl)),
+        Layer.provide(Socket.layerWebSocketConstructorGlobal)
+      )
       const go = Effect.provideService(Page.click(Locator.text("Go")), Page.Page, yield* Page.Page)
       const from = yield* heldBack(7, go).pipe(Effect.provide(own))
       const wrong = is([from, seen.filter((path) => path.includes("/from"))], [
@@ -364,7 +397,8 @@ await runAll({
         Page.title.pipe(Browser.onRequest("*", Browser.pass), Effect.flip),
         Page.title
       ], { concurrency: 1 }).pipe(Effect.provide(own))
-      return wrong ?? is([/the shared worker http:\S+\/shared\.js was there/.test(error.message), title], [true, ""])
+      return wrong ??
+        is([/the shared worker http:\S+\/shared\.js was there/.test(error.message), title], [true, "Start"])
     }).pipe(Effect.provide(layer))
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   "a service that wants a path, a key and a password": Effect.gen(function*() {

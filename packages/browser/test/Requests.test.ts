@@ -47,7 +47,7 @@ const target = (targetId: string, type: string, url = "https://a.example/"): Pro
 })
 it.effect("Chrome can hold requests back from the start on, and still can after the last rule", () =>
   Effect.gen(function*() {
-    const add = yield* Requests.make
+    const add = yield* Requests.make()
     yield* Effect.scoped(add("*", () => Effect.succeed(block)))
     yield* quiet
     const enabled = Array.filter(yield* TestCdp.sent, ({ method }) => method === "Fetch.enable")
@@ -61,7 +61,7 @@ it.effect("Chrome can hold requests back from the start on, and still can after 
 
 it.effect("a rule reaches the tabs, frames and service workers that were open before", () =>
   Effect.gen(function*() {
-    const add = yield* Requests.make
+    const add = yield* Requests.make()
     yield* add("*", () => Effect.succeed(block))
     const on = Array.flatMap(yield* TestCdp.sent, ({ method, sessionId }) =>
       method === "Fetch.enable" && sessionId !== undefined ? [sessionId] : [])
@@ -75,7 +75,7 @@ it.effect("a rule reaches the tabs, frames and service workers that were open be
 
 it.effect("a rule fails where a shared worker was there before", () =>
   Effect.gen(function*() {
-    const add = yield* Requests.make
+    const add = yield* Requests.make()
     const error = yield* Effect.flip(add("*", () => Effect.succeed(block)))
     assert.match(error.message, /^Couldn't hold requests back: the shared worker \S+w\.js was there before/)
   }).pipe(
@@ -87,7 +87,7 @@ it.effect("a rule fails where Chrome refuses to hold requests back", () => {
   const why = "Unknown resource type in fetch filter: 'WebSocket'"
   const no = Effect.fail(new Cdp.CommandRefused({ method: "Fetch.enable", code: -32602, why }))
   return Effect.gen(function*() {
-    const add = yield* Requests.make
+    const add = yield* Requests.make()
     const error = yield* Effect.flip(add({ resourceType: "WebSocket" }, () => Effect.succeed(block)))
     assert.strictEqual(error.message, `Couldn't hold requests back: ${why}`)
   }).pipe(
@@ -101,7 +101,7 @@ it.effect("a rule fails where Chrome refuses to hold requests back", () => {
 
 it.effect("what Chrome's own extensions load is no page's request, unless a page goes there", () =>
   Effect.gen(function*() {
-    const add = yield* Requests.make
+    const add = yield* Requests.make()
     yield* add("*", () => Effect.succeed(block))
     yield* TestCdp.emit(Fetch.requestPaused, paused("1", "chrome-extension://abc/background.js", "Script"))
     yield* TestCdp.emit(Fetch.requestPaused, paused("2", "chrome-extension://abc/page.html"))
@@ -111,7 +111,7 @@ it.effect("what Chrome's own extensions load is no page's request, unless a page
 
 it.effect("the address of a site means its first page, though the slash is left out", () =>
   Effect.gen(function*() {
-    const add = yield* Requests.make
+    const add = yield* Requests.make()
     yield* add("https://a.example", () => Effect.succeed(block))
     const { patterns } = trusted<Protocol.Fetch.EnableRequest>((yield* TestCdp.sent).at(-1)?.params)
     assert.deepStrictEqual(patterns?.at(-1), { urlPattern: "https://a.example/" })
@@ -128,7 +128,7 @@ it.effect("an answer that never ends is read no longer than the browser is there
   const endless = HttpServerResponse.stream(Stream.fromEffect(Effect.never).pipe(Stream.ensuring(over)))
   return Effect.gen(function*() {
     yield* Effect.gen(function*() {
-      const add = yield* Requests.make
+      const add = yield* Requests.make()
       yield* add("*", () => Effect.succeed(endless))
       yield* TestCdp.emit(Fetch.requestPaused, paused("1"))
       yield* quiet
@@ -145,7 +145,7 @@ it.effect("a request whose answer Chrome doesn't take is blocked, and the log sa
   const logger = Logger.make(({ message }) => log.push(String(Array.ensure(message)[0])))
   const chrome = TestCdp.layer([having(), TestCdp.reply(Fetch.fulfillRequest, () => no)])
   return Effect.gen(function*() {
-    const add = yield* Requests.make
+    const add = yield* Requests.make()
     yield* add("*/unknown", () => Effect.succeed(HttpServerResponse.text("made up", { status: 299 })))
     yield* add("*/impossible", () => Effect.succeed(HttpServerResponse.text("made up", { status: 999 })))
     yield* TestCdp.emit(Fetch.requestPaused, paused("1", "https://a.example/unknown"))
@@ -165,7 +165,7 @@ it.effect("what Chrome held back for a rule that is over is blocked, until Chrom
     const version = { protocolVersion: "1.3", product: "Chrome", revision: "", userAgent: "", jsVersion: "" }
     const slow = TestCdp.reply(Browser.getVersion, () => Effect.as(Deferred.await(hears), version))
     yield* Effect.gen(function*() {
-      const add = yield* Requests.make
+      const add = yield* Requests.make()
       yield* add("https://a.example/*", () => Effect.succeed(pass))
       yield* Effect.scoped(add("*", () => Effect.succeed(pass)))
       yield* TestCdp.emit(Fetch.requestPaused, paused("1", "https://a.example/x"))
@@ -190,7 +190,7 @@ it.effect("another site is asked itself whether it allows a request, unless a ru
       }
     })
   return Effect.gen(function*() {
-    const add = yield* Requests.make
+    const add = yield* Requests.make()
     const made = HttpServerResponse.text("made up")
     yield* add("*/passed", () => Effect.succeed(pass))
     yield* add("*/made", () => Effect.succeed(made))
@@ -222,7 +222,7 @@ it.effect("what a request sends can't be read where Chrome leaves a picked file 
   const sending = (requestId: string, ...postDataEntries: Array<Protocol.Network.PostDataEntry>) =>
     paused(requestId, "https://a.example/", "Document", { method: "POST", hasPostData: true, postDataEntries })
   return Effect.gen(function*() {
-    const add = yield* Requests.make
+    const add = yield* Requests.make()
     yield* add("*", reads)
     yield* TestCdp.emit(Fetch.requestPaused, sending("1", { bytes: "YQ==" }, { bytes: "Yg==" }))
     yield* quiet

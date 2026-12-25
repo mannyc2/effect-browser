@@ -53,6 +53,11 @@ is a span.
   back only what opened while there was something to hold back. So it is asked from the start, for an address that nobody goes
   to, and a tab, frame or service worker from before is asked again on its own session. Where Chrome can't, a program with a
   rule fails before it begins.
+- **In a Chrome that somebody else uses, a program keeps to its own tabs.** Its rules are for the tabs it opened, for all that
+  opens from there, and for the workers of a site that one of them has been at, which serve every tab of that site. A box in
+  another tab is left to whoever sees it.
+- **A request that may have got there isn't made again.** A failed `goto` counts as having reached the page unless Chrome says
+  that it never asked the server, as where nobody listens there. After a line that broke, an order may have been placed.
 - **Another site says itself what it allows.** Its permission is made up only for a request that a rule answers.
 - **Nothing counts as done that the page didn't notice.** Chrome reports a click as done even while a window of its own lies
   over the page and swallows it, such as its warning of a leaked password. The page's script listens for the pointer and for
@@ -108,11 +113,12 @@ is a span.
 - **A page is still** when two pictures of it, half a second apart, are the same and no live one differed in between. That no
   live picture comes says nothing: the connection may have stalled, and a tab that another covers hardly draws.
 - **A page is settled** when it has loaded and nothing new has shown for half a second: 5 seconds at most, and one and a half
-  where text only changes in place, like a clock.
+  where text only changes in place, like a clock, or where nothing is there to see yet.
 - **A locator has to mean one element.** If several match, nothing is done and the error lists them.
 - **A secret shows nowhere in words:** not in outlines, acts, errors, logs or a test's list of acts. That holds for a `Redacted`,
   for what is written in a field for a password, a card or a code, and for the tokens in an address. A program still has every
-  address whole; `Address` leaves the secrets out when it is encoded.
+  address whole; `Address` leaves the secrets out when it is encoded. A `Redacted` for any other field is refused, since what
+  that holds is there for everybody to read.
 - **What a guard let pass is what happens.** Right before a press, with the pointer there already, the element, what is around it
   and where it leads are compared with what the guards judged. As that can take a while, only then is it made sure that nothing
   has moved. A price beside it may have moved a little, and a row may show buttons of its own. All else is judged once more, and
@@ -122,7 +128,8 @@ is a span.
   button or link around it, or on the field of a label, with the address where that leads or sends its form.
 - **A walk stops rather than guesses.** An act is done again only to an element of the same role, name and surroundings, on the
   same site, and a secret goes only into a field for one. A number in a row counts as well, since it may be all that tells that
-  row from the others. A caller who knows better says so with `Walk.Likeness`, or lets a model go on from there.
+  row from the others. A new tab is known by the act that opened it. If more open than did, none is sure to be the one. A caller
+  who knows better says so with `Walk.Likeness`, or lets a model go on from there.
 - **A model goes to web addresses only.** `Page.goto` opens files too, as a program knows what it asks for.
 - **Every tab believes that it is in front.** An installed Chrome hardly gives input to a tab that another one covers.
 - **Effect's locators are marked experimental.** Using them means one vocabulary for browsers and for Effect's own UI tests, at
@@ -146,9 +153,8 @@ sees before each turn.
   notices that. Changes are told of the whole page, so a `Moment` may tell of one that its picture doesn't show.
 - What a page marks as `aria-busy` isn't looked at. `goto` ends early where nothing new shows while the content takes long.
 - The words of an outline don't say where a link leads, so a model finds out by a click. A new title alone is no change.
-- After a tool call that failed, the other calls that a model made with it are still done.
-- Chrome can't hold back what a shared worker sends that ran before the program connected, so rules fail there. If the
-  connection breaks, Chrome lets go on what it held back. A rule can't see what is in a picked file, so to read that fails.
+- Chrome can't hold back what a shared worker sends that ran before the program connected, so rules fail there. In a Chrome that
+  somebody else uses they don't, and such a worker goes on without. If the connection breaks, Chrome lets go on what it held back. A rule can't see what is in a picked file, so to read that fails.
 - Of an iframe from another site only the place is known. It takes points, as a page drawn on a canvas does.
 - Tests over happy-dom have no layout and run none of a page's scripts. Covering, hovering, dragging and pictures need Chrome.
   Forms, links and keys do there what they do in Chrome, by one rule for both (`internal/document/facts.ts`) where there is

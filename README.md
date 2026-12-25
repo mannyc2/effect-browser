@@ -45,7 +45,8 @@ for those asked before it, also while a guard thinks. Pictures, `changes` and `e
   `fill(field, text)` in place of what a field holds, `select(field, "Norway")`, `check(field)` and `check(field, false)` for a
   checkbox, `scroll({ y: 600 })`. `type(text)` and `press("Control+A")` go to what has the cursor, so `click` or `fill` that
   first. Take care where you repeat a key: once a press leads to another page, the next one is for that page.
-  A `text` can be `Redacted`, and is so by itself in a field for a password, a card or a code.
+  A `text` can be `Redacted`, and is so by itself in a field for a password, a card or a code. No other field takes a
+  `Redacted`, as anyone could read it there.
   `Page.click(row).pipe(Page.holding("Shift"))` keeps a key down. What the page moves or draws anew meanwhile is found again. A
   press that would get to something else in its place never reaches the page.
 - **Read:** `text` with its lines, `textOf(target)` on one line, `title`, `url`, `outline`; `find(locator)` gives every match
@@ -195,8 +196,8 @@ const mcp = Layer.launch(server.pipe( // for any MCP client: NodeRuntime.runMain
 `BrowserTools.toolkit` is all of `Look`, `Find`, `Screenshot`, `Wait`, `Tabs`, which only read, and `Goto`, `Back`, `SwitchTab`,
 `Click`, `Hover`, `Drag`, `Fill`, `Type`, `Press`, `Select`, `Scroll`. For some of them use `Toolkit.make(BrowserTools.Look, …)`
 from `effect/ai`, with the same layer. `Toolkit.merge` adds tools of your own. `Goto` takes a model to web addresses only, not
-to files of your computer. Calls that a model makes together are done one after the other, also after one that failed: a form
-may be sent without the field that couldn't be filled.
+to files of your computer. Calls that a model makes together are done one after the other. Once one has failed, the acts that
+were asked for with it aren't done, so no form is sent without the field that couldn't be filled.
 
 A [Yielded](https://github.com/yielded-dev/agent) agent takes the same toolkit and layer. This one also sees its tab before each
 of its turns:
@@ -252,9 +253,10 @@ const hotelsIn = Effect.fn("hotelsIn")(function*(city: string) {
 ```
 
 Each act waits for its element, which has to have the same role, name and surroundings as before. If the page, the site or the
-cursor isn't as it was, the walk stops before it does something else. `WalkStopped` has what is `left`, for `Walk.replay` or a
-model to go on with, and the `page` where it stopped. `Walk.Likeness` makes the comparison looser, such as for a price in a
-row. Only acts are in a walk: give the replay the same `Browser.onDialog` and the like.
+cursor isn't as it was, the walk stops before it does something else. It also stops where its last act in a tab leads to another
+site, and goes on in a new tab only if the same act opened it. `WalkStopped` has what is `left`, for `Walk.replay` or a model to
+go on with, and the `page` where it stopped. `Walk.Likeness` makes the comparison looser, such as for a price in a row. Only
+acts are in a walk: give the replay the same `Browser.onDialog` and the like.
 
 ## Follow it, show it, keep it going
 
@@ -294,6 +296,7 @@ const together = Effect.gen(function*() {
   return yield* alerts.pipe(Browser.untilLost, Effect.provide(browsers.get), Effect.forever)
 })
 // In a new tab of a Chrome that runs already with --remote-debugging-port=9222. A ws:// or wss:// address does as well.
+// Rules for requests are for the tabs that this program opens there, and nobody else's.
 const mine = search("effect").pipe(
   Effect.provide(Browser.layerUrl("http://127.0.0.1:9222")),
   Effect.provide(FetchHttpClient.layer)
