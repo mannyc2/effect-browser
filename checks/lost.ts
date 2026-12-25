@@ -1,10 +1,11 @@
 /** Browsers and tabs that end, are shared, are replaced, or run already. */
 import { Chromium } from "@effect-browser/chromium"
 import { NodeServices } from "@effect/platform-node"
-import { Clock, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Random, Schema, Stream } from "effect"
+import { Clock, Deferred, Effect, Exit, Fiber, FileSystem, Layer, Logger, Option, Random, Schema, Stream } from "effect"
 import { Browser, Locator, Page } from "effect-browser"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess } from "effect/process"
+import { tmpdir } from "node:os"
 import { another as local, is, runAll } from "./harness.ts"
 import { run as keepGoing } from "./programs/11-keep-going.ts"
 import { tenTabs } from "./programs/swaps.ts"
@@ -15,14 +16,16 @@ const Any = Schema.Any
 const soon = (holds: () => boolean) =>
   Effect.sleep("50 millis").pipe(Effect.repeat({ until: () => holds() }), Effect.timeoutOption("40 seconds"))
 const crash = Browser.send("Browser.crash").pipe(Effect.ignore)
+/** The usual Chromium, with one more flag. */
+const flagged = (flag: string) =>
+  Chromium.headless.pipe(
+    Effect.map(({ args, command }) => Chromium.layerCommand(ChildProcess.make(command, [...args, flag]))),
+    Layer.unwrap
+  )
 const attached = Effect.gen(function*() {
   const port = yield* Random.nextIntBetween(20_000, 50_000)
-  const command = yield* Chromium.headless
-  if (command._tag !== "StandardCommand") return yield* Effect.die("a pipe")
-  const layer = Chromium.layerCommand(
-    ChildProcess.make(command.command, [...command.args, `--remote-debugging-port=${port}`])
-  )
-  return { layer, own: Browser.layerUrl(`http://127.0.0.1:${port}`).pipe(Layer.provide(FetchHttpClient.layer)) }
+  const own = Browser.layerUrl(`http://127.0.0.1:${port}`).pipe(Layer.provide(FetchHttpClient.layer))
+  return { layer: flagged(`--remote-debugging-port=${port}`), own }
 })
 
 await runAll({
@@ -214,6 +217,39 @@ await runAll({
     )
     return error._tag === "ChromiumError" && wrong._tag === "ChromiumError" ? undefined : `${error._tag} ${wrong._tag}`
   }),
+  "a profile to keep": Effect.gen(function*() {
+    const folder = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.makeTempDirectoryScoped())
+    const inIt = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+      Effect.andThen(Page.goto("https://club.example"), program).pipe(
+        web,
+        Effect.provide(flagged(`--user-data-dir=${folder}`))
+      )
+    yield* inIt(Page.evaluate(Any, () => {
+      document.cookie = "who=ada; max-age=999"
+      localStorage.setItem("who", "ada")
+    }))
+    return is(yield* inIt(Page.evaluate(Any, () => [document.cookie, localStorage.getItem("who")])), ["who=ada", "ada"])
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  "temporary files in a folder with a long name": Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const directory = `${yield* fs.makeTempDirectoryScoped()}/${"long".repeat(10)}`
+    yield* fs.makeDirectory(directory)
+    const there = FileSystem.FileSystem.of({
+      ...fs,
+      makeTempDirectory: (options) => fs.makeTempDirectory({ ...options, directory })
+    })
+    const title = yield* Page.goto("https://news.example").pipe(
+      Effect.andThen(Page.title),
+      web,
+      Effect.provide(Chromium.layer),
+      Effect.provideService(FileSystem.FileSystem, there)
+    )
+    // On Linux, Chrome then keeps to the usual folder, and leaves the one of its socket there.
+    const usual = tmpdir()
+    const left = (yield* fs.readDirectory(usual)).filter((name) => /chrom/i.test(name) && !name.startsWith("effect-"))
+    yield* Effect.forEach(left, (name) => fs.remove(`${usual}/${name}`, { recursive: true }), { concurrency: 1 })
+    return is([title, yield* fs.readDirectory(directory), left.length <= 1], ["News", [], true])
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   "another provider inside a program": Effect.gen(function*() {
     const other = Browser.layer.pipe(
       Layer.provide(Layer.unwrap(Effect.map(Chromium.headless, Chromium.socket))),
