@@ -4,8 +4,10 @@ import * as Act from "effect-browser/Act"
 import * as Locator from "effect-browser/Locator"
 import * as Outline from "effect-browser/Outline"
 import * as Page from "effect-browser/Page"
+import * as PageEvent from "effect-browser/PageEvent"
 import * as TestBrowser from "effect-browser/TestBrowser"
 import * as Array from "effect/Array"
+import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import { flow } from "effect/Function"
 import * as Redacted from "effect/Redacted"
@@ -14,6 +16,9 @@ import * as String from "effect/String"
 
 const toJson = /*#__PURE__*/ Schema.encodeEffect(
   /*#__PURE__*/ Schema.fromJsonString(/*#__PURE__*/ Schema.toCodecJson(Act.Act))
+)
+const eventToJson = /*#__PURE__*/ Schema.encodeEffect(
+  /*#__PURE__*/ Schema.fromJsonString(/*#__PURE__*/ Schema.toCodecJson(PageEvent.PageEvent))
 )
 /** Keeps each act of a program, in words and as JSON. */
 const keeping = (kept: Array<string>) =>
@@ -99,6 +104,24 @@ describe("an address", () => {
         assert.strictEqual(String.split(json, wanted).length, 3, json)
         assert.strictEqual(act.to, to)
       }
+    }))
+
+  it.effect("goes without them where a page says it, and a prompt without the text that it got", () =>
+    Effect.gen(function*() {
+      const on = { at: DateTime.makeUnsafe(0), page: Page.Id.make("1") }
+      const { DialogAnswered, ScriptFailed } = PageEvent.PageEvent.cases
+      const message = "GET https://a.example/?access_token=abc&page=2 failed"
+      const events = [
+        ScriptFailed.make({ ...on, message }),
+        DialogAnswered.make({ ...on, kind: "prompt", message: "Password?", answer: "hunter2" }),
+        DialogAnswered.make({ ...on, kind: "confirm", message: "Sure?", answer: "false" })
+      ]
+      const [failed = "", prompt = "", confirm = ""] = yield* Effect.forEach(events, (event) => eventToJson(event), {
+        concurrency: 1
+      })
+      assert.include(failed, "GET https://a.example/?access_token=<redacted>&page=2 failed")
+      assert.include(prompt, `"answer":"<redacted>"`)
+      assert.include(confirm, `"answer":"false"`)
     }))
 
   const site = TestBrowser.layer({

@@ -18,12 +18,12 @@ const inBrowser: ReadonlyArray<Break> = [
     "return true"
   ],
   ["acts come in any order", "internal/page/turns.ts", " && a.nth < b.nth", " && a.nth > b.nth"],
-  ["a read doesn't wait for acts", "internal/page/turns.ts", "turn.nth < before && isLet", "false && isLet"],
+  ["a read doesn't wait for acts", "internal/page/turns.ts", "&& turn.nth < before &&", "&& false &&"],
   [
     "a read waits for a person",
     "internal/page/turns.ts",
-    "turn.nth < before && isLet(turn, now)",
-    "turn.nth < before"
+    ": isLet(turn, now))",
+    ": true)"
   ],
   ["pauseUntil stops nothing", "internal/page/turns.ts", "holders: Array.append(holders, holder)", "holders"],
   ["a person's own acts wait too", "internal/page/turns.ts", " || isAmong(Array.take(holders, 1), turn.own)", ""],
@@ -132,8 +132,8 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "an address encodes with its secrets",
     "internal/page/addresses.ts",
-    "encode: withoutSecrets",
-    "encode: identity<string>"
+    "leavingOut(withoutSecrets)",
+    "leavingOut(identity)"
   ],
   // Harm
   [
@@ -193,8 +193,8 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a model without a tab stays without one",
     "internal/tools/handlers.ts",
-    "yield* Scope.provide(browser.newPage, scope)",
-    "now"
+    "onNone: () => another,",
+    "onNone: () => Effect.succeed(now),"
   ],
   [
     "a slow server is a page that hangs",
@@ -425,8 +425,8 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a page that refuses to be left has been left",
     "internal/chrome/document.ts",
-    "Effect.succeed(false)",
-    "Effect.succeed(true)"
+    `"1 second", orElse: () => Effect.succeed(false)`,
+    `"1 second", orElse: () => Effect.succeed(true)`
   ],
   [
     "what only a frame does is waited for",
@@ -576,10 +576,72 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a drag that is given up holds the button",
     "internal/chrome/mouse.ts",
-    "Effect.ignore(Effect.andThen(Effect.ignore(takeOut), letGo))",
+    "ending(Effect.andThen(Effect.ignore(takeOut), letGo))",
     "Effect.void"
   ],
   ["a drag that is given up drops what it holds", "internal/chrome/mouse.ts", "pointer = { x: -1, y: -1 }", ""],
+  [
+    "an answer that never ends is read for ever",
+    "internal/chrome/requests.ts",
+    "allowing(response, event), { signal })",
+    "allowing(response, event))"
+  ],
+  // Dialogs, and what else Chrome waits on
+  [
+    "of two who follow what Chrome waits on, one hears nothing",
+    "internal/chrome/session.ts",
+    "Effect.map(Cdp.subscribe(event), Stream.fromQueue)",
+    "Effect.map(asks.test(event.method) ? Cdp.hold({ ...event, isQuestion: true }) : Cdp.subscribe(event), Stream.fromQueue)"
+  ],
+  [
+    "a dialog in somebody else's tab is answered",
+    "internal/chrome/chrome.ts",
+    "isShown && !own.has(dialog.page) ? Effect.never : ",
+    ""
+  ],
+  [
+    "a dialog that nobody can see is left alone",
+    "internal/chrome/chrome.ts",
+    "isShown && !own.has(dialog.page)",
+    "!own.has(dialog.page)"
+  ],
+  [
+    "a late answer goes to the next dialog",
+    "internal/chrome/events.ts",
+    "Effect.as(Queue.take(closed), Option.none())",
+    "Effect.andThen(Effect.never, Effect.as(Queue.take(closed), Option.none()))"
+  ],
+  ["OK empties a prompt", "internal/chrome/events.ts", "? defaultPrompt : value", "? undefined : value"],
+  [
+    "what Chrome waits on is answered before the program can",
+    "internal/chrome/session.ts",
+    "asks.test(event.method)",
+    `asks.test("")`
+  ],
+  [
+    "the answers to redirects are missing",
+    "internal/chrome/events.ts",
+    "responded(requestId, redirectResponse.status)",
+    "Effect.void"
+  ],
+  [
+    "what a page says encodes with its tokens",
+    "internal/page/addresses.ts",
+    `+)/i), withoutSecrets)`,
+    `+)/i), (part) => part)`
+  ],
+  [
+    "what a prompt got encodes as it is",
+    "internal/page/addresses.ts",
+    `? given : "<redacted>"`,
+    "? given : given"
+  ],
+  [
+    "two links followed at once give the same tab",
+    "Page.ts",
+    "yield* turn.withPermit(Effect.gen(",
+    "yield* (Effect.gen("
+  ],
   ["rules answer for Chrome's own extensions", "internal/chrome/requests.ts", `"chrome-extension:"`, `"nothing"`],
   // Changes and presentation
   ["changes don't name their act", "internal/page/changes.ts", "lastAct(), unrest", "undefined, unrest"],
@@ -630,20 +692,14 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "perform overrides one's own part",
     "internal/page/unlessSet.ts",
-    "around.mapUnsafe.has(part.key) ? around : ",
-    ""
+    "Context.getOrUndefined(around, part) === undefined",
+    "true"
   ],
   [
     "a tab that ends while it is set up keeps others waiting",
     "internal/chrome/chrome.ts",
     "Effect.ensuring(begin)",
     "Effect.andThen(begin)"
-  ],
-  [
-    "what a program follows by name gets the usual answer",
-    "internal/chrome/session.ts",
-    "isQuestion.test(event.method) ?",
-    "isQuestion.test(\"\") ?"
   ]
 ]
 const inStrokes: ReadonlyArray<Break> = [

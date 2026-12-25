@@ -97,6 +97,14 @@ const patience = 2000
  */
 const patienceToLeave = "30 seconds"
 
+const moved = ({ changed }: State) => ({ changed: changed + 1 })
+const navigated = (url: string) => (now: State) => ({
+  ...moved(now),
+  url,
+  leaving: undefined,
+  navigations: now.navigations + 1
+})
+
 /** Follows the document of a tab. A new tab may answer nothing yet, so this doesn't wait for answers. */
 export const follow: (
   targetId: string,
@@ -130,13 +138,6 @@ export const follow: (
         next,
         Effect.raceFirst(ended)
       )
-    const moved = ({ changed }: State) => ({ changed: changed + 1 })
-    const navigated = (url: string) => (now: State) => ({
-      ...moved(now),
-      url,
-      leaving: undefined,
-      navigations: now.navigations + 1
-    })
     /** What Chrome does for a person who presses the browser's stop button: the page that shows stays, as it is. */
     const stop = tell(Page.stopLoading())
 

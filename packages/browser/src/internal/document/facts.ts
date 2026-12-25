@@ -11,6 +11,7 @@ export interface Sending {
 
 export const facts = (
   {
+    chosenIn,
     is,
     isEditable,
     isElement,
@@ -85,7 +86,7 @@ export const facts = (
   const holding = (e: Element, value: string): Mirrored["props"] =>
     isSecret(e) ? { value: value && "••••", isSecret: true } : { value }
   const held = (e: Element): Mirrored["props"] => {
-    if (is(e, "select")) return holding(e, [...e.selectedOptions].map(labelOf).join(", "))
+    if (is(e, "select")) return holding(e, chosenIn(e))
     if (isInput(e, /^(checkbox|radio)$/)) return { value: e.value, checked: e.checked }
     if (is(e, "input", "textarea")) return holding(e, e.value)
     if (isEditor(e)) return holding(e, textIn(e))

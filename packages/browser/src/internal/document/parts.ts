@@ -86,6 +86,8 @@ export const parts = () => {
     return secrets.has(e)
   }
 
+  const labelOf = (option: HTMLOptionElement): string => (option.label || option.text).trim()
+
   return {
     is,
     isFrame,
@@ -114,7 +116,10 @@ export const parts = () => {
     isSecret,
     /** The fields that held a secret once. */
     secrets,
-    labelOf: (option: HTMLOptionElement): string => (option.label || option.text).trim(),
+    labelOf,
+    /** What is chosen in a list, in words. A made-up page's `selectedOptions` stay what they were when first asked for. */
+    chosenIn: (list: HTMLSelectElement): string =>
+      [...list.options].filter(({ selected }) => selected).map(labelOf).join(", "),
     element: (ref: string): Element | undefined => elements.get(ref)?.deref(),
     refOf: (e: Element): string => {
       const ref = refs.get(e) ?? `e${++last}`

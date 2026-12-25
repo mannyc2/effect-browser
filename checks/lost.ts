@@ -330,6 +330,23 @@ await runAll({
       return is([before, inside, (yield* Browser.pages).length], [1, [["Hello", "Invoice"], 2], 1])
     }).pipe(web, Effect.provide(layer))
   }).pipe(Effect.provide(NodeServices.layer)),
+  "a box in a tab that somebody else has": Effect.gen(function*() {
+    const { layer, own } = yield* attached
+    return yield* Effect.gen(function*() {
+      const tab = yield* Page.Page
+      const asks = yield* Page.on("Page.javascriptDialogOpening").pipe(
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true })
+      )
+      const sure = yield* Page.evaluate(Any, () => confirm("Sure?")).pipe(
+        Effect.provideService(Page.Page, tab),
+        Effect.provide(own) // a second program, which does nothing there
+      )
+      // Where no window can show the box, the second program can't know that somebody will answer, and says no.
+      const { hasBrowserHandler } = Option.getOrThrow(yield* Fiber.join(asks))
+      return is(sure, hasBrowserHandler)
+    }).pipe(Browser.onDialog(() => Effect.delay(Effect.succeed(true), "500 millis")), Effect.provide(layer))
+  }).pipe(Effect.provide(NodeServices.layer)),
   "a rule reaches what was open before": Effect.gen(function*() {
     const { layer, own } = yield* attached
     const { seen, url } = yield* senders
@@ -401,6 +418,19 @@ await runAll({
       Effect.flip
     )
     return error._tag === "ChromiumError" && wrong._tag === "ChromiumError" ? undefined : `${error._tag} ${wrong._tag}`
+  }),
+  "a profile that another Chrome has open": Effect.gen(function*() {
+    // What an installed Chrome does then: it says so where nobody expects an error, and ends as if all were well.
+    const says = ["-c", "echo Opening in existing browser session.", "--user-data-dir=/nowhere"]
+    const { message } = yield* Page.title.pipe(
+      Effect.provide(Chromium.layerCommand(ChildProcess.make("/bin/sh", says))),
+      Effect.provide(NodeServices.layer),
+      Effect.flip
+    )
+    return is(message.split("\n"), [
+      "Chromium ended while it started. Its profile may be open in another Chrome.",
+      "Opening in existing browser session."
+    ])
   }),
   "a program that is killed": Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
@@ -479,6 +509,32 @@ await runAll({
     )
     return is([outer[0] !== inner[0], outer[1], inner[1], yield* count], [true, 2, 3, 1])
   }),
+  "a new tab that a limit closes": Effect.gen(function*() {
+    const limit = Effect.flatMap(Browser.pages, ({ length }) => length > 1 ? Page.close : Effect.void)
+    const { reason } = yield* Page.title.pipe(
+      Effect.provide(Page.layer),
+      Effect.flip,
+      Browser.onPage(limit),
+      Effect.timeout("20 seconds")
+    )
+    return is([reason._tag, (yield* Browser.pages).length], ["PageGone", 1])
+  }),
+  "two links followed at once": Effect.gen(function*() {
+    yield* Page.goto("https://start.example/")
+    const titles = yield* Effect.forEach(
+      ["One", "Other"],
+      (name) => Page.title.pipe(Effect.provide(Page.layerOpenedBy(Page.click(Locator.text(name))))),
+      { concurrency: 2 }
+    )
+    return is([titles, (yield* Browser.pages).length], [["One", "Other"], 1])
+  }).pipe(pages({
+    "start.example/": html(
+      "Start",
+      `<a href="/one" target="_blank">One</a> <a href="/other" target="_blank">Other</a>`
+    ),
+    "start.example/one": html("One", ""),
+    "start.example/other": html("Other", "")
+  })),
   "ten tabs at most": Effect.gen(function*() {
     yield* Page.goto("https://tabs.example")
     for (let i = 0; i < 14; i++) {

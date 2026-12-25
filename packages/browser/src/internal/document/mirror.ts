@@ -4,7 +4,7 @@ import type { Facts } from "./facts.ts"
 import type { Parts } from "./parts.ts"
 
 export const mirror = (
-  { boxOf, drawnBy, is, isDotted, isElement, isFrame, isSecret, isText, labelOf, refOf, styleOf }: Parts,
+  { boxOf, chosenIn, drawnBy, is, isDotted, isElement, isFrame, isSecret, isText, refOf, styleOf }: Parts,
   { attrsOf, begin, isClosed, isControl, isEditor, propsOf }: Facts,
   watch: (root: Node) => void
 ) => {
@@ -95,7 +95,7 @@ export const mirror = (
     if (style.visibility === "hidden" && !isDrawn || isClear && !is(node, "body")) {
       return children.filter(({ tag }) => tag !== undefined)
     }
-    const chosen = isClosed(node) ? [{ text: [...node.selectedOptions].map(labelOf).join(", ") }] : []
+    const chosen = isClosed(node) ? [{ text: chosenIn(node) }] : []
     return placed(node, self(node, within, [...chosen, ...children]))
   }
 

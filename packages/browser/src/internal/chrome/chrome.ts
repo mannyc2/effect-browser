@@ -18,6 +18,7 @@ import { ending } from "../page/ending.ts"
 import { Browser, type Dialog, type Events, PageEvent, type Tab } from "../page/pageTypes.ts"
 import { next } from "../page/streams.ts"
 import { makeGate, owning } from "../page/turns.ts"
+import type { Answer } from "./events.ts"
 import * as Requests from "./requests.ts"
 import { here, named } from "./session.ts"
 import * as Tabs from "./tab.ts"
@@ -31,8 +32,7 @@ type OnDialog = (dialog: Dialog) => Effect.Effect<boolean | string>
 /** What a dialog gets where nobody answers: OK for an alert and for leaving, Cancel for the others. */
 export const usual = ({ kind }: Dialog): boolean => kind === "alert" || kind === "beforeunload"
 
-/** The Chrome whose session is at hand. */
-export const make = /*#__PURE__*/ Effect.gen(function*() {
+const making = /*#__PURE__*/ Effect.fnUntraced(function*(isShared: boolean) {
   const browser = yield* here
   const { ended } = yield* Cdp.Session
   const scope = yield* Effect.scope
@@ -43,20 +43,25 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
   const opened = yield* PubSub.unbounded<Take.Take<Tab>>()
   const setups = new Set<(tab: Tab) => Effect.Effect<void, never, Scope.Scope>>()
   const dialogs = new Set<OnDialog>()
-  const answer: OnDialog = (dialog) =>
+  /** The tabs that the program opened, and those that they did. A person or another program may be at the others. */
+  const own = new Set<string>()
+  const answer: Answer = (dialog, isShown) =>
     Option.match(Array.last(Array.fromIterable(dialogs)), {
-      onNone: () => Effect.succeed(usual(dialog)),
+      // Whoever sees it in a tab that isn't the program's answers it.
+      onNone: () => isShown && !own.has(dialog.page) ? Effect.never : Effect.succeed(usual(dialog)),
       onSome: (answer) => answer(dialog)
     })
 
   yield* Cdp.forEachTarget(
     Effect.fnUntraced(function*(info: Protocol.Target.TargetInfo) {
+      if (!isShared || own.has(info.openerId ?? "")) own.add(info.targetId)
       const tab = yield* Tabs.make({ browser, info, gate, last, answer })
       const open: Open = { ...tab, scope: yield* Effect.scope, isSetUp: false }
       tabs.add(open)
       // This waits first, so the tab is off the list before anybody else hears that it is gone.
       yield* Effect.flip(Cdp.ended).pipe(
         Effect.ensuring(Effect.sync(() => tabs.delete(open))),
+        Effect.ensuring(Effect.sync(() => own.delete(info.targetId))),
         Effect.flatMap(({ because }) =>
           because === "closed" || because === "crashed"
             ? tab.tell((on) => PageEvent.cases.Closed.make({ ...on, because }))
@@ -92,6 +97,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
   const newPage = Effect.gen(function*() {
     const watching = yield* PubSub.subscribe(opened)
     const { targetId } = yield* browser.send(Target.createTarget({ url: "about:blank" }))
+    own.add(targetId)
     const created = Stream.fromSubscription(watching).pipe(
       Stream.flattenTake,
       Stream.filter(({ id }) => id === targetId)
@@ -120,7 +126,15 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     onDialog: (answer) => during(dialogs, answer),
     send: (method, ...params) =>
       Effect.mapError(browser.send(named(method)(...params)), couldnt(`send ${method} to the browser`)),
-    on: <K extends keyof Events>(event: K) =>
-      Stream.mapError(browser.on(Cdp.event<K, Events[K][0]>(event)), couldnt(`follow ${event}`))
+    on: <K extends keyof Events>(event: K) => {
+      const one = Cdp.event<K, Events[K][0]>(event)
+      // The rules answer this one, also for a program that has none.
+      const told = event === "Fetch.requestPaused" ? browser.on(one) : browser.told(one)
+      return Stream.mapError(told, couldnt(`follow ${event}`))
+    }
   })
 })
+/** The Chrome whose session is at hand, and all of its tabs. */
+export const make = /*#__PURE__*/ making(false)
+/** One that ran already, so a person or another program may be at its other tabs. */
+export const join = /*#__PURE__*/ making(true)

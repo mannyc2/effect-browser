@@ -5,17 +5,22 @@ import * as Page from "@effect-browser/cdp/Page"
 import * as Runtime from "@effect-browser/cdp/Runtime"
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Queue from "effect/Queue"
 import { type Dialog, Id, PageEvent } from "../page/pageTypes.ts"
 import type { Tell } from "../page/performing.ts"
 
 const { cases } = PageEvent
+
+/** What a dialog gets. A person may see it too, where the browser itself can show it in a window. */
+export type Answer = (dialog: Dialog, isShown: boolean) => Effect.Effect<boolean | string>
 
 /** Follows a tab, and answers its dialogs. */
 export const follow = /*#__PURE__*/ Effect.fnUntraced(
   function*(
     targetId: string,
     tell: Tell,
-    answer: (dialog: Dialog) => Effect.Effect<boolean | string>
+    answer: Answer
   ) {
     const navigated = (frame: string, url: string, sameDocument: boolean) =>
       frame === targetId ? tell((on) => cases.Navigated.make({ ...on, url, sameDocument })) : Effect.void
@@ -37,30 +42,48 @@ export const follow = /*#__PURE__*/ Effect.fnUntraced(
         ? tell((on) => cases.ScriptFailed.make({ ...on, message: Array.join(said, " ") }))
         : Effect.void
     })
+    const responded = (request: string, status: number) =>
+      tell((on) => cases.Responded.make({ ...on, request, status }))
     yield* Cdp.listen(
       Network.requestWillBeSent,
-      ({ request: { method, url }, requestId, type = "Other" }) =>
-        tell((on) => cases.Requested.make({ ...on, request: requestId, method, url, kind: type }))
+      ({ redirectResponse, request: { method, url }, requestId, type = "Other" }) =>
+        // Chrome says what answered one hop of a redirect only as it goes on to the next.
+        Effect.andThen(
+          redirectResponse === undefined ? Effect.void : responded(requestId, redirectResponse.status),
+          tell((on) => cases.Requested.make({ ...on, request: requestId, method, url, kind: type }))
+        )
     )
     yield* Cdp.listen(
       Network.responseReceived,
-      ({ requestId, response: { status } }) => tell((on) => cases.Responded.make({ ...on, request: requestId, status }))
+      ({ requestId, response: { status } }) => responded(requestId, status)
     )
     yield* Cdp.listen(
       Network.loadingFailed,
       ({ errorText, requestId }) =>
         tell((on) => cases.RequestFailed.make({ ...on, request: requestId, why: errorText }))
     )
-    yield* Cdp.answer(Page.javascriptDialogOpening, ({ defaultPrompt, message, type }) =>
-      Effect.gen(function*() {
-        const given = yield* answer({ kind: type, message, page: Id.make(targetId) })
-        yield* tell((on) => cases.DialogAnswered.make({ ...on, kind: type, message, answer: globalThis.String(given) }))
-        // OK gives the text that the prompt proposes, which Chrome doesn't do by itself.
-        const text = given === true ? defaultPrompt : given
-        yield* Page.handleJavaScriptDialog({
-          accept: given !== false,
-          ...(typeof text === "string" && { promptText: text })
-        })
-      }).pipe(Effect.ignore))
+    yield* Cdp.answer(
+      Page.javascriptDialogOpening,
+      ({ defaultPrompt, hasBrowserHandler, message, type }) =>
+        Effect.gen(function*() {
+          // A person or another program may answer first. What comes after that would go to the next dialog.
+          const closed = yield* Cdp.subscribe(Page.javascriptDialogClosed)
+          const given = yield* Effect.raceFirst(
+            Effect.asSome(answer({ kind: type, message, page: Id.make(targetId) }, hasBrowserHandler)),
+            Effect.as(Queue.take(closed), Option.none())
+          )
+          if (Option.isNone(given)) return
+          const { value } = given
+          // OK keeps the text that a prompt came with, as it does for a person.
+          const text = value === true && type === "prompt" ? defaultPrompt : value
+          yield* Page.handleJavaScriptDialog({
+            accept: value !== false,
+            ...(typeof text === "string" && { promptText: text })
+          })
+          yield* tell((on) =>
+            cases.DialogAnswered.make({ ...on, kind: type, message, answer: globalThis.String(value) })
+          )
+        }).pipe(Effect.ignore)
+    )
   }
 )

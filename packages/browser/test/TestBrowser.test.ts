@@ -4,7 +4,6 @@ import * as Browser from "effect-browser/Browser"
 import * as Locator from "effect-browser/Locator"
 import * as Outline from "effect-browser/Outline"
 import * as Page from "effect-browser/Page"
-import type * as PageError from "effect-browser/PageError"
 import * as TestBrowser from "effect-browser/TestBrowser"
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
@@ -33,8 +32,10 @@ const site = TestBrowser.layer({
     <a href="javascript:void 0">Script</a> <a href="/b" target="help">Help</a>`,
   "https://a.example/b": `<title>B</title><p>Two</p>`
 })
-const messages = <A, E extends { readonly message: string }, R>(all: ReadonlyArray<Effect.Effect<A, E, R>>) =>
-  Effect.forEach(all, (act) => Effect.map(Effect.flip(act), ({ message }) => message), { concurrency: 1 })
+const messages = <E extends { readonly message: string }, R>(all: ReadonlyArray<Effect.Effect<unknown, E, R>>) =>
+  Effect.forEach(all, (act) => Effect.map(Effect.flip(Effect.asVoid(act)), ({ message }) => message), {
+    concurrency: 1
+  })
 
 it.effect("says what it can't do as Chrome does", () =>
   Effect.gen(function*() {
@@ -110,7 +111,7 @@ it.effect("answers what a script asks for by the rules or the site, and never by
     const ask = (url: string, method: string, body: string | null) =>
       Page.evaluate(
         Schema.String,
-        (url, method, body) => fetch(url, { method, body }).then((answer) => answer.text(), String),
+        (url, method, body) => window.fetch(url, { method, body }).then((answer) => answer.text(), String),
         url,
         method,
         body
@@ -120,8 +121,10 @@ it.effect("answers what a script asks for by the rules or the site, and never by
       { concurrency: 1 }
     ).pipe(
       Browser.onRequest("*/blocked", Browser.block),
-      Browser.onRequest("*/api", (request) =>
-        Effect.map(request.text, (body) => HttpServerResponse.text(`${request.method} ${body}`)))
+      Browser.onRequest(
+        "*/api",
+        (request) => Effect.map(request.text, (body) => HttpServerResponse.text(`${request.method} ${body}`))
+      )
     )
     assert.deepStrictEqual([made, page], ["POST Ada", "<title>B</title><p>Two</p>"])
     assert.include(blocked, "https://a.example/blocked didn't load: a rule blocks it.")
@@ -129,8 +132,10 @@ it.effect("answers what a script asks for by the rules or the site, and never by
 
 it.effect("reads the last of several visits at once on one page, as Chrome does, and each on a page of its own", () =>
   Effect.gen(function*() {
-    const visits = Array.map(["https://a.example", "https://a.example/b"], (url) =>
-      Effect.andThen(Page.goto(url), Page.title))
+    const visits = Array.map(
+      ["https://a.example", "https://a.example/b"],
+      (url) => Effect.andThen(Page.goto(url), Page.title)
+    )
     const apart = Array.map(visits, (visit) => Effect.provide(visit, Page.layer))
     assert.deepStrictEqual(yield* Effect.all(visits, { concurrency: 2 }), ["B", "B"])
     assert.deepStrictEqual(yield* Effect.all(apart, { concurrency: 2 }), ["A", "B"])
@@ -141,7 +146,7 @@ it.effect("fails at once where something isn't there, though the clock stands st
     yield* Page.goto("https://a.example")
     const none = Locator.label("Nam")
     const inTab = Page.title.pipe(Effect.provide(Page.layerOpenedBy(Page.click(Locator.label("Name")))))
-    const seen = yield* messages<unknown, PageError.PageError, Page.Page | Browser.Browser>([
+    const seen = yield* messages([
       Page.textOf(none),
       Page.check(none),
       Page.screenshotOf(none),

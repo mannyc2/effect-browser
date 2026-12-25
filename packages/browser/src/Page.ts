@@ -20,6 +20,7 @@ import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import type * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
+import * as Semaphore from "effect/Semaphore"
 import * as Stream from "effect/Stream"
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator"
 import type { Locator } from "effect/ui/testing/Locator"
@@ -350,9 +351,11 @@ export const events: Stream.Stream<PageEvent, never, Page> = /*#__PURE__*/ follo
 export const layer: Layer.Layer<Page, PageError, Browser> = /*#__PURE__*/ Layer.fresh(
   /*#__PURE__*/ Layer.effect(Page, /*#__PURE__*/ Effect.flatMap(Browser, (browser) => browser.newPage))
 )
+/** Nothing says which of two clicks a tab came from. So only one at a time waits for a tab that a page opens. */
+const opening = /*#__PURE__*/ new WeakMap<Tab, Semaphore.Semaphore>()
 /**
  * The tab that `open` opens, such as a click on a link, once it is ready. Each time it is provided, `open` runs first, and
- * the tab is closed when the effect ends.
+ * the tab is closed when the effect ends. Of several at once on one page, each runs once the one before has its tab.
  */
 export const layerOpenedBy = <A, E, R>(
   open: Effect.Effect<A, E, R>
@@ -361,19 +364,22 @@ export const layerOpenedBy = <A, E, R>(
     Page,
     Effect.gen(function*() {
       const browser = yield* Browser
-      const { id } = yield* Page
-      const opened = yield* Effect.forkScoped(next(Stream.filter(browser.opened, ({ opener }) => opener === id)), {
-        startImmediately: true
-      })
-      yield* open
-      const failed = couldnt("follow it to a new tab")
-      const page = yield* Fiber.join(opened).pipe(
-        Effect.raceFirst(Effect.flatMap(browser.lost, failed)),
-        Effect.timeoutOrElse({
-          duration: yield* Patience,
-          orElse: () => failed(new NotFound({ target: "a new tab", closest: [] }))
-        })
-      )
+      const from = yield* Page
+      const turn = opening.get(from) ?? Semaphore.makeUnsafe(1)
+      opening.set(from, turn)
+      const page = yield* turn.withPermit(Effect.gen(function*() {
+        const opens = next(Stream.filter(browser.opened, ({ opener }) => opener === from.id))
+        const opened = yield* Effect.forkScoped(opens, { startImmediately: true })
+        yield* open
+        const failed = couldnt("follow it to a new tab")
+        return yield* Fiber.join(opened).pipe(
+          Effect.raceFirst(Effect.flatMap(browser.lost, failed)),
+          Effect.timeoutOrElse({
+            duration: yield* Patience,
+            orElse: () => failed(new NotFound({ target: "a new tab", closest: [] }))
+          })
+        )
+      }))
       yield* Effect.addFinalizer(() => ending(page.close))
       yield* Effect.provideService(ready, Page, page)
       return page
@@ -405,5 +411,8 @@ export const addInitScript = /*#__PURE__*/ Effect.fn("effect-browser/Page/addIni
 )
 /** Sends a command of Chrome's protocol to this tab. Guards don't see it, and it doesn't wait its turn. */
 export const send: Send<PageError, Page> = (method, ...params) => onPage((page) => page.send(method, ...params))
-/** Events of Chrome's protocol from this tab. */
+/**
+ * Events of Chrome's protocol from this tab. What Chrome waits on, such as `Fetch.authRequired` after a `Fetch.enable`, is
+ * yours to answer with `send` for as long as you follow it. Only dialogs are answered as ever.
+ */
 export const on: Follow<PageError, Page> = <K extends keyof Events>(event: K) => following((page) => page.on(event))

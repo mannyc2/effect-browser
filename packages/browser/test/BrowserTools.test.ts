@@ -9,6 +9,7 @@ import * as Array from "effect/Array"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
+import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
@@ -25,6 +26,9 @@ const site = TestBrowser.layer({
   "https://news.example/results": `<title>Results</title><h1>3 results</h1>`,
   "https://news.example/terms": `<title>Terms</title><p>Be nice.</p>`
 })
+
+/** The tools on the pages of a made-up web. */
+const toolsOn = (web: typeof site) => Layer.provideMerge(BrowserTools.layer, web)
 
 /** One model's run with these steps, and what the tools said, without the numbers of the refs. */
 const played = Effect.fnUntraced(function*(steps: ReadonlyArray<Step>) {
@@ -80,7 +84,7 @@ it.effect("a model reads what each of its calls changed", () =>
       page
     ])
     assert.strictEqual((yield* TestBrowser.acts).length, 5)
-  }).pipe(Effect.provide(BrowserTools.layer), Effect.provide(site)))
+  }).pipe(Effect.provide(toolsOn(site))))
 
 it.effect("a long page is read to its end, and a search shows only what is around the words", () => {
   const words = Array.join(Array.map(Array.range(1, 3000), (n) => `word${n}`), " ")
@@ -93,7 +97,7 @@ it.effect("a long page is read to its end, and a search shows only what is aroun
       { tool: "find", params: () => ({ text: "Word2000" }) },
       { tool: "find", params: () => ({ text: "line" }) }
     ])
-    const [shown = "", cut = ""] = String.split(first, "\n… cut here, ")
+    const [shown, cut = ""] = String.split(first, "\n… cut here, ")
     assert.strictEqual(cut, `${rest.length} characters more`)
     assert.include(String.replace(`${shown}${rest}`, /\n/g, " "), `${words} line 1 `)
     assert.strictEqual(past, "That was all.")
@@ -101,12 +105,11 @@ it.effect("a long page is read to its end, and a search shows only what is aroun
     assert.match(found, /^….* word2000 .*…$/)
     assert.match(many, /^line 1 x+\nline 2 (.|\n)*\n… cut here, \d+ characters more$/)
   }).pipe(
-    Effect.provide(BrowserTools.layer),
-    Effect.provide(TestBrowser.layer({
+    Effect.provide(toolsOn(TestBrowser.layer({
       "https://long.example": `<title>Long</title><p>${words}</p>${
         Array.join(Array.map(Array.range(1, 90), (n) => `<p>line ${n} ${String.repeat("x", 100)}</p>`), "")
       }`
-    }))
+    })))
   )
 })
 
@@ -117,10 +120,9 @@ it.effect("a model reads first what came, and how much it doesn't see", () => {
     yield* Page.goto("https://shop.example")
     const before = yield* Page.outline
     yield* Page.evaluate(Schema.Void, () => {
-      const list = document.querySelector("section")
-      if (list) list.innerHTML = list.innerHTML.replaceAll("Old", "New")
+      for (const paragraph of document.querySelectorAll("section p")) paragraph.prepend("New ")
     })
-    assert.match(difference(before, yield* Page.outline), /^\+ New 1 (.|\n)*\n… cut here, \d+ characters more$/)
+    assert.match(difference(before, yield* Page.outline), /^\+ New Old 1 (.|\n)*\n… cut here, \d+ characters more$/)
   }).pipe(Effect.provide(TestBrowser.layer({
     "https://shop.example": `${paragraphs(150, "Menu")}<section>${paragraphs(60, "Old")}</section>`
   })))
@@ -135,11 +137,10 @@ it.effect("a model chooses several in a list that takes them", () =>
     ])
     assert.include(chosen, "Monday, Friday")
   }).pipe(
-    Effect.provide(BrowserTools.layer),
-    Effect.provide(TestBrowser.layer({
+    Effect.provide(toolsOn(TestBrowser.layer({
       "https://days.example": `<label>Days <select multiple>
         <option>Monday</option><option>Tuesday</option><option>Friday</option></select></label>`
-    }))
+    })))
   ))
 
 it.effect("a model goes on in a new tab where its last one has gone", () =>
@@ -148,7 +149,7 @@ it.effect("a model goes on in a new tab where its last one has gone", () =>
     const goto = { tool: "goto", params: () => ({ url: "https://news.example/terms" }) }
     assert.deepStrictEqual(yield* played([goto]), ["Terms (https://news.example/terms)\nBe nice."])
     assert.strictEqual((yield* Browser.pages).length, 1)
-  }).pipe(Effect.provide(BrowserTools.layer), Effect.provide(site)))
+  }).pipe(Effect.provide(toolsOn(site))))
 
 it.effect("what follows a model goes on where the tab that it was in closes", () =>
   Effect.gen(function*() {
@@ -169,7 +170,7 @@ it.effect("what follows a model goes on where the tab that it was in closes", ()
     ])
     yield* Effect.repeat(Effect.yieldNow, { times: 20 })
     assert.include(seen, "Search: effect")
-  }).pipe(Effect.scoped, Effect.provide(BrowserTools.layer), Effect.provide(site)))
+  }).pipe(Effect.scoped, Effect.provide(toolsOn(site))))
 
 it.effect("a slow server is no page that hangs", () =>
   Effect.gen(function*() {

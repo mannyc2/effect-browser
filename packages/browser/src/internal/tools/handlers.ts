@@ -93,8 +93,8 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     const byId = (id: Id | undefined) => Array.findFirst(open, (page) => page.id === id)
     if (Option.isSome(byId(now.id))) return
     const other = Option.orElse(byId(now.opener), () => Array.head(open))
-    const to = Option.isSome(other) ? other.value : yield* Scope.provide(browser.newPage, scope)
-    yield* SubscriptionRef.set(tab, to)
+    const another = Scope.provide(browser.newPage, scope)
+    yield* SubscriptionRef.set(tab, yield* Option.match(other, { onNone: () => another, onSome: Effect.succeed }))
   })
   const call = (effect: Effect.Effect<string, PageError | string, Page>) =>
     calls.withPermit(Effect.andThen(keepOpen, effect)).pipe(
@@ -130,7 +130,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       const arrived = Effect.gen(function*() {
         const open = yield* browser.pages
         const other = Array.findFirst(opened, ({ id }) => Array.some(open, (page) => page.id === id))
-        yield* Option.isSome(other) ? SubscriptionRef.set(tab, other.value) : keepOpen
+        yield* Option.match(other, { onNone: () => keepOpen, onSome: (other) => SubscriptionRef.set(tab, other) })
         if (page.id !== from.id || opened.length > 0) yield* page.settled
         return { after: yield* outline, other }
       }).pipe(Effect.retry({ times: 10, while: (error) => !Predicate.isString(error) && isGone(error) }))

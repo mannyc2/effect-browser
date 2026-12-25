@@ -69,7 +69,9 @@ export const pretend = (
       // A picture sends where on it the press was.
       if (isInput(e, /^image$/)) return ["x", "y"].map((side) => [name === "" ? side : `${name}.${side}`, "0"])
       if (name === "") return []
-      const chosen: ReadonlyArray<Element & { readonly value: string }> = is(e, "select") ? [...e.selectedOptions] : [e]
+      const chosen: ReadonlyArray<Element & { readonly value: string }> = is(e, "select")
+        ? [...e.options].filter(({ selected }) => selected)
+        : [e]
       const values = chosen.filter((option) => !option.closest("option[disabled], optgroup[disabled]"))
       return values.map(({ value }) => [name, value.replace(/\r\n?|\n/g, "\r\n")])
     })

@@ -125,8 +125,11 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
   const warn = ({ request }: Paused, why: string, ...cause: ReadonlyArray<Cause.Cause<unknown>>) =>
     Effect.logWarning(`Blocked ${request.method} ${withoutSecrets(request.url)}, as ${why}.`, ...cause)
   const fulfill = Effect.fnUntraced(function*(event: Paused, response: HttpServerResponse.HttpServerResponse) {
-    const web = HttpServerResponse.toWeb(allowing(response, event))
-    const body = yield* Effect.promise(() => web.arrayBuffer())
+    // With the signal, a stream ends once nobody waits for it any more.
+    const { body, web } = yield* Effect.promise((signal) => {
+      const web = HttpServerResponse.toWeb(allowing(response, event), { signal })
+      return web.arrayBuffer().then((body) => ({ body, web }))
+    })
     return yield* Fetch.fulfillRequest({
       requestId: event.requestId,
       responseCode: web.status,
