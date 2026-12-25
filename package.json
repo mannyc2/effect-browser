@@ -9,7 +9,7 @@
   "scripts": {
     "prepare": "effect-tsgo patch",
     "fmt": "dprint fmt",
-    "types": "tsc -p packages/browser && tsc -p packages/browser/test && tsc -p packages/chromium && tsc -p checks",
+    "types": "tsc -p packages/cdp && tsc -p packages/cdp/test && tsc -p packages/cdp/tsconfig.examples.json && tsc -p packages/browser && tsc -p packages/browser/test && tsc -p packages/chromium && tsc -p checks",
     "lint": "dprint check && effect-tsgo oxlint --type-aware --deny-warnings packages",
     "test": "vitest run",
     "breaks": "bun checks/break.ts",

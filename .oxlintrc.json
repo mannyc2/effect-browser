@@ -10,7 +10,7 @@
   "categories": {
     "correctness": "error"
   },
-  "ignorePatterns": ["**/dist/**"],
+  "ignorePatterns": ["**/dist/**", "packages/cdp/{bench,checks,examples,scripts}/**"],
   "rules": {
     "no-throw-literal": "error",
     // LAY-06: no import cycles, type-only imports included.

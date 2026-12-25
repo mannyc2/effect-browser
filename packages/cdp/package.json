@@ -1,0 +1,36 @@
+{
+  "name": "@effect-browser/cdp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Chrome DevTools Protocol for Effect: every command typed, no event lost, nothing left hanging",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mannyc2/effect-browser.git",
+    "directory": "packages/cdp"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Cdp": "./src/Cdp.ts",
+    "./TestCdp": "./src/TestCdp.ts",
+    "./internal/*": null,
+    "./*": "./src/domains/*.ts"
+  },
+  "scripts": {
+    "generate": "bun scripts/generate.ts"
+  },
+  "dependencies": {
+    "devtools-protocol": "0.0.1781925"
+  },
+  "peerDependencies": {
+    "effect": "~4.2.2"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.2.2",
+    "@types/chrome-remote-interface": "0.34.1",
+    "chrome-remote-interface": "0.34.0",
+    "puppeteer-core": "26.3.0"
+  }
+}
