@@ -233,6 +233,31 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "for (const asked of [...open.values()]) pass(state, asked, holder)",
     ""
   ],
+  [
+    "a handler that throws ends the connection",
+    "Cdp.ts",
+    "  Effect.suspend(() => whole(handler(params)))",
+    "  whole(handler(params))"
+  ],
+  ["frames of a screencast hide each other", "internal/sessions.ts", "if (!question.repeats) for", "for"],
+  [
+    "a tab that crashed waits for ever when it is loaded again",
+    "internal/sessions.ts",
+    `(state.over !== undefined && state.over.because !== "crashed")`,
+    "state.over !== undefined"
+  ],
+  [
+    "a session that only looks on answers for all",
+    "internal/sessions.ts",
+    "Array.flatMap([state, ...others], (",
+    "Array.flatMap([state], ("
+  ],
+  [
+    "two sessions ask the same question twice",
+    "internal/sessions.ts",
+    "if (Array.some(others, ({ open }) => Array.some([...open], (asked) => asked.key === key))) return",
+    ""
+  ],
   // 5. Switched on, switched off
   ["what is on stays on", "internal/speaking.ts", "post(state, off.method, off.params)", "off.method"],
   [
