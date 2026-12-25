@@ -1,7 +1,7 @@
 /** Runs the reference and sample programs in a real Chromium, on made-up pages, and checks what each one did. */
-import { Clock, Effect, Fiber, Redacted, Stream } from "effect"
+import { Clock, Effect, Fiber, Redacted, Schema, Stream } from "effect"
 import { Browser, Locator, Page } from "effect-browser"
-import { at, type Check, is, runAll } from "./harness.ts"
+import { at, attached, type Check, is, runAll } from "./harness.ts"
 import * as P from "./programs.ts"
 
 const checks: Record<string, Check> = {
@@ -127,6 +127,13 @@ const checks: Record<string, Check> = {
       })
     ).pipe(Effect.timeoutOption("1500 millis"))
     return count >= 3 ? undefined : `${count} pictures`
+  }),
+  // Node's own WebSocket ends a connection at a message of over 4 MB that was compressed.
+  "five megabytes at once": Effect.gen(function*() {
+    const long = Page.evaluate(Schema.String, () => "ab".repeat(2.5e6)).pipe(Effect.map((text) => text.length))
+    const { layer, own } = yield* attached
+    const both = Effect.all([long, Effect.provide(long, own)], { concurrency: 1 })
+    return is(yield* Effect.provide(both, layer), [5e6, 5e6])
   })
 }
 

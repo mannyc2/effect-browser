@@ -1,59 +1,27 @@
-/** What a tab and the rules say to Chrome, over a made-up one. */
-import { Browser, Fetch, Input, Page, type Protocol, Runtime, Target, TestCdp } from "@effect-browser/cdp"
+/** What a browser and its tabs say to Chrome, over a made-up one. */
+import { Input, Inspector, Page, Runtime, Target, TestCdp } from "@effect-browser/cdp"
 import * as Cdp from "@effect-browser/cdp/Cdp"
 import { assert, it } from "@effect/vitest"
 import * as Array from "effect/Array"
 import * as Clock from "effect/Clock"
 import * as DateTime from "effect/DateTime"
-import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
-import type * as HttpServerRequest from "effect/http/HttpServerRequest"
-import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
-import * as Logger from "effect/Logger"
 import * as Queue from "effect/Queue"
+import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as TestClock from "effect/testing/TestClock"
+import * as Chrome from "../src/internal/chrome/chrome.ts"
 import * as Document from "../src/internal/chrome/document.ts"
 import * as Pictures from "../src/internal/chrome/pictures.ts"
-import * as Requests from "../src/internal/chrome/requests.ts"
 import { here } from "../src/internal/chrome/session.ts"
-import { block, pass } from "../src/internal/page/requests.ts"
 import { trusted } from "../src/internal/page/trusted.ts"
-import { PageGone } from "../src/PageError.ts"
+import { holding, Page as Current } from "../src/Page.ts"
+import { type PageError, PageGone } from "../src/PageError.ts"
 
 const asked = Effect.map(TestCdp.sent, Array.map(({ method }) => method))
-const paused = (
-  requestId: string,
-  url = "https://a.example",
-  resourceType: Protocol.Network.ResourceType = "Document",
-  request: Partial<Protocol.Network.Request> = {}
-): Protocol.Fetch.RequestPausedEvent => ({
-  requestId,
-  request: { url, method: "GET", headers: {}, initialPriority: "High", referrerPolicy: "origin", ...request },
-  frameId: "1",
-  resourceType
-})
-/** What became of the requests that Chrome held back, by their number. */
-const answered = Effect.map(
-  TestCdp.sent,
-  Array.flatMap(({ method, params }) => {
-    const { requestId } = trusted<{ readonly requestId?: string }>(params ?? {})
-    return requestId === undefined ? [] : [`${requestId} ${method}`]
-  })
-)
-/** A Chrome with these targets open. */
-const having = (...targetInfos: Array<Protocol.Target.TargetInfo>) =>
-  TestCdp.reply(Target.getTargets, () => Effect.succeed({ targetInfos }))
-const target = (targetId: string, type: string, url = "https://a.example/"): Protocol.Target.TargetInfo => ({
-  targetId,
-  type,
-  url,
-  title: "",
-  attached: false,
-  canAccessOpener: false
-})
 const quiet = Effect.repeat(Effect.yieldNow, { times: 100 })
 
 /** What the pictures ask of a document. Another takes its place after `goes`. */
@@ -307,161 +275,137 @@ it.effect("an input that a page closes its tab on has come, and what comes later
     Effect.provide(TestCdp.layer([TestCdp.reply(Input.dispatchKeyEvent, () => Effect.never)]))
   ))
 
-it.effect("Chrome can hold requests back from the start on, and still can after the last rule", () =>
-  Effect.gen(function*() {
-    const add = yield* Requests.make
-    yield* Effect.scoped(add("*", () => Effect.succeed(block)))
-    yield* quiet
-    const enabled = Array.filter(yield* TestCdp.sent, ({ method }) => method === "Fetch.enable")
-    const nowhere = { urlPattern: "nowhere:" }
-    assert.deepStrictEqual(Array.map(enabled, ({ params }) => params), [
-      { patterns: [nowhere] },
-      { patterns: [nowhere, { urlPattern: "*" }] },
-      { patterns: [nowhere] }
-    ])
-  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([having()]))))
+// Tabs, and how they end
 
-it.effect("a rule reaches the tabs, frames and service workers that were open before", () =>
-  Effect.gen(function*() {
-    const add = yield* Requests.make
-    yield* add("*", () => Effect.succeed(block))
-    const on = Array.flatMap(yield* TestCdp.sent, ({ method, sessionId }) =>
-      method === "Fetch.enable" && sessionId !== undefined ? [sessionId] : [])
-    assert.deepStrictEqual(Array.dedupe(on), ["on 1", "on 2", "on 3"])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestCdp.layer([
-      having(target("1", "page"), target("2", "iframe"), target("3", "service_worker"), target("4", "worker"))
-    ]))
-  ))
+const appears = TestCdp.emit(Target.attachedToTarget, {
+  sessionId: "on tab",
+  waitingForDebugger: false,
+  targetInfo: { targetId: "tab", type: "page", title: "", url: "", attached: true, canAccessOpener: false }
+})
+const goes = TestCdp.emit(Target.detachedFromTarget, { sessionId: "on tab", targetId: "tab" })
+/** A Chrome that tells of the one tab it can open, as it does once it is asked to tell of each. */
+const chrome = [
+  TestCdp.reply(Target.createTarget, () => Effect.as(appears, { targetId: "tab" })),
+  TestCdp.reply(Page.addScriptToEvaluateOnNewDocument, () => Effect.succeed({ identifier: "1" })),
+  TestCdp.reply(Runtime.evaluate, () => Effect.never),
+  TestCdp.reply(Page.captureScreenshot, () => Effect.never),
+  TestCdp.reply(Target.closeTarget, () => Effect.as(goes, { success: true }))
+]
 
-it.effect("a rule fails where a shared worker was there before", () =>
+it.effect("what a tab tells ends with the browser, as do the tabs that are opened, also for who asks later", () =>
   Effect.gen(function*() {
-    const add = yield* Requests.make
-    const error = yield* Effect.flip(add("*", () => Effect.succeed(block)))
-    assert.match(error.message, /^Couldn't hold requests back: the shared worker \S+w\.js was there before/)
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestCdp.layer([having(target("1", "shared_worker", "https://a.example/w.js"))]))
-  ))
+    const browser = yield* Chrome.make
+    const tab = yield* browser.newPage
+    const told = Effect.all([Stream.runCollect(tab.events), Stream.runCollect(browser.opened)], { concurrency: 2 })
+    const before = yield* Effect.forkChild(told, { startImmediately: true })
+    yield* TestCdp.lose
+    assert.deepStrictEqual([yield* Fiber.join(before), yield* told], [[[], []], [[], []]])
+  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer(chrome))))
 
-it.effect("a rule fails where Chrome refuses to hold requests back", () => {
-  const why = "Unknown resource type in fetch filter: 'WebSocket'"
-  const no = Effect.fail(new Cdp.CommandRefused({ method: "Fetch.enable", code: -32602, why }))
-  return Effect.gen(function*() {
-    const add = yield* Requests.make
-    const error = yield* Effect.flip(add({ resourceType: "WebSocket" }, () => Effect.succeed(block)))
-    assert.strictEqual(error.message, `Couldn't hold requests back: ${why}`)
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestCdp.layer([
-      having(),
-      TestCdp.reply(Fetch.enable, ({ patterns = [] }) => patterns.length > 1 ? no : Effect.void)
-    ]))
+it.effect("once its scope has closed, a browser is lost to whoever waits for it, or uses it later", () => {
+  let tabs = 0
+  const one = TestCdp.reply(
+    Target.createTarget,
+    () => ++tabs === 1 ? Effect.as(appears, { targetId: "tab" }) : Effect.never
   )
-})
-
-it.effect("what Chrome's own extensions load is no page's request, unless a page goes there", () =>
-  Effect.gen(function*() {
-    const add = yield* Requests.make
-    yield* add("*", () => Effect.succeed(block))
-    yield* TestCdp.emit(Fetch.requestPaused, paused("1", "chrome-extension://abc/background.js", "Script"))
-    yield* TestCdp.emit(Fetch.requestPaused, paused("2", "chrome-extension://abc/page.html"))
-    yield* quiet
-    assert.deepStrictEqual(yield* answered, ["1 Fetch.continueRequest", "2 Fetch.failRequest"])
-  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([having()]))))
-
-it.effect("a request whose answer Chrome doesn't take is blocked, and the log says so", () => {
-  const log: Array<string> = []
-  const no = Effect.fail(new Cdp.CommandRefused({ method: "Fetch.fulfillRequest", code: -32602, why: "Invalid" }))
-  const logger = Logger.make(({ message }) => log.push(String(Array.ensure(message)[0])))
-  const chrome = TestCdp.layer([having(), TestCdp.reply(Fetch.fulfillRequest, () => no)])
   return Effect.gen(function*() {
-    const add = yield* Requests.make
-    yield* add("*/unknown", () => Effect.succeed(HttpServerResponse.text("made up", { status: 299 })))
-    yield* add("*/impossible", () => Effect.succeed(HttpServerResponse.text("made up", { status: 999 })))
-    yield* TestCdp.emit(Fetch.requestPaused, paused("1", "https://a.example/unknown"))
-    yield* TestCdp.emit(Fetch.requestPaused, paused("2", "https://a.example/impossible"))
-    yield* quiet
-    assert.sameMembers(yield* answered, ["1 Fetch.fulfillRequest", "1 Fetch.failRequest", "2 Fetch.failRequest"])
-    assert.sameMembers(log, [
-      "Blocked GET https://a.example/unknown, as its answer can't be given.",
-      "Blocked GET https://a.example/impossible, as its answer can't be given."
-    ])
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(chrome, Logger.layer([logger]))))
-})
-
-it.effect("what Chrome held back for a rule that is over is blocked, until Chrome has heard of that", () =>
-  Effect.gen(function*() {
-    const hears = yield* Deferred.make<void>()
-    const version = { protocolVersion: "1.3", product: "Chrome", revision: "", userAgent: "", jsVersion: "" }
-    const slow = TestCdp.reply(Browser.getVersion, () => Effect.as(Deferred.await(hears), version))
-    yield* Effect.gen(function*() {
-      const add = yield* Requests.make
-      yield* add("https://a.example/*", () => Effect.succeed(pass))
-      yield* Effect.scoped(add("*", () => Effect.succeed(pass)))
-      yield* TestCdp.emit(Fetch.requestPaused, paused("1", "https://a.example/x"))
-      yield* quiet
-      yield* Deferred.succeed(hears, undefined)
-      yield* quiet
-      yield* TestCdp.emit(Fetch.requestPaused, paused("2", "https://a.example/x"))
-      yield* TestCdp.emit(Fetch.requestPaused, paused("3", "https://b.example/x"))
-      yield* quiet
-      const all = yield* answered
-      assert.deepStrictEqual(all, ["1 Fetch.failRequest", "2 Fetch.continueRequest", "3 Fetch.failRequest"])
-    }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([having(), slow])))
-  }))
-
-it.effect("another site is asked itself whether it allows a request, unless a rule answers for it", () => {
-  const between = (requestId: string, path: string, method: string) =>
-    paused(requestId, `https://b.example/${path}`, "XHR", {
-      method,
-      headers: {
-        Origin: "https://a.example",
-        ...method === "OPTIONS" && { "Access-Control-Request-Method": "DELETE" }
-      }
+    const scope = yield* Scope.make()
+    const connection = yield* Layer.buildWithScope(TestCdp.layer([...chrome, one]), scope)
+    const browser = yield* Chrome.make.pipe(Effect.provideContext(connection), Scope.provide(scope))
+    const tab = yield* browser.newPage
+    const uses: ReadonlyArray<Effect.Effect<void, PageError, Scope.Scope>> = [
+      tab.settled,
+      tab.still,
+      Effect.asVoid(tab.evaluate("1")),
+      Stream.runDrain(tab.outlines),
+      Stream.runDrain(tab.screencast),
+      Stream.runDrain(tab.changes),
+      Effect.asVoid(browser.newPage)
+    ]
+    const reasons = Effect.forEach(uses, (use) => Effect.map(Effect.flip(use), ({ reason }) => reason._tag), {
+      concurrency: uses.length
     })
-  return Effect.gen(function*() {
-    const add = yield* Requests.make
-    const made = HttpServerResponse.text("made up")
-    yield* add("*/passed", () => Effect.succeed(pass))
-    yield* add("*/made", () => Effect.succeed(made))
-    yield* add("*/half", ({ method }) => Effect.succeed(method === "OPTIONS" ? made : pass))
-    for (const path of ["passed", "made", "half"]) {
-      yield* TestCdp.emit(Fetch.requestPaused, between(`may ${path}`, path, "OPTIONS"))
-      yield* quiet
-      yield* TestCdp.emit(Fetch.requestPaused, between(path, path, "DELETE"))
-      yield* quiet
-    }
-    assert.deepStrictEqual(yield* answered, [
-      "may passed Fetch.continueRequest",
-      "passed Fetch.continueRequest",
-      "may made Fetch.fulfillRequest",
-      "made Fetch.fulfillRequest",
-      "may half Fetch.fulfillRequest",
-      "half Fetch.failRequest"
-    ])
-  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([having()])))
+    const waiting = yield* Effect.forkChild(reasons, { startImmediately: true })
+    yield* quiet
+    yield* Scope.close(scope, Exit.void)
+    const lost = Array.map(uses, () => "BrowserLost")
+    assert.deepStrictEqual([yield* Fiber.join(waiting), yield* reasons], [lost, lost])
+  }).pipe(Effect.scoped)
 })
 
-it.effect("what a request sends can't be read where Chrome leaves a picked file out of it", () => {
-  const heard: Array<string> = []
-  const reads = ({ text }: HttpServerRequest.HttpServerRequest) =>
-    Effect.match(text, {
-      onFailure: ({ cause }) => heard.push(String(cause)),
-      onSuccess: (text) => heard.push(text)
-    }).pipe(Effect.as(pass))
-  const sending = (requestId: string, ...postDataEntries: Array<Protocol.Network.PostDataEntry>) =>
-    paused(requestId, "https://a.example/", "Document", { method: "POST", hasPostData: true, postDataEntries })
+it.effect("a tab that goes before it is set up keeps nobody waiting", () =>
+  Effect.gen(function*() {
+    const browser = yield* Chrome.make
+    yield* browser.onPage(() => Effect.never)
+    yield* appears
+    yield* quiet
+    const tab = yield* Effect.fromOption(Array.head(yield* browser.pages))
+    const read = Effect.asVoid(tab.evaluate("1"))
+    const reading = yield* Effect.forkChild(Effect.flip(read), { startImmediately: true })
+    yield* goes
+    assert.deepStrictEqual((yield* Fiber.join(reading)).reason, new PageGone({ because: "closed" }))
+  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer(chrome))))
+
+it.effect("a tab that is closed already can be closed, and one that crashed is no longer open", () => {
+  let isOpen = true
+  const refused = new Cdp.CommandRefused({ method: "", code: -32000, why: "No target with given id found" })
+  const closes = TestCdp.reply(Target.closeTarget, () => {
+    if (!isOpen) return Effect.fail(refused)
+    isOpen = false
+    return Effect.as(goes, { success: true })
+  })
   return Effect.gen(function*() {
-    const add = yield* Requests.make
-    yield* add("*", reads)
-    yield* TestCdp.emit(Fetch.requestPaused, sending("1", { bytes: "YQ==" }, { bytes: "Yg==" }))
+    const browser = yield* Chrome.make
+    const tab = yield* browser.newPage
+    yield* tab.close
+    yield* tab.close
+    yield* browser.newPage
+    const before = (yield* browser.pages).length
+    yield* TestCdp.emit(Inspector.targetCrashed, undefined, "on tab")
     yield* quiet
-    yield* TestCdp.emit(Fetch.requestPaused, sending("2", { bytes: "YQ==" }, {}, { bytes: "Yg==" }))
-    yield* quiet
-    assert.lengthOf(heard, 2)
-    assert.strictEqual(heard[0], "ab")
-    assert.match(heard[1] ?? "", /picked file/)
-  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([having()])))
+    assert.deepStrictEqual([before, (yield* browser.pages).length], [1, 0])
+  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([...chrome, closes])))
 })
+
+it.effect("a connection that has gone silent holds up each end for three seconds at most", () =>
+  Effect.gen(function*() {
+    const browser = yield* Chrome.make
+    const holds = Effect.never.pipe(holding("Shift"), Effect.provideServiceEffect(Current, browser.newPage))
+    const running = yield* Effect.forkChild(Effect.scoped(holds), { startImmediately: true })
+    yield* quiet
+    const ends = yield* Effect.forkChild(Fiber.interrupt(running), { startImmediately: true })
+    yield* quiet
+    // First the key, and then the tab.
+    yield* TestClock.adjust("6 seconds")
+    yield* Fiber.join(ends)
+    const said = Array.filter(yield* asked, (method) => /KeyEvent|closeTarget/.test(method))
+    assert.deepStrictEqual(said, ["Input.dispatchKeyEvent", "Input.dispatchKeyEvent", "Target.closeTarget"])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([
+      ...chrome,
+      TestCdp.reply(Input.dispatchKeyEvent, ({ type }) => type === "keyUp" ? Effect.never : Effect.void),
+      TestCdp.reply(Target.closeTarget, () => Effect.never)
+    ]))
+  ))
+
+it.effect("a tab that comes once nobody waits for it any more is closed", () =>
+  Effect.gen(function*() {
+    const browser = yield* Chrome.make
+    const opening = yield* Effect.forkChild(Effect.scoped(browser.newPage), { startImmediately: true })
+    yield* quiet
+    const ends = yield* Effect.forkChild(Fiber.interrupt(opening), { startImmediately: true })
+    yield* quiet
+    yield* TestClock.adjust("3 seconds")
+    yield* Fiber.join(ends)
+    yield* TestClock.adjust("2 seconds")
+    yield* quiet
+    assert.include(yield* asked, "Target.closeTarget")
+    assert.deepStrictEqual(yield* browser.pages, [])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([
+      ...chrome,
+      TestCdp.reply(Target.createTarget, () => Effect.delay(Effect.as(appears, { targetId: "tab" }), "5 seconds"))
+    ]))
+  ))

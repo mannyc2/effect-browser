@@ -53,7 +53,7 @@ Without parentheses it is an effect, or a stream where the list says so.
   An element is brought into view first, and `box` says which part of the window you see. For all of a long page, `resize` the
   window first.
 - **Follow,** as streams: `follow(read)` gives what any read gives, now and each time that changes. `screencast` gives
-  screenshots, `changes` what changed, and `events` navigations, requests, errors and acts.
+  screenshots, `changes` what changed, and `events` navigations, requests, errors and acts, until the tab is gone.
 - **Another tab,** as a layer: `layer` is a new one, `layerOpenedBy(effect)` the one that a click opens, `layerId(id)` one
   that is open.
 - **Chrome's own protocol:** `send(command, params)` gives Chrome's typed answer, `on(event)` is a stream.
@@ -279,7 +279,8 @@ const together = Effect.gen(function*() {
   yield* sizes.pipe(Browser.untilLost, Effect.provide(browsers.get), Effect.forever, Effect.forkScoped)
   return yield* alerts.pipe(Browser.untilLost, Effect.provide(browsers.get), Effect.forever)
 })
-const mine = search("effect").pipe( // in a new tab of a Chrome that runs already with --remote-debugging-port=9222
+// In a new tab of a Chrome that runs already with --remote-debugging-port=9222, or at a service's https:// or wss://.
+const mine = search("effect").pipe(
   Effect.provide(Browser.layerUrl("http://127.0.0.1:9222")),
   Effect.provide(FetchHttpClient.layer)
 )

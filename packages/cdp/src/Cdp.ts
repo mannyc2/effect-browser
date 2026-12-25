@@ -29,13 +29,12 @@ import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
-import * as String from "effect/String"
 import * as IO from "./domains/IO.ts"
 import * as Target from "./domains/Target.ts"
-import { webSocketAt } from "./internal/address.ts"
+import { parsed, unreached, webSocketAt } from "./internal/address.ts"
 import { connect } from "./internal/connection.ts"
 import { type Event, keptOn, type Question } from "./internal/definitions.ts"
-import { type Failure, innermost, lost, SessionEnded } from "./internal/failures.ts"
+import { type Failure, lost, SessionEnded } from "./internal/failures.ts"
 import { socketPipe } from "./internal/pipe.ts"
 import { newTarget } from "./internal/questions.ts"
 import { type Asked, type Follower, type Holder, IsTold, Session, type SessionService } from "./internal/session.ts"
@@ -43,6 +42,7 @@ import { trusted } from "./internal/trusted.ts"
 
 export { type Command, command, type Event, event, keptOn, type Question } from "./internal/definitions.ts"
 export { CommandRefused, type Failure, SessionEnded } from "./internal/failures.ts"
+export { socketPipe } from "./internal/pipe.ts"
 export { Session, type SessionService } from "./internal/session.ts"
 
 /** Speaks to Chrome over the `Socket` at hand, whatever that is. The session is the one at the socket's other end. */
@@ -64,20 +64,22 @@ export const layerWebSocket = (
   options?: { readonly headers?: Headers }
 ): Layer.Layer<Session, SessionEnded, Socket.WebSocketConstructor> => {
   const headers = options?.headers && Record.map(options.headers, plain)
-  const connecting = Layer.provide(layer, Socket.layerWebSocket(plain(url), { headers }))
-  if (!Redacted.isRedacted(url)) return connecting
-  // A platform's error may have the address in it.
-  return Layer.catchTag(
-    connecting,
-    "SessionEnded",
-    ({ cause }) =>
-      Layer.effect(Session, Effect.fail(lost(String.replaceAll(innermost(cause), plain(url), "<redacted>"))))
+  return Layer.unwrap(
+    Effect.map(
+      parsed(plain(url), "ws"),
+      (at) =>
+        Layer.provide(layer, Socket.layerWebSocket(plain(url), { headers })).pipe(
+          // A platform may also throw where it doesn't like an address.
+          Layer.catchCause((cause) => Layer.effect(Session, Effect.fail(unreached(at)(Cause.squash(cause)))))
+        )
+    )
   )
 }
 
 /**
  * Speaks to what listens at an HTTP address, such as `http://localhost:9222`: a Chrome that was started with
- * `--remote-debugging-port=9222`, or a Node program with `--inspect`, at `http://localhost:9229`.
+ * `--remote-debugging-port=9222`, or a Node program with `--inspect`, at `http://localhost:9229`. A hosted browser's may have
+ * a path, a key as in `?token=…`, or a user and a password.
  */
 export const layerHttp = (
   address: Address,
@@ -85,8 +87,8 @@ export const layerHttp = (
 ): Layer.Layer<Session, SessionEnded, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
   Layer.unwrap(
     Effect.map(
-      Effect.mapError(webSocketAt(plain(address), Record.map(options?.headers ?? {}, plain)), lost),
-      (url) => layerWebSocket(url, options)
+      webSocketAt(plain(address), Record.map(options?.headers ?? {}, plain)),
+      ({ headers, url }) => layerWebSocket(url, Record.isEmptyRecord(headers) ? {} : { headers })
     )
   )
 
@@ -97,7 +99,10 @@ export const layerHttp = (
 export const layerPipe = (
   command: ChildProcess.StandardCommand
 ): Layer.Layer<Session, SessionEnded, ChildProcessSpawner.ChildProcessSpawner> =>
-  Layer.provide(layer, Layer.effect(Socket.Socket, Effect.mapError(socketPipe(command), lost)))
+  Layer.provide(
+    layer,
+    Layer.effect(Socket.Socket, socketPipe(command).pipe(Effect.map(({ socket }) => socket), Effect.mapError(lost)))
+  )
 
 /** Fails once the session is over, with why. It never succeeds. */
 export const ended: Effect.Effect<never, SessionEnded, Session> = /*#__PURE__*/ Effect.flatMap(
@@ -375,9 +380,15 @@ export const layerTab: Layer.Layer<Session, Failure, Session> = /*#__PURE__*/ La
   /*#__PURE__*/ Layer.effect(
     Session,
     /*#__PURE__*/ Effect.acquireRelease(
-      /*#__PURE__*/ Target.createTarget({ url: "about:blank" }),
-      ({ targetId }) => tell(Target.closeTarget({ targetId }))
-    ).pipe(/*#__PURE__*/ Effect.flatMap(({ targetId }) => attach(targetId)))
+      // Whoever waits can give up, however long Chrome takes. The tab that comes after that is closed.
+      /*#__PURE__*/ Effect.forkDetach(/*#__PURE__*/ Target.createTarget({ url: "about:blank" }), {
+        startImmediately: true
+      }),
+      (opening) => tell(Effect.flatMap(Fiber.join(opening), ({ targetId }) => Target.closeTarget({ targetId })))
+    ).pipe(
+      /*#__PURE__*/ Effect.flatMap(Fiber.join),
+      /*#__PURE__*/ Effect.flatMap(({ targetId }) => attach(targetId))
+    )
   )
 )
 

@@ -1,6 +1,7 @@
 /** What a tab looks like, once or live. */
 import * as Cdp from "@effect-browser/cdp/Cdp"
 import * as Page from "@effect-browser/cdp/Page"
+import * as Cause from "effect/Cause"
 import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as Base64 from "effect/encoding/Base64"
@@ -91,10 +92,12 @@ export const make: (
       ))
       yield* send(Page.startScreencast({ ...jpeg, everyNthFrame: 1 }))
     }))
-    const screencast = yield* frames.pipe(
+    const shared = yield* frames.pipe(
       Stream.interruptWhen(ended),
       Stream.share({ capacity: 1, strategy: "sliding", replay: 1 })
     )
+    // Where the browser's scope closes, sharing stops a moment before the connection ends, with no word of why.
+    const screencast = Stream.catchCauseIf(shared, Cause.hasInterruptsOnly, () => Stream.fromEffectDrain(ended))
     return {
       screenshot,
       screencast,

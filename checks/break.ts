@@ -205,6 +205,45 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   ["a failed setup is ignored", "Browser.ts", "Effect.andThen(FiberSet.join(setups), Effect.never)", "Effect.never"],
   [
+    "a tab that goes before it is set up keeps others waiting",
+    "internal/chrome/waiting.ts",
+    "yield* Effect.addFinalizer(() => isSetUp.open)",
+    ""
+  ],
+  ["what a tab tells never ends", "internal/chrome/chrome.ts", "        Effect.ensuring(tab.end),\n", ""],
+  ["what a made-up tab tells never ends", "internal/testing/tab.ts", "PubSub.end(events, Exit.void)", "Effect.void"],
+  [
+    "the tabs that are opened never end",
+    "internal/chrome/chrome.ts",
+    "    Effect.ensuring(PubSub.end(opened, Exit.void)),\n",
+    ""
+  ],
+  [
+    "a crashed tab is still open",
+    "internal/chrome/chrome.ts",
+    "        Effect.ensuring(Effect.sync(() => tabs.delete(open))),\n",
+    ""
+  ],
+  [
+    "a closed tab can't be closed",
+    "internal/chrome/tab.ts",
+    "Effect.raceFirst(gone, Effect.fail(refused))",
+    "Effect.fail(refused)"
+  ],
+  ["a silent browser holds up every end", "internal/page/ending.ts", `"3 seconds"`, `"3 hours"`],
+  [
+    "a tab that comes too late stays open",
+    "internal/chrome/chrome.ts",
+    "Effect.flatMap(Fiber.join(opening), ({ close }) => close)",
+    "Fiber.interrupt(opening)"
+  ],
+  [
+    "live pictures end without saying why",
+    "internal/chrome/pictures.ts",
+    "Stream.catchCauseIf(shared, Cause.hasInterruptsOnly, () => Stream.fromEffectDrain(ended))",
+    "shared"
+  ],
+  [
     "a blank tab can't be read",
     "internal/testing/tab.ts",
     `open("about:blank", "")`,
