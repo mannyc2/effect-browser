@@ -58,6 +58,13 @@ ours. Every public function that does something is a span.
   clicks on a button drawn anew every 60 ms, over a connection that stalled for 30 ms, 7 were clicks before that. Now all are.
   Where a field complains in between, and its form then draws the button anew, the act fails and says so. It isn't done again
   by itself, as the press may have done something.
+- **Chrome only takes pictures of the whole window, and the page's script cuts parts out of them.** Chrome can cut them itself,
+  but changes the tab's view while it does. Of two parts at once both came out wrong, and so did every picture after them, even
+  of a new document. For a part beyond the window it tells the page for a moment that its window is one pixel wide. A picture
+  under way while a page goes elsewhere is never answered, so it is asked for again in the new document: 7 pairs of 20 were lost
+  before that, and none of 260 now.
+- **A change follows an act** if it comes within three seconds, unless that part of the page goes on by itself: its words
+  changed twice in the last ten seconds without an act, as a clock's do, or lines came and went, as in a chat.
 - **A page is settled** when it has loaded and nothing new has shown for half a second: 5 seconds at most, and one and a half
   where text only changes in place, like a clock.
 - **A locator has to mean one element.** If several match, nothing is done and the error lists them.
@@ -87,6 +94,8 @@ Cookies, downloads, PDF, time zones, other picture formats: one command each, th
 - A picture shows what the page does, a card's number too. Only words and data go without secrets.
 - A program's type doesn't say how its acts are done, so a forgotten guard is no type error. A guard sees acts only:
   `Page.send` and `Page.evaluate` go past it.
+- A picture shows the window and nothing beyond it. To see all of a long page, a program makes the window as long, and the page
+  notices that.
 - Of an iframe from another site only the place is known. It takes points, as a page drawn on a canvas does.
 - Tests over happy-dom have no layout and run none of a page's scripts. Covering, hovering, dragging and pictures need Chrome.
 - Every function fails with the same `PageError`, so the type doesn't say which reasons can occur.

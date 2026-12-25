@@ -8,7 +8,7 @@ import { Socket } from "effect/socket"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { another, type Check, html, is, pages, runAll } from "./harness.ts"
+import { another, type Check, html, inWords, is, pages, runAll } from "./harness.ts"
 import {
   approved,
   audited,
@@ -850,6 +850,69 @@ const checks: Record<string, Check> = {
       `<p>Time <b id="t">0</b></p><p>Count <b id="n">0</b></p><button onclick="n.textContent = +n.textContent + 1">Add</button><script>setInterval(() => { t.textContent = +t.textContent + 1 }, 150)</script>`
     )
   ),
+  "a feed isn't a click's doing": Effect.gen(function*() {
+    const seen: Array<string> = []
+    const watching = yield* Page.changes.pipe(
+      Stream.runForEach((change) =>
+        Effect.sync(() => seen.push(`${change.after}${change.followed ? " by an act" : ""}`))
+      ),
+      Effect.forkChild({ startImmediately: true })
+    )
+    yield* Effect.sleep("700 millis")
+    yield* Page.click(Locator.text("Add"))
+    yield* Effect.sleep("700 millis")
+    yield* Fiber.interrupt(watching)
+    return is([...new Set(seen)].toSorted(), ["Mine by an act", "New"])
+  }).pipe(
+    on(
+      "Feed",
+      `<ul></ul><p></p><button onclick="document.querySelector('p').append(Object.assign(document.createElement('b'), { textContent: 'Mine' }))">Add</button><script>setInterval(() => { document.querySelector("ul").append(Object.assign(document.createElement("li"), { textContent: "New" })) }, 200)</script>`
+    )
+  ),
+  "pictures of parts, at once and given up": Effect.gen(function*() {
+    const of = (id: string) => Page.screenshotOf(Locator.testId(id))
+    const live = new Set<string>()
+    const watching = yield* Page.screencast.pipe(
+      Stream.runForEach((shot) => Effect.map(inWords(shot), (words) => live.add(words))),
+      Effect.forkChild({ startImmediately: true })
+    )
+    const whole = yield* inWords(yield* Page.screenshot)
+    const parts = yield* Effect.all([of("one"), of("two"), of("one")], { concurrency: 3 })
+    yield* Effect.timeoutOption(of("two"), "5 millis")
+    yield* Effect.sleep("300 millis")
+    const again = yield* inWords(yield* Page.screenshot)
+    yield* Fiber.interrupt(watching)
+    const below = yield* of("three")
+    const { x, y } = yield* Effect.orDie(evaluate(() => ({ x: scrollX, y: scrollY })))
+    const flat = yield* Effect.flip(Page.screenshotOf({ x: 10, y: 20, width: -5, height: 5 }))
+    const words = yield* Effect.forEach([...parts, below], inWords, { concurrency: 1 })
+    return is([words, below.box.y + below.box.height + y - x, flat.message, yield* evaluate(() => document.title)], [
+      ["200x100 red", "300x150 blue", "200x100 red", "200x100 green"],
+      3100,
+      "Couldn't take a screenshot: the part at 10, 20 is hidden.",
+      "Never resized"
+    ]) ?? is([again, ...live], [whole, whole])
+  }).pipe(
+    on(
+      "Never resized",
+      `<style>div{position:absolute;width:200px;height:100px}</style><div data-testid="one" style="left:20px;top:30px;background:red"></div>
+    <div data-testid="two" style="left:400px;top:200px;width:300px;height:150px;background:blue"></div><div data-testid="three" style="top:3000px;background:lime"></div>
+    <script>onresize = () => { document.title = "Resized" }</script>`
+    )
+  ),
+  "pictures while the page goes elsewhere": Effect.gen(function*() {
+    const both = Effect.all([Page.screenshot, Page.screenshotOf({ x: 0, y: 0, width: 200, height: 100 })], {
+      concurrency: 2
+    })
+    const taken = yield* Effect.forEach(Array.from({ length: 20 }, (_, i) => i * 3), (wait) =>
+      Effect.gen(function*() {
+        const going = yield* Effect.forkChild(Page.click(Locator.role("link")))
+        const shots = yield* both.pipe(Effect.timeoutOption("5 seconds"), Effect.delay(wait))
+        yield* Fiber.join(going)
+        return Option.isSome(shots)
+      }), { concurrency: 1 })
+    return is(taken.filter((all) => !all).length, 0)
+  }).pipe(on("Here", `<a href="/">On</a>${"<p>Words to draw</p>".repeat(60)}`)),
   "a secret, typed in a way of one's own": Effect.gen(function*() {
     const given: Array<string> = []
     const typed: Array<string> = []

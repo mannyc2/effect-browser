@@ -5,7 +5,7 @@ import { Console, Effect, Layer, Schema, Stream } from "effect"
 import { Browser, BrowserTools, Moment, Page } from "effect-browser"
 import { Chat, LanguageModel } from "effect/ai"
 import { play, ref, type Step } from "../packages/browser/test/model.ts"
-import { type Check, html, is, pages, runAll } from "./harness.ts"
+import { type Check, html, inWords, is, pages, runAll } from "./harness.ts"
 import { narrate } from "./programs/08-narrate.ts"
 import { moments, shopping, shoppingLayer, watchedAgent } from "./programs/swaps.ts"
 
@@ -85,6 +85,39 @@ const checks: Record<string, Check> = {
       )
     })
   ),
+  "a point of a picture, on a screen of finer pixels": Effect.gen(function*() {
+    yield* Page.send("Emulation.setDeviceMetricsOverride", {
+      width: 1600,
+      height: 900,
+      deviceScaleFactor: 2,
+      mobile: false
+    })
+    yield* Page.goto(start)
+    let shown = ""
+    const middle = () => {
+      const [width = 0, height = 0] = shown.split(/\D+/).map(Number)
+      return { on: { x: width / 2, y: height / 2 } }
+    }
+    const seen = answers(
+      yield* played([{ tool: "screenshot", params: () => ({}) }, { tool: "click", params: middle }]).pipe(
+        Effect.provide(BrowserTools.layer),
+        Effect.updateService(Page.Page, (page) => ({
+          ...page,
+          screenshot: (...asked) =>
+            Effect.tap(page.screenshot(...asked), (shot) =>
+              Effect.map(Effect.orDie(inWords(shot)), (words) => {
+                shown = words
+              }).pipe(Effect.provideService(Page.Page, page)))
+        }))
+      )
+    )
+    return is([shown, seen[1]], ["1280x720 blue", `+ Hit`])
+  }).pipe(pages({
+    "start.example/": html(
+      "Fine",
+      `<button style="position:absolute;left:790px;top:440px;width:20px;height:20px;border:0;background:blue" onclick="document.body.append('Hit')"></button>`
+    )
+  })),
   "a model in a tab of its own": Effect.gen(function*() {
     yield* Page.goto(start)
     const inner = played([{ tool: "goto", params: () => ({ url: "https://start.example/two" }) }, {

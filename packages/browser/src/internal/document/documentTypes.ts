@@ -21,6 +21,12 @@ export type Placed = { readonly box: Box; readonly came: boolean; readonly leave
  */
 export type Arrival = "came" | "lost" | "strayed" | "cut"
 
+/** The part of the window that a picture shows, in whole CSS pixels, and how many of the screen's each of those has. */
+export interface View {
+  readonly box: Box
+  readonly ratio: number
+}
+
 /** What a document shows, and the number of the last element named so far. */
 export interface Seen {
   readonly url: string
@@ -52,4 +58,8 @@ export interface World {
   readonly quiet: (ms: number) => Promise<void>
   /** Waits for two frames, and says what became of the last input. */
   readonly painted: () => Promise<Arrival>
+  /** What of an element is in the window, once it has been brought into view, or what of a box is, or all of the window. */
+  readonly view: (part?: string | Box) => View | "gone" | "hidden"
+  /** Cuts a box out of a JPEG of the whole window, in base64, and gives each CSS pixel of it this many of the new one. */
+  readonly cut: (picture: string, box: Box, scale: number) => Promise<string>
 }

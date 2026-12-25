@@ -169,6 +169,19 @@ describe("input", () => {
     }).pipe(Effect.provide(form)))
 })
 
+it.effect("says at once that an element is gone", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://news.example/results")
+    const first = yield* Page.waitFor(Locator.text("One"))
+    yield* Page.evaluate(Schema.Void, () => {
+      document.querySelector("li")?.remove()
+    })
+    const read = yield* Effect.flip(Page.textOf(first))
+    const pictured = yield* Effect.flip(Page.screenshotOf(first.ref))
+    assert.match(read.message, /^Couldn't read it: nothing matches e\d+\.$/)
+    assert.match(pictured.message, /^Couldn't picture it: nothing matches e\d+\.$/)
+  }).pipe(Effect.provide(news)))
+
 it.effect("follows a part of the page, each time it changes", () =>
   Effect.gen(function*() {
     yield* Page.goto("https://form.example")

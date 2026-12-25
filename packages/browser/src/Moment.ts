@@ -4,6 +4,7 @@ import * as Array from "effect/Array"
 import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
+import * as Predicate from "effect/Predicate"
 import * as Queue from "effect/Queue"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
@@ -34,7 +35,8 @@ export const make = /*#__PURE__*/ Effect.fn("effect-browser/Moment/make")(functi
 
 /**
  * What happened in each stretch of this length, one after the other, until it is interrupted. While the reader is busy the
- * stretch goes on, so nothing is missed. A stretch in which nothing changed, in words or in the picture, gives none.
+ * stretch goes on, so nothing is missed. A stretch in which nothing changed, in words or in the picture, gives none. If
+ * Chrome has no picture, it logs so, and the next moment tells of that stretch too.
  */
 export const every = (length: Duration.Input): Stream.Stream<Moment, PageError, Page> =>
   Stream.unwrap(Effect.gen(function*() {
@@ -43,17 +45,30 @@ export const every = (length: Duration.Input): Stream.Stream<Moment, PageError, 
     yield* page.changes.pipe(
       Stream.runForEach((change) => Queue.offer(gathered, change)),
       Effect.catchCause((cause) => Queue.failCause(gathered, cause)),
-      Effect.forkScoped
+      Effect.forkScoped({ startImmediately: true })
     )
+    const untold: Array<Change> = []
     let last: Uint8Array | undefined
+    /** None where there is nothing to tell. */
+    const moment = Effect.gen(function*() {
+      untold.push(...yield* Queue.clear(gathered))
+      const moment = yield* make(untold)
+      untold.length = 0
+      const { data } = moment.screenshot
+      const drew = last !== undefined && !Equal.equals(last, data)
+      last = data
+      return Array.isReadonlyArrayNonEmpty(moment.changes) || drew ? moment : undefined
+    }).pipe(
+      Effect.catchReason(
+        "PageError",
+        "CommandFailed",
+        ({ message }) => Effect.as(Effect.logWarning(`A moment has no picture yet: ${message}`), undefined)
+      )
+    )
     return Stream.fromEffectSchedule(Effect.void, Schedule.fixed(length)).pipe(
       Stream.drop(1),
-      Stream.mapEffect(() => Effect.flatMap(Queue.clear(gathered), make)),
-      Stream.filter(({ changes, screenshot: { data } }) => {
-        const drew = last !== undefined && !Equal.equals(last, data)
-        last = data
-        return Array.isReadonlyArrayNonEmpty(changes) || drew
-      }),
+      Stream.mapEffect(() => moment),
+      Stream.filter(Predicate.isNotUndefined),
       Stream.provideService(Page, page)
     )
   }))

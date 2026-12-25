@@ -81,6 +81,7 @@ const breaks: ReadonlyArray<Break> = [
   // Input
   ["an unknown key is typed", "internal/page/keys.ts", "(key) => !isKnown(key)", "() => false"],
   ["a text field can be ticked", "Page.ts", "const now = ticked(node)", "const now = HtmlLocator.checked(node)"],
+  ["a read waits for an element that is gone", "Page.ts", "isLocator(target) ? Duration", "target ? Duration"],
   ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
   ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],
   // Tabs
@@ -117,6 +118,19 @@ const breaks: ReadonlyArray<Break> = [
     `yield* Effect.uninterruptible(session.send("Page.startScreencast", { ...jpeg, everyNthFrame: 1 }))`
   ],
   ["a command fails between two pages", "internal/chrome/cdp.ts", "while: isBetweenPages", "while: () => false"],
+  [
+    "a page that hasn't drawn yet has no picture",
+    "internal/chrome/pictures.ts",
+    "while: isBlank",
+    "while: () => false"
+  ],
+  [
+    "a picture is lost with its document",
+    "internal/chrome/pictures.ts",
+    "Effect.andThen(Effect.suspend(() => taken(quality)))",
+    "Effect.andThen(Effect.never)"
+  ],
+  ["live pictures are on Chrome's clock", "internal/chrome/pictures.ts", "shown + shortest", "shown"],
   // Requests
   ["the outermost rule answers first", "internal/page/requests.ts", "of Array.reverse(rules)", "of rules"],
   [
@@ -151,7 +165,12 @@ const breaks: ReadonlyArray<Break> = [
     ""
   ],
   // Changes and presentation
-  ["changes don't name their act", "internal/page/changes.ts", "lastAct(), restless", "undefined, restless"],
+  ["changes don't name their act", "internal/page/changes.ts", "lastAct(), unrest", "undefined, unrest"],
+  ["a feed is an act's doing", "internal/page/changes.ts", "|| times > 1", ""],
+  ["what a page filled in once is never an act's doing", "internal/page/changes.ts", "|| times > 1", "|| times > 0"],
+  ["a feed stays one", "internal/page/changes.ts", "if (now - at >= 10_000) unrest.delete(what)", "unrest.has(what)"],
+  ["a moment without a picture ends them all", "Moment.ts", `"CommandFailed",`, `"NotFound",`],
+  ["what a moment had no picture of is forgotten", "Moment.ts", "yield* make(untold)", "yield* make(untold.splice(0))"],
   // Walks
   [
     "a walk takes another's element",

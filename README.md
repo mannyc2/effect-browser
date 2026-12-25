@@ -49,6 +49,8 @@ Without parentheses it is an effect, or a stream where the list says so.
 - **Wait:** `waitFor(locator)` gives the first element to show, `waitForGone(locator)` ends when none is left.
   After `goto` a page is `settled` already. `still` waits for the picture of a canvas to stop moving.
 - **See:** `screenshot` and `screenshotOf(target)` give `{ data, mediaType, box, shownAt }`, where `data` is the JPEG's bytes.
+  An element is brought into view first, and `box` says which part of the window you see. For all of a long page, `resize` the
+  window first.
 - **Follow,** as streams: `follow(read)` gives what any read gives, now and each time that changes. `screencast` gives
   screenshots, `changes` what changed, and `events` navigations, requests, errors and acts.
 - **Another tab,** as a layer: `layer` is a new one, `layerOpenedBy(effect)` the one that a click opens, `layerId(id)` one

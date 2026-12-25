@@ -25,7 +25,7 @@ import type { Request, Target } from "./internal/page/actTypes.ts"
 import { withoutSecrets } from "./internal/page/addresses.ts"
 import type { Change } from "./internal/page/changeTypes.ts"
 import { couldnt } from "./internal/page/couldnt.ts"
-import { one } from "./internal/page/find.ts"
+import { isLocator, one } from "./internal/page/find.ts"
 import { chord, hold } from "./internal/page/keys.ts"
 import type { Box, Node, Outline } from "./internal/page/outlineTypes.ts"
 import {
@@ -79,10 +79,10 @@ export const Ready = /*#__PURE__*/ Context.Reference<Effect.Effect<void, PageErr
 )
 const ready = /*#__PURE__*/ Effect.flatten(Ready)
 
-/** Waits for one element, as input does. */
+/** Waits for one element, as input does. One that is gone never comes again, so only a locator is waited for. */
 const located = Effect.fnUntraced(function*(target: Target, tried: string) {
   const page = yield* Page
-  const patience = Duration.toMillis(yield* Patience)
+  const patience = isLocator(target) ? Duration.toMillis(yield* Patience) : 0
   const [, node] = yield* one(page, target, patience).pipe(
     Effect.mapError((reason) => reason._tag === "PageError" ? reason : couldnt(`${tried} it`)(reason))
   )
@@ -280,11 +280,14 @@ export const follow = <A, E, R>(read: Effect.Effect<A, E, R>): Stream.Stream<A, 
 export const screenshot: Effect.Effect<Screenshot, PageError, Page> = /*#__PURE__*/ onPage((page) =>
   page.screenshot(undefined, 1)
 )
-/** A picture of one element, or of one part of the viewport. */
+/**
+ * A picture of one element, brought into view first, or of one part of the viewport. It shows what of that is in the
+ * viewport, as its `box` says: `resize` that first for all of something longer.
+ */
 export const screenshotOf = /*#__PURE__*/ Effect.fn("effect-browser/Page/screenshotOf")(function*(part: Target | Box) {
   const page = yield* Page
   const isBox = !Predicate.isString(part) && "width" in part
-  return yield* page.screenshot(isBox ? part : (yield* located(part, "picture")).box, 1)
+  return yield* page.screenshot(isBox ? part : (yield* located(part, "picture")).ref, 1)
 })
 /**
  * The page live: a picture at once, and one each time it paints. A slow reader skips to the newest, unless `Stream.buffer`

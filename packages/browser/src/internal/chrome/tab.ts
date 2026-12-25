@@ -55,7 +55,7 @@ export const make: (options: Options) => Effect.Effect<Open, never, Scope.Scope>
     yield* session.tell("Emulation.setFocusEmulationEnabled", { enabled: true })
     const document = yield* Document.follow(session, targetId, last)
     const { addInitScript, running, send, start } = Waiting.make(session, info, isHeld)
-    const pictures = yield* Pictures.make(session, running)
+    const pictures = yield* Pictures.make(session, document, running)
     const turns = makeTurns(gate)
     let lastAct: Changes.Done | undefined
 
