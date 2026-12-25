@@ -56,7 +56,7 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "sessions.end(sessions.root, lost(Cause.squash(cause)))",
     "undefined"
   ],
-  ["a silent connection holds up its own end", "internal/connection.ts", `"5 seconds"`, `"5 hours"`],
+  ["a silent connection holds up its own end", "internal/connection.ts", `"3 seconds"`, `"3 hours"`],
   [
     "nobody can give up a session that doesn't come",
     "internal/speaking.ts",

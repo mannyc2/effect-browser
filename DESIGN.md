@@ -70,6 +70,13 @@ ours. Every public function that does something is a span.
   is removed in the end; an installed Chrome left up to 400 KB elsewhere each time. A profile to keep is closed the way a person
   closes a browser. A signal ends Chrome before it has written down what pages stored: in 4 tries an installed Chrome lost the
   cookies twice and `localStorage` each time, a headless shell the cookies each time.
+- **It is spoken to over a pipe, not a port.** Chrome ends by itself once the pipe closes, so none stays where a program is
+  killed, and nobody else on the computer can speak to it. A shell waits beside it to remove the folder then. A program that
+  wants a port too gives `--remote-debugging-port` in a command of its own.
+- **The end of a scope waits for a browser for three seconds at most.** A finalizer can't be interrupted, and a network may be
+  silent without having ended. So what is said there, such as that a tab be closed, goes on by itself after that.
+- **To a browser elsewhere, Node offers no compression.** Its WebSocket ends the connection at a compressed message that holds
+  more than 4 MB, and that can't be changed.
 - **A change follows an act** if it comes within three seconds, unless that part of the page goes on by itself: its words
   changed twice in the last ten seconds without an act, as a clock's do, or lines came and went, as in a chat.
 - **A page is settled** when it has loaded and nothing new has shown for half a second: 5 seconds at most, and one and a half

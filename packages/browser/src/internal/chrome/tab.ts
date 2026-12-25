@@ -52,6 +52,7 @@ export const make: (
 ) => Effect.Effect<Open, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
   function*({ answer, browser, gate, info, last }) {
     const session = yield* here
+    const gone = Effect.flip(session.ended)
     const { openerId, targetId } = info
     const id = Id.make(targetId)
     const events = yield* PubSub.unbounded<Take.Take<PageEvent>>()
@@ -114,9 +115,9 @@ export const make: (
       // One that is closed while it waits would leave its opener waiting for ever.
       close: running.pipe(
         Effect.andThen(browser.send(Targets.closeTarget({ targetId }))),
-        // It may be closed already, and then Chrome knows of no such tab.
-        Effect.catchTag("CommandFailed", (refused) => Effect.raceFirst(Effect.flip(session.ended), Effect.fail(refused))),
-        Effect.andThen(Effect.flip(session.ended)),
+        // Chrome knows of no such tab where it is closed already.
+        Effect.catchTag("CommandFailed", (refused) => Effect.raceFirst(gone, Effect.fail(refused))),
+        Effect.andThen(gone),
         Effect.mapError(couldnt("close the tab")),
         Effect.asVoid
       ),

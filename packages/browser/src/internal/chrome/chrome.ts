@@ -85,7 +85,10 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
   const newPage = Effect.gen(function*() {
     const watching = yield* PubSub.subscribe(opened)
     const { targetId } = yield* browser.send(Target.createTarget({ url: "about:blank" }))
-    const created = Stream.fromSubscription(watching).pipe(Stream.flattenTake, Stream.filter(({ id }) => id === targetId))
+    const created = Stream.fromSubscription(watching).pipe(
+      Stream.flattenTake,
+      Stream.filter(({ id }) => id === targetId)
+    )
     return yield* Effect.raceFirst(next(created), browser.ended)
   }).pipe(Effect.scoped, Effect.mapError(couldnt("open a tab")))
 

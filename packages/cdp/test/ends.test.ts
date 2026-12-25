@@ -177,6 +177,6 @@ it.effect("a connection that has gone silent holds nobody up for long", () =>
     yield* quiet
     yield* TestClock.adjust("1 second")
     yield* quiet
-    yield* TestClock.adjust("5 seconds")
+    yield* TestClock.adjust("3 seconds")
     assert.isTrue(Option.isNone(yield* Fiber.join(running)))
   }))

@@ -23,7 +23,7 @@ import type * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
 import * as Chrome from "./internal/chrome/chrome.ts"
-import * as WebSocket from "./internal/chrome/webSocket.ts"
+import * as WebSockets from "./internal/chrome/webSocket.ts"
 import { withoutSecrets } from "./internal/page/addresses.ts"
 import {
   Browser,
@@ -85,7 +85,7 @@ export const layerUrl = (
         ? Cdp.layerWebSocket(url)
         : Cdp.layerHttp(url)
     ),
-    Layer.provide(WebSocket.layer),
+    Layer.provide(WebSockets.layer),
     Layer.catchTag("SessionEnded", failed)
   )
 
