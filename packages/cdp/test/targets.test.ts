@@ -63,52 +63,42 @@ it.effect("what is only told leaves a silent target held until it is set up", ()
       letGo
     ])
   }).pipe(Effect.scoped, chrome))
-it.effect("the targets that are there are set up before the program goes on, and only those it wants", () =>
+it.effect("the targets that are there are set up before the program goes on", () =>
   Effect.gen(function*() {
     const slow = yield* Deferred.make<void>()
     const seen: Array<string> = []
-    const filter = [{ type: "page" }]
-    const told = TestCdp.reply(
-      Target.setAutoAttach,
-      (_, session) =>
-        session === undefined
-          ? appear("tab")
-          : session === "on tab"
-          ? appear("frame", { type: "iframe", on: session })
-          : Effect.void
-    )
+    const told = TestCdp.reply(Target.setAutoAttach, (_, session) =>
+      session === undefined
+        ? appear("tab")
+        : session === "on tab"
+        ? appear("frame", { type: "iframe", on: session })
+        : Effect.void)
     yield* Effect.gen(function*() {
-      const program = yield* Effect.forkScoped(
-        Cdp.forEachTarget(({ targetId }) =>
-          targetId === "tab" ?
-            Effect.void :
-            Effect.andThen(
-              Deferred.await(slow),
-              Effect.sync(() => seen.push(targetId))
-            ), { filter })
-      )
+      const program = yield* Effect.forkScoped(Cdp.forEachTarget(({ targetId }) =>
+        targetId === "tab"
+          ? Effect.void
+          : Effect.andThen(Deferred.await(slow), Effect.sync(() => seen.push(targetId)))
+      ))
       yield* quiet
       assert.isUndefined(program.pollUnsafe())
       yield* Deferred.succeed(slow, undefined)
       yield* Fiber.join(program)
       assert.deepStrictEqual(seen, ["frame"])
-      assert.deepStrictEqual(Array.map(yield* attachings, ({ params }) => params), [
-        { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter },
-        {
-          autoAttach: true,
-          waitForDebuggerOnStart: true,
-          flatten: true,
-          filter: [{ type: "service_worker", exclude: true }, ...filter]
-        },
-        {
-          autoAttach: true,
-          waitForDebuggerOnStart: true,
-          flatten: true,
-          filter: [{ type: "service_worker", exclude: true }, ...filter]
-        }
-      ])
     }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([told])))
   }))
+it.effect("those that aren't wanted go on at once, and nothing is asked of what can't be below", () =>
+  Effect.gen(function*() {
+    const seen: Array<string> = []
+    yield* Cdp.forEachTarget(({ targetId }) => Effect.sync(() => seen.push(targetId)), { types: ["page"] })
+    yield* appear("tab", { isHeld: true })
+    yield* appear("worker", { type: "service_worker", isHeld: true })
+    assert.deepStrictEqual([yield* on("tab"), yield* on("worker"), seen], [[letGo], [letGo], ["tab"]])
+    yield* Cdp.forEachTarget(({ targetId }) => Effect.sync(() => seen.push(targetId)), { types: ["worker"] })
+    yield* appear("other", { isHeld: true })
+    yield* appear("inner", { type: "worker", isHeld: true, on: "on other" })
+    assert.deepStrictEqual(yield* on("inner"), ["Target.setAutoAttach", letGo])
+    assert.deepStrictEqual(seen, ["tab", "other", "inner"])
+  }).pipe(Effect.scoped, chrome))
 it.effect("the setup of a target that runs already begins in the moment that Chrome tells of it", () =>
   Effect.gen(function*() {
     const loads = yield* Queue.unbounded<number>()

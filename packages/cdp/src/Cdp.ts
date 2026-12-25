@@ -276,23 +276,28 @@ const logged = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
  * another site and worker, and on a tab's those that belong to it. Each target has its own `Session` and `Scope`, which last as
  * long as it does. This is done once the effect is done on those that are there already. A new one waits to run its first line
  * until the effect is done or has failed, so what the effect switches on misses nothing; what is to go on longer belongs in a
- * fork, or in the scope. `filter` says which targets, in Chrome's terms: `[{ type: "page" }]` are the tabs.
+ * fork, or in the scope. With `types`, such as `["page"]` for the tabs, the others go on at once.
  *
  * A popup that its opener can't reach answers only once it goes on. A command that gives something lets it go for that, unless
  * it is only told, as `Cdp.tell(Page.addScriptToEvaluateOnNewDocument({ source }))`.
  */
 export const forEachTarget = <Setup extends Any>(
   setup: (target: Protocol.Target.TargetInfo) => Setup,
-  options?: { readonly filter?: Protocol.Target.TargetFilter }
-): Effect.Effect<void, Failure, Effect.Services<Setup> | Session | Scope.Scope> =>
-  below((target) => whole(setup(target)), options?.filter ?? usualTargets)
-
-/** All but the browser itself, and what Chrome has around each tab. */
-const usualTargets = [{ type: "browser", exclude: true }, { type: "tab", exclude: true }, {}]
-
+  options?: { readonly types?: ReadonlyArray<string> }
+): Effect.Effect<void, Failure, Effect.Services<Setup> | Session | Scope.Scope> => {
+  const { types } = options ?? {}
+  return below({
+    setup: (target) => types?.includes(target.type) === false ? Effect.void : whole(setup(target)),
+    // The browser's session tells of every tab, so there is none below another.
+    isDeep: types === undefined || Array.some(types, (type) => type !== "page")
+  }, {})
+}
 const below = <R>(
-  setup: (target: Protocol.Target.TargetInfo) => Effect.Effect<unknown, unknown, R>,
-  filter: Protocol.Target.TargetFilter
+  all: {
+    readonly setup: (target: Protocol.Target.TargetInfo) => Effect.Effect<unknown, unknown, R>
+    readonly isDeep: boolean
+  },
+  which: { readonly filter?: Protocol.Target.TargetFilter }
 ): Effect.Effect<void, Failure, R | Session | Scope.Scope> =>
   Effect.gen(function*() {
     /** What has to be done for the targets that are there already. */
@@ -304,16 +309,15 @@ const below = <R>(
         const session = child(sessionId)
         if (session === undefined) return Effect.void
         return Effect.gen(function*() {
-          // The browser's session tells of every service worker. The tabs that use one would tell of it again.
-          const within = targetInfo.type === "page" ? [{ type: "service_worker", exclude: true }, ...filter] : filter
+          const within = targetInfo.type === "page" ? { filter: noServiceWorkers } : which
           // Chrome has this before what the setup sends, which needn't wait until it is answered.
-          const deeper = yield* below(setup, within).pipe(
+          const deeper = yield* (all.isDeep ? below(all, within) : Effect.void).pipe(
             Effect.catchTag("CommandRefused", () => Effect.void),
             Effect.forkScoped({ startImmediately: true })
           )
           const isSetUp = yield* Deferred.make<void>()
           first?.push(Fiber.await(deeper), Deferred.await(isSetUp))
-          yield* Effect.raceFirst(setup(targetInfo), ended).pipe(
+          yield* Effect.raceFirst(all.setup(targetInfo), ended).pipe(
             Effect.ensuring(Deferred.succeed(isSetUp, undefined)),
             Effect.andThen(lives),
             Effect.scoped,
@@ -323,7 +327,7 @@ const below = <R>(
         }).pipe(Effect.provideService(Session, session))
       })
     })
-    yield* autoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter })
+    yield* autoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true, ...which })
     // By now Chrome has told of those.
     const there = first
     first = undefined
@@ -334,6 +338,17 @@ const autoAttach = /*#__PURE__*/ keptOn<[Protocol.Target.SetAutoAttachRequest], 
   { method: "Target.setAutoAttach", params: { autoAttach: false, waitForDebuggerOnStart: false, flatten: true } },
   true
 )
+/**
+ * The browser's session tells of every service worker, and the tabs that use one would tell of it again. No other kind can be
+ * left out like this: Chrome has it wait for its first line all the same, and tells nobody.
+ */
+const noServiceWorkers = [
+  { type: "service_worker", exclude: true },
+  { type: "browser", exclude: true },
+  { type: "tab", exclude: true },
+  {}
+]
+
 /** Begins a session with a target that Chrome has named, such as by `Target.getTargets`. It ends when the scope closes. */
 export const attach = (targetId: string): Effect.Effect<SessionService, Failure, Session | Scope.Scope> =>
   Effect.flatMap(Session, ({ attach }) => attach(targetId))

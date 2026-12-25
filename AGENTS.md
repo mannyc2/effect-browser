@@ -8,6 +8,8 @@
 - Read `node_modules/effect/AGENTS.md` before you write Effect code, and look for a function in Effect before you write one.
 - Keep it small. `bun run size` says how large each part is: before you add, look for what can go.
 - A new behaviour gets a test that fails without it. `checks/break.ts` breaks behaviours on purpose: add yours.
+- `packages/cdp` is Chrome's protocol for anyone, and imports nothing from `effect-browser`. It has a README and a DESIGN of its
+  own. `bun run generate` in it writes `src/domains` from the protocol files.
 - The README is the whole manual. When a newcomer with nothing else guesses wrong, change the library or the README.
   `bun checks/trial.ts FOLDER` runs ten programs written that way.
 - No model calls and no hosted browsers in checks: models are scripted, and a local Chromium stands in for Browserbase.

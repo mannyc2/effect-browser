@@ -10,7 +10,15 @@ const command = Effect.fnUntraced(function*(...flags: ReadonlyArray<string>) {
   const profile = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "effect-cdp-" })
   return ChildProcess.make(
     path,
-    ["--headless", "--no-first-run", "--mute-audio", `--user-data-dir=${profile}`, ...flags, "about:blank"],
+    [
+      "--headless",
+      "--site-per-process",
+      "--no-first-run",
+      "--mute-audio",
+      `--user-data-dir=${profile}`,
+      ...flags,
+      "about:blank"
+    ],
     { stdin: "ignore", stdout: "ignore", forceKillAfter: "2 seconds" }
   )
 })

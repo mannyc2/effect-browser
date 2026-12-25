@@ -1,5 +1,5 @@
 /** Runs the examples, and what only a real Chrome can show, in a Chrome for each: `bun checks/run.ts [part of a name]`. */
-import { Browser, Cdp, Page, Runtime, Target, TestCdp } from "@effect-browser/cdp"
+import { Browser, Cdp, Input, Page, Runtime, Target, TestCdp } from "@effect-browser/cdp"
 import { NodeServices } from "@effect/platform-node"
 import { Cause, Duration, Effect, Exit, FileSystem, Layer, Queue } from "effect"
 import { withAnother } from "../examples/again.ts"
@@ -27,6 +27,40 @@ const done = evaluate(
 )
 const temporary = Effect.flatMap(FileSystem.FileSystem, (fs) => fs.makeTempFileScoped())
 const onTab = Effect.provide(Cdp.layerTab)
+
+const all = [
+  "frame",
+  "inner worker",
+  "popup",
+  "popup without an opener",
+  "service worker",
+  "shared worker",
+  "tab",
+  "worker",
+  "worker of the frame"
+]
+/** Opens a page with a target of each kind, and gives what so many of them said in their first line, or after ten seconds. */
+const kinds = Effect.fnUntraced(function*(many: number) {
+  const { asked, here } = yield* Web
+  const said = () =>
+    asked.filter((url) => url.startsWith("/early/")).map((url) => decodeURI(url).slice(7, -5).replace("/", " ")).sort()
+  const { targetId } = yield* Target.createTarget({ url: "about:blank" })
+  const click = { x: 5, y: 5, button: "left", clickCount: 1 } as const
+  yield* Cdp.onTarget(
+    targetId,
+    Effect.gen(function*() {
+      const loads = yield* Cdp.subscribe(Page.loadEventFired)
+      yield* Page.enable()
+      yield* Page.navigate({ url: `${here}/kinds` })
+      yield* Queue.take(loads)
+      for (const type of ["mousePressed", "mouseReleased", "mousePressed", "mouseReleased"] as const) {
+        yield* Input.dispatchMouseEvent({ ...click, type }) // a popup for each click
+      }
+      for (let times = 0; times < 200 && said().length < many; times++) yield* Effect.sleep("50 millis")
+    }).pipe(Effect.scoped)
+  )
+  return said()
+})
 
 const checks: Record<string, Effect.Effect<string | undefined, unknown, Cdp.Session | Web | FileSystem.FileSystem>> = {
   "the title": Effect.gen(function*() {
@@ -83,6 +117,20 @@ const checks: Record<string, Effect.Effect<string | undefined, unknown, Cdp.Sess
     yield* trace(path, Effect.provideService(title((yield* Web).here), Cdp.Session, tab))
     return JSON.parse(yield* fs.readFileString(path)).traceEvents.length > 10 ? undefined : "an empty trace"
   }).pipe(Effect.scoped),
+  "every kind of target is set up before its first line": Effect.gen(function*() {
+    const isEarly = "globalThis.isEarly = true"
+    yield* Cdp.forEachTarget(({ type }) =>
+      type === "page" || type === "iframe"
+        ? Effect.andThen(Page.enable(), Cdp.tell(Page.addScriptToEvaluateOnNewDocument({ source: isEarly })))
+        : evaluate(isEarly)
+    )
+    return is(yield* kinds(9), all.map((who) => `${who} true`))
+  }).pipe(Effect.scoped),
+  "those that aren't wanted go on": Effect.gen(function*() {
+    const types: Array<string> = []
+    yield* Cdp.forEachTarget(({ type }) => Effect.sync(() => types.push(type)), { types: ["page"] })
+    return is((yield* kinds(9)).length, 9) ?? is([...new Set(types)], ["page"])
+  }).pipe(Effect.scoped),
   "every tab, through a crash": Effect.gen(function*() {
     const { here } = yield* Web
     const said = yield* Queue.unbounded<string>()
@@ -116,9 +164,11 @@ const checks: Record<string, Effect.Effect<string | undefined, unknown, Cdp.Sess
 
 const folder = process.env["RECORD"]
 const chosen = process.argv.slice(2)
-const all = Object.entries(checks).filter(([name]) => chosen.length === 0 || chosen.some((part) => name.includes(part)))
+const wanted = Object.entries(checks).filter(([name]) =>
+  chosen.length === 0 || chosen.some((part) => name.includes(part))
+)
 const results = await Effect.runPromise(
-  Effect.forEach(all, ([name, check], index) =>
+  Effect.forEach(wanted, ([name, check], index) =>
     check.pipe(
       Effect.provide(index % 2 === 0 ? piped : listening),
       // `RECORD=folder` keeps what went over each connection.

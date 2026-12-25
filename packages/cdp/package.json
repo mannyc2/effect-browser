@@ -19,7 +19,10 @@
     "./*": "./src/domains/*.ts"
   },
   "scripts": {
-    "generate": "bun scripts/generate.ts"
+    "bench": "bun bench/compare.ts",
+    "check": "bun checks/run.ts",
+    "generate": "bun scripts/generate.ts",
+    "record": "bun checks/record.ts"
   },
   "dependencies": {
     "devtools-protocol": "0.0.1781925"

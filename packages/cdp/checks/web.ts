@@ -12,6 +12,8 @@ export class Web extends Context.Service<Web, {
 
 const html = (title: string, body: string) => `<!doctype html><meta charset="utf-8"><title>${title}</title>${body}`
 const js = (text: string) => HttpServerResponse.text(text, { contentType: "text/javascript" })
+/** Says whether it was set up before this, its first line. */
+const early = (who: string) => `fetch("/early/${who}/" + (globalThis.isEarly === true) + ".json", { method: "POST" })`
 const pages = (elsewhere: string): Record<string, string | HttpServerResponse.HttpServerResponse> => ({
   "/favicon.ico": HttpServerResponse.empty(),
   "/": html("Home", `<h1>Home</h1><script src="/app.js"></script>`),
@@ -28,6 +30,24 @@ const pages = (elsewhere: string): Record<string, string | HttpServerResponse.Ht
     `<script>navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).then(() => document.title = "Done")</script>`
   ),
   "/sw.js": js(`fetch("/service.json"); addEventListener("fetch", () => {})`),
+  "/kinds": html(
+    "Kinds",
+    `<script>${early("tab")}
+    new Worker("/early-worker.js")
+    new SharedWorker("/early-shared.js")
+    navigator.serviceWorker.register("/early-service.js")
+    const popups = [["/early-popup"], ["/early-stranger", "", "noopener"]]
+    addEventListener("click", () => open(...popups.pop()))
+    </script><iframe src="${elsewhere}/early-frame"></iframe>`
+  ),
+  "/early-worker.js": js(`${early("worker")}; new Worker("/early-inner.js")`),
+  "/early-inner.js": js(early("inner worker")),
+  "/early-shared.js": js(early("shared worker")),
+  "/early-service.js": js(early("service worker")),
+  "/early-frame": html("Frame", `<script>${early("frame")}; new Worker("/early-far.js")</script>`),
+  "/early-far.js": js(early("worker of the frame")),
+  "/early-popup": html("Popup", `<script>${early("popup")}</script>`),
+  "/early-stranger": html("Stranger", `<script>${early("popup without an opener")}</script>`),
   "/moved": HttpServerResponse.redirect("/")
 })
 
