@@ -15,6 +15,7 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
@@ -46,8 +47,8 @@ describe("turns", () => {
       }))
       const noted = Act.transform((perform, act) => Effect.andThen(perform, note(Act.format(act))))
       const read = Effect.andThen(Page.title, note("read"))
-      yield* Effect.all([one, two, read], { concurrency: 3 }).pipe(isSlowForOne, noted)
-      assert.deepStrictEqual(log, ["guard reads A", `click "One"`, `click "Two"`, "read"])
+      yield* Effect.all([one, two, Page.press("Tab"), read], { concurrency: 4 }).pipe(isSlowForOne, noted)
+      assert.deepStrictEqual(log, ["guard reads A", `click "One"`, `click "Two"`, "press Tab", "read"])
     }).pipe(Effect.provide(site)))
 
   it.live("wait in every tab while a person acts, but not the person's own acts, nor reads", () =>
@@ -76,6 +77,78 @@ describe("turns", () => {
       yield* Fiber.joinAll([person, other, same])
       assert.deepStrictEqual(Array.take(log, 3), ["person acts", "read A", "person is done"])
       assert.sameMembers(Array.drop(log, 3), ["the program acts", "another tab acts"])
+    }).pipe(Effect.provide(site)))
+})
+
+describe("a pause", () => {
+  const fork = Effect.forkChild({ startImmediately: true })
+  it.effect("may be inside another one", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      yield* Act.pauseUntil(Effect.andThen(one, Act.pauseUntil(two)))
+      yield* one
+      assert.deepStrictEqual(Array.drop(yield* TestBrowser.acts, 1), [`click "One"`, `click "Two"`, `click "One"`])
+    }).pipe(Effect.provide(site)))
+
+  it.live("may be a guard's, in several tabs at once, before the act that it is for", () =>
+    Effect.gen(function*() {
+      const { log, note } = notes()
+      const asking = (tab: string) =>
+        Act.guard((act) =>
+          act._tag === "Click"
+            ? Act.pauseUntil(
+              note(`${tab} asks`).pipe(
+                Effect.andThen(two),
+                Effect.andThen(Effect.sleep("20 millis")),
+                Effect.andThen(note(`${tab} knows`))
+              )
+            )
+            : Effect.void
+        )
+      const inTab = (tab: string) =>
+        Page.goto("https://a.example").pipe(
+          Effect.andThen(Effect.all([one, Page.press("Tab")], { concurrency: 2 })),
+          Effect.andThen(Page.title),
+          asking(tab),
+          Effect.provide(Page.layer)
+        )
+      yield* Effect.all([inTab("first"), inTab("second")], { concurrency: 2 })
+      assert.sameMembers(log, ["first asks", "first knows", "second asks", "second knows"])
+      // One is done with its person before the other one asks.
+      assert.sameMembers(Array.map(Array.take(log, 2), (line) => String.split(line, " ")[1]), ["asks", "knows"])
+      const acts = Array.filter(yield* TestBrowser.acts, (act) => !String.startsWith("go to")(act))
+      assert.deepStrictEqual(Array.take(acts, 1), [`click "Two"`])
+      assert.sameMembers(acts, Array.flatten(Array.replicate([`click "Two"`, `click "One"`, "press Tab"], 2)))
+    }).pipe(Effect.provide(site)))
+
+  it.live("comes before the acts that wait for their turn, and can be given up while it waits itself", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      const { log, note } = notes()
+      const noted = Act.transform((perform, act) => Effect.andThen(perform, note(Act.format(act))))
+      const begun = yield* Deferred.make<void>()
+      const go = yield* Deferred.make<void>()
+      const slow = Act.guard(() => Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(go)))
+      const first = yield* fork(one.pipe(slow, noted))
+      const second = yield* fork(two.pipe(noted))
+      yield* Deferred.await(begun)
+      const given = yield* Effect.timeoutOption(Act.pauseUntil(note("never")), "20 millis")
+      assert.isTrue(Option.isNone(given))
+      const pause = yield* fork(Act.pauseUntil(note("pause")))
+      yield* Deferred.succeed(go, undefined)
+      yield* Fiber.joinAll([first, second, pause])
+      assert.deepStrictEqual(log, [`click "One"`, "pause", `click "Two"`])
+    }).pipe(Effect.provide(site)))
+
+  it.live("that a guard gives up leaves the act to it", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://a.example")
+      const impatient = Act.guard(() =>
+        Effect.andThen(Effect.timeoutOption(Act.pauseUntil(Effect.never), "20 millis"), two)
+      )
+      yield* one.pipe(impatient)
+      yield* one
+      assert.deepStrictEqual(Array.drop(yield* TestBrowser.acts, 1), [`click "Two"`, `click "One"`, `click "One"`])
     }).pipe(Effect.provide(site)))
 })
 

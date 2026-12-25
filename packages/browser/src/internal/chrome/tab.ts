@@ -6,7 +6,6 @@ import type { Protocol } from "devtools-protocol"
 import * as DateTime from "effect/DateTime"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
 import * as PubSub from "effect/PubSub"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
@@ -16,12 +15,11 @@ import type { Target } from "../page/actTypes.ts"
 import * as Changes from "../page/changes.ts"
 import { couldnt } from "../page/couldnt.ts"
 import { isLocator, isPoint, one } from "../page/find.ts"
-import type { Outline, Point } from "../page/outlineTypes.ts"
 import { type Dialog, type Events as Told, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import * as Performing from "../page/performing.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
-import { type Gate, makeTurns } from "../page/turns.ts"
+import type { Gate } from "../page/turns.ts"
 import * as Document from "./document.ts"
 import * as Events from "./events.ts"
 import * as Input from "./input.ts"
@@ -61,23 +59,24 @@ export const make: (
     const document = yield* Document.follow(targetId, last)
     const { addInitScript, running, send, start } = yield* Waiting.make(targetId)
     const pictures = yield* Pictures.make(document, running)
-    const turns = makeTurns(gate)
+    const turns = gate.page()
     let lastAct: Changes.Done | undefined
 
-    /** An element of the page, or all of the page where there is none such. */
-    const elementOf = (ref: string | undefined, { root, url }: Outline, point?: Point) => {
-      const path = ref === undefined ? Option.none() : Tree.pathTo(root, Tree.refOf(ref))
-      return Tree.elementAt(Option.getOrElse(path, (): Tree.Path => [root]), url, { point })
-    }
-    const aim = Effect.fnUntraced(function*(target: Target | "cursor") {
+    const aim = Effect.fnUntraced(function*(target: Target | "cursor" | "enter") {
       // What the page names now is in every later outline, unless it has gone.
-      if (target === "cursor") return elementOf(yield* document.focused, yield* document.read)
-      if (isPoint(target)) return elementOf(yield* document.at(target), yield* document.read, target)
+      if (target === "cursor" || target === "enter") {
+        const ref = yield* document.focused
+        return Tree.meant(yield* document.read, ref, { isEnter: target === "enter" })
+      }
+      if (isPoint(target)) {
+        const ref = yield* document.at(target)
+        return Tree.meant(yield* document.read, ref, { point: target })
+      }
       // An element has to be there now. Only a locator can wait for one that is still to come.
       const outlines = isLocator(target) ? document.seen : Stream.fromEffect(document.read)
       const patience = Duration.toMillis(yield* Patience)
       const [outline, { ref }] = yield* one({ outlines, settled: document.settled }, target, patience)
-      return elementOf(ref, outline)
+      return Tree.meant(outline, ref, { ref })
     })
 
     const reading = <A, E extends Reason>(tried: string, effect: Effect.Effect<A, E>) =>

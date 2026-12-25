@@ -66,6 +66,10 @@ ours. Every public function that does something is a span.
   of a new document. For a part beyond the window it tells the page for a moment that its window is one pixel wide. A picture
   under way while a page goes elsewhere is never answered, so it is asked for again in the new document: 7 pairs of 20 were lost
   before that, and none of 260 now.
+- **A Chrome started here leaves nothing behind, unless asked to.** Its temporary files go into the folder of its profile, which
+  is removed in the end; an installed Chrome left up to 400 KB elsewhere each time. A profile to keep is closed the way a person
+  closes a browser. A signal ends Chrome before it has written down what pages stored: in 4 tries an installed Chrome lost the
+  cookies twice and `localStorage` each time, a headless shell the cookies each time.
 - **A change follows an act** if it comes within three seconds, unless that part of the page goes on by itself: its words
   changed twice in the last ten seconds without an act, as a clock's do, or lines came and went, as in a chat.
 - **A page is settled** when it has loaded and nothing new has shown for half a second: 5 seconds at most, and one and a half
@@ -74,9 +78,12 @@ ours. Every public function that does something is a span.
 - **A secret shows nowhere in words:** not in outlines, acts, errors, logs or a test's list of acts. That holds for a `Redacted`,
   for what is written in a field for a password, a card or a code, and for the tokens in an address. A program still has every
   address whole; `Address` leaves the secrets out when it is encoded.
-- **What a guard let pass is what is done.** If it took its time, the act is planned again, and fails if its page, name, place
-  or link has changed. A number in a row may move, as prices do. That guards against accidents, not against a page that means
-  harm, which can do anything when it is clicked.
+- **What a guard let pass is what is done.** Right before the press, with the pointer there already, the page is read once more,
+  and the act fails if its page, name, place or link has changed. A number in a row may move, as prices do, and a row may show
+  buttons of its own under the pointer. That guards against accidents, not against a page that means harm, which can do anything
+  when it is clicked.
+- **A guard hears of the control, whatever was named.** A click at a point, or on the words in a button, is judged as one on the
+  button or link around it, or on the field of a label, with the address where that leads or sends its form.
 - **A walk stops rather than guesses.** An act is done again only to an element of the same role, name and surroundings, on the
   same site, and a secret goes only into a field for one. A number in a row counts as well, since it may be all that tells that
   row from the others. A caller who knows better says so with `Walk.Likeness`, or lets a model go on from there.

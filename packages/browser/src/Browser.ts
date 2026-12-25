@@ -129,13 +129,15 @@ export const keep: <I, E, R>(
   "effect-browser/Browser/keep"
 )(function*<I, E, R>(browser: Layer.Layer<Browser | I, E, R>) {
   const scope = yield* Effect.scope
+  let newest: Browser["Service"] | undefined
   const kept: LayerRef.LayerRef<Browser | I, E> = yield* LayerRef.make(
     // A browser of its own, even inside a program that has one by the same layer. That one may be lost for good.
-    Layer.tap(Layer.fresh(browser), (services) =>
-      Context.get(services, Browser).lost.pipe(
-        Effect.andThen(Effect.suspend(() => kept.invalidate)),
-        Effect.forkIn(scope)
-      )),
+    Layer.tap(Layer.fresh(browser), (services) => {
+      const own = newest = Context.get(services, Browser)
+      // The loss of one that a newer one has replaced doesn't matter, nor does the end of one that is let go of.
+      const another = Effect.suspend(() => own === newest ? kept.invalidate : Effect.void)
+      return own.lost.pipe(Effect.andThen(Effect.forkIn(another, scope)), Effect.forkScoped)
+    }),
     { idleTimeToLive: Duration.infinity }
   )
   return kept

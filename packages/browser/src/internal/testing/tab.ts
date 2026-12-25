@@ -36,7 +36,7 @@ import { call } from "../page/source.ts"
 import { quoted, titled } from "../page/text.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
-import { type Gate, makeTurns, owning } from "../page/turns.ts"
+import { type Gate, owning } from "../page/turns.ts"
 
 /** What the tabs of one test browser share. */
 export interface Shared {
@@ -84,7 +84,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
     const shown = yield* SubscriptionRef.make<Outline>(nothing)
     const scripts: Array<string> = []
     const visited: Array<string> = []
-    const turns = makeTurns(gate)
+    const turns = gate.page()
     const open = (url: string, html: string) => {
       const window = new shared.Window({ url })
       window.document.write(`${html}<style>[hidden]{display:none}</style>`)
@@ -129,7 +129,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
       yield* tell((on) => PageEvent.cases.Loaded.make(on))
     })
     const visit = (url: string) => Effect.andThen(load(url), Effect.sync(() => visited.push(url)))
-    const back = Effect.fnUntraced(function*(reached: Effect.Effect<void>) {
+    const back = Effect.fnUntraced(function*(reached: Effect.Effect<void, Reason>) {
       const before = Array.get(visited, visited.length - 2)
       if (Option.isNone(before)) return yield* new NotLoaded({ url: "the page before this one", why: "there is none" })
       yield* reached
@@ -149,17 +149,15 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
 
     // Acting
 
-    const aim = Effect.fnUntraced(function*(target: Target | "cursor"): Effect.fn.Return<Element, Reason> {
+    const aim = Effect.fnUntraced(function*(target: Target | "cursor" | "enter"): Effect.fn.Return<Element, Reason> {
       const outline = yield* SubscriptionRef.get(shown)
-      const pathOf = (ref: string | undefined): Tree.Path => {
-        const path = ref === undefined ? Option.none() : Tree.pathTo(outline.root, Tree.refOf(ref))
-        return Option.getOrElse(path, (): Tree.Path => [outline.root])
+      if (target === "cursor" || target === "enter") {
+        return Tree.meant(outline, ask("focused", last.ref), { isEnter: target === "enter" })
       }
-      if (target === "cursor") return Tree.elementAt(pathOf(ask("focused", last.ref)), outline.url)
-      if (isPoint(target)) return Tree.elementAt([outline.root], outline.url, { point: target })
+      if (isPoint(target)) return Tree.meant(outline, undefined, { point: target })
       // Nothing here changes by itself, so what isn't there now never will be.
       const [, { ref }] = yield* one({ outlines: Stream.make(outline), settled: Effect.void }, target, 0)
-      return Tree.elementAt(pathOf(ref), outline.url)
+      return Tree.meant(outline, ref, { ref })
     })
     const canTake = ({ name, ref, role }: Element, can: Ability): Effect.Effect<void, Reason> => {
       const because = ask("unfit", ref, can)

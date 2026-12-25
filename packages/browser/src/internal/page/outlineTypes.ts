@@ -31,8 +31,17 @@ export interface Node extends Locators.Node {
   readonly name: string
   /** Of its attributes, those that tell elements apart: `id`, `data-testid`, `type`, `href`, `placeholder`, `aria-*` and such. */
   readonly attrs: Readonly<Record<string, string | undefined>>
-  /** What a field holds, and whether a box is ticked. Of a field for a secret, only that it holds something: `••••`. */
-  readonly props: { readonly value?: string; readonly checked?: boolean; readonly isSecret?: boolean }
+  readonly props: {
+    /** What a field holds. Of a field for a secret, only that it holds something: `••••`. */
+    readonly value?: string
+    /** Whether a box or a switch is on, and nothing of what is neither. */
+    readonly checked?: boolean
+    readonly isSecret?: boolean
+    /** Where a press on it leads: a link's address, or where a button sends its form. */
+    readonly leadsTo?: string
+    /** Where Enter in a field sends its form. */
+    readonly enterLeadsTo?: string
+  }
   readonly box: Box
   readonly inView: boolean
   readonly children: ReadonlyArray<Node | Text>
@@ -57,9 +66,9 @@ export class Element
     ref: Ref,
     role: Schema.String,
     name: Schema.String,
-    /** What it sits in, such as `row "Bitcoin", column "Price"` or `dialog "Cookies"`. */
+    /** What it sits in, such as `row "Bitcoin"` or `dialog "Cookies" in region "Shop"`. */
     within: Schema.String,
-    /** Where it leads, for a link, or where its form is sent. */
+    /** Where a link leads, or where a form is sent: by a press on a button, or by Enter in a field. */
     leadsTo: Schema.optional(Address),
     /** Whether it is a field for a password, a card or a code. What is written there is a `Redacted`, whoever writes it. */
     isSecret: Schema.optional(Schema.Boolean),

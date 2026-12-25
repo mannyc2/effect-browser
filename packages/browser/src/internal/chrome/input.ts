@@ -36,7 +36,7 @@ export const make = (
 
   const hold = (keys: ReadonlyArray<string>, held: ReadonlyArray<string>) =>
     Keys.hold((event) => session.input(Input.dispatchKeyEvent(event)), keys, held)
-  const chord = Effect.fnUntraced(function*(keys: string, reached: Effect.Effect<void>) {
+  const chord = Effect.fnUntraced(function*(keys: string, reached: Effect.Effect<void, Reason>) {
     const all = yield* Keys.chord(keys)
     yield* reached
     yield* hold(all, yield* Held)(Effect.void)
@@ -60,7 +60,7 @@ export const make = (
   const open = (text: string | Redacted.Redacted) => Redacted.isRedacted(text) ? Redacted.value(text) : text
   /** Where no field has the cursor, the page may still listen for the keys, as a game does. */
   const type = Effect.fnUntraced(
-    function*(element: Element, text: string | Redacted.Redacted, reached: Effect.Effect<void>) {
+    function*(element: Element, text: string | Redacted.Redacted, reached: Effect.Effect<void, Reason>) {
       const unfit = yield* document.ask("unfit", element.ref, "fill")
       const isField = unfit === undefined
       const presses = !isField && /[ \n]/.test(open(text))
@@ -76,7 +76,7 @@ export const make = (
     }
   )
   const fill = Effect.fnUntraced(
-    function*(field: Mouse.Aimed, written: string | Redacted.Redacted, reached: Effect.Effect<void>) {
+    function*(field: Mouse.Aimed, written: string | Redacted.Redacted, reached: Effect.Effect<void, Reason>) {
       const isSecret = Redacted.isRedacted(written)
       const text = open(written)
       const { ref } = field.element
@@ -93,14 +93,14 @@ export const make = (
 
   // The rest
 
-  const goto = Effect.fnUntraced(function*(url: string, reached: Effect.Effect<void>) {
+  const goto = Effect.fnUntraced(function*(url: string, reached: Effect.Effect<void, Reason>) {
     const { errorText = "" } = yield* session.send(Page.navigate({ url })).pipe(
       Effect.catchTag("CommandFailed", ({ message }) => Effect.succeed({ errorText: message }))
     )
     if (errorText !== "") return yield* new NotLoaded({ url: withoutSecrets(url), why: errorText })
     yield* reached
   })
-  const back = Effect.fnUntraced(function*(reached: Effect.Effect<void>) {
+  const back = Effect.fnUntraced(function*(reached: Effect.Effect<void, Reason>) {
     const { currentIndex, entries } = yield* session.send(Page.getNavigationHistory())
     const before = entries[currentIndex - 1]
     if (before === undefined) return yield* new NotLoaded({ url: "the page before this one", why: "there is none" })
@@ -108,7 +108,7 @@ export const make = (
     yield* document.begun(session.send(Page.navigateToHistoryEntry({ entryId: before.id })))
   })
   const select = Effect.fnUntraced(
-    function*(field: Mouse.Aimed, options: ReadonlyArray<string>, reached: Effect.Effect<void>) {
+    function*(field: Mouse.Aimed, options: ReadonlyArray<string>, reached: Effect.Effect<void, Reason>) {
       yield* place(field, "select")
       yield* reached
       const labels = yield* document.ask("choose", field.element.ref, options)

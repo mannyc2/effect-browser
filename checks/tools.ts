@@ -118,6 +118,65 @@ const checks: Record<string, Check> = {
       `<button style="position:absolute;left:790px;top:440px;width:20px;height:20px;border:0;background:blue" onclick="document.body.append('Hit')"></button>`
     )
   })),
+  "boxes, and tabs that keep their numbers": Effect.gen(function*() {
+    yield* Page.goto(start)
+    const click = (name: string) => ({
+      tool: "click",
+      params: (last: string) => ({ on: ref(last, new RegExp(`"${name}"`)) })
+    })
+    const go = (tab: string) => ({ tool: "switch_tab", params: () => ({ tab }) })
+    const list = { tool: "tabs", params: () => ({}) }
+    const said = answers(
+      yield* played([
+        go("1"),
+        click("Delete all"),
+        { tool: "look", params: () => ({}) },
+        click("Two"),
+        click("Three"),
+        go("2"),
+        click("Close"),
+        list,
+        go("2"),
+        go("3")
+      ]).pipe(Effect.provide(BrowserTools.layer))
+    )
+    const first = (answer = "") => answer.replace(/\[e\d+ /g, "[").split("\n")
+    return is([first(said[1]), first(said[6])[0], first(said[7]), said[8], first(said[9])[0]], [
+      [`A box asked "Really?", and the answer was Cancel.`, `A box said "Nothing done".`, "+ kept"],
+      "This closed the tab. You are in tab 1 now.",
+      ["1. One (https://start.example/), where you are", "3. Three (https://start.example/three)"],
+      "There is no tab 2.",
+      "Three (https://start.example/three)"
+    ])
+  }).pipe(pages({
+    "start.example/": html(
+      "One",
+      `<button onclick="if (!confirm('Really?')) { alert('Nothing done'); out.textContent = 'kept' }">Delete all</button><p id="out"></p>
+      <a href="/two" target="_blank">Two</a>`
+    ),
+    "start.example/two": html(
+      "Two",
+      `<a href="/three" target="_blank">Three</a> <button onclick="window.close()">Close</button>`
+    ),
+    "start.example/three": html("Three", "")
+  })),
+  "a click that makes the page hang": Effect.gen(function*() {
+    yield* Page.goto(start)
+    const [took, lines] = yield* Effect.timed(
+      played([
+        { tool: "look", params: () => ({}) },
+        { tool: "click", params: (last) => ({ on: ref(last, /Count/) }) },
+        { tool: "look", params: () => ({}) }
+      ]).pipe(Effect.provide(BrowserTools.layer))
+    )
+    const [, click, look] = answers(lines)
+    const seconds = Number.parseInt(String(took)) / 1e9
+    return is([click, look, seconds < 40], [
+      "This was done, but the page doesn't answer since. It may be busy: wait for it, or go elsewhere.",
+      "The page doesn't answer. It may be busy: wait for it, or go elsewhere.",
+      true
+    ])
+  }).pipe(pages({ "start.example/": html("Busy", `<button onclick="for (;;);">Count</button>`) })),
   "a model in a tab of its own": Effect.gen(function*() {
     yield* Page.goto(start)
     const inner = played([{ tool: "goto", params: () => ({ url: "https://start.example/two" }) }, {

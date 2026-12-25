@@ -17,7 +17,7 @@ import { couldnt } from "./internal/page/couldnt.ts"
 import type { Element } from "./internal/page/outlineTypes.ts"
 import { Page } from "./internal/page/pageTypes.ts"
 import { quoted } from "./internal/page/text.ts"
-import { type Hook, Hooks, owning } from "./internal/page/turns.ts"
+import { type Hook, Hooks } from "./internal/page/turns.ts"
 import { PageError, Refused } from "./PageError.ts"
 
 export { Act, Text } from "./internal/page/actTypes.ts"
@@ -93,12 +93,12 @@ export const guard: {
 
 /**
  * Runs `effect` while every other act of the program waits, in the whole browser, until it ends. The act under way
- * finishes first, and reading goes on.
+ * finishes first, and reading goes on. A guard can do this before it decides.
  */
 export const pauseUntil: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R | Page> =
   /*#__PURE__*/ Effect.fn("effect-browser/Act/pauseUntil")(function*<A, E, R>(effect: Effect.Effect<A, E, R>) {
-    const page = yield* Page
-    return yield* Effect.scoped(Effect.andThen(page.hold, owning(page.hold)(effect)))
+    const { hold } = yield* Page
+    return yield* hold(effect)
   })
 
 const said = (text: string | Redacted.Redacted) => Redacted.isRedacted(text) ? "<redacted>" : quoted(text)
