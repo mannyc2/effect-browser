@@ -73,11 +73,14 @@ it.effect("tells whoever follows the end of a session before a command on it fai
     const tab = yield* Cdp.attach("tab")
     const said: Array<string> = []
     const command = Effect.flip(Effect.provideService(evaluate, Cdp.Session, tab))
-    const asked = yield* Effect.forkChild(Effect.andThen(command, Effect.sync(() => said.push("command"))))
-    const list = yield* Effect.forkChild(Effect.andThen(Effect.flip(tab.ended), Effect.sync(() => said.push("end"))))
+    const waiting = [
+      Effect.andThen(command, Effect.sync(() => said.push("command"))),
+      Effect.andThen(Effect.flip(tab.ended), Effect.sync(() => said.push("end")))
+    ]
+    const both = yield* Effect.forEach(waiting, Effect.forkChild({ startImmediately: true }), { concurrency: 1 })
     yield* heard
     yield* ends.closed
-    yield* Fiber.joinAll([asked, list])
+    yield* Fiber.joinAll(both)
     assert.deepStrictEqual(said, ["end", "command"])
   }).pipe(Effect.scoped, chrome))
 it.effect("ends only the session that ended", () =>
