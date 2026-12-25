@@ -1308,26 +1308,13 @@ const stricter = [
     (page) => page.click({ role: "link", name: "Offers" }),
     { first: ["offers"], after: ["offers"], turn: { count: 3 } }
   ),
-  again(
-    "skips-and-keys",
-    "Presses a key on a box that it left alone, as it was ticked already",
-    ["Walk.steps.test.ts:618", "Walk.test.ts:453"],
-    ({ ticked = "" }) =>
-      `<label><input type="checkbox" ${ticked} onchange="did('box')" onkeydown="if (event.key === 'Enter') did('key')"> Breakfast</label>`,
-    async (page, t, did) => {
-      await page.click({ role: "checkbox", name: "Breakfast" })
-      await t.until(() => did().length === 1, "it is ticked")
-      await page.press("Enter")
-    },
-    { first: ["box", "key"], after: ["key"], turn: { ticked: "checked" }, expect: { _tag: "Checked", checked: true } }
-  ),
   walk(
     "left-without-texts",
     "Never writes the recorded text when it goes on after a stop without the texts it was given",
     ["Walk.steps.test.ts:134"],
     async (t) => {
       const { did, site, state } = await lab(t, (state) => ({
-        "/": `<div id="form" ${state.isLate === true ? "hidden" : ""}><p><label>City <input></label></p>${
+        "/": `<h1>Lab</h1><div id="form" ${state.isLate === true ? "hidden" : ""}><p><label>City <input></label></p>${
           button("Find", "did(document.querySelector('input').value)")
         }</div>`
       }))

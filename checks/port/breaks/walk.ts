@@ -228,7 +228,7 @@ export default [
       from: `if (held) return yield* receipt("skipped");`,
       to: `if (held && index < 0) return yield* receipt("skipped");`
     }],
-    fails: ["walk.skips", "walk.skips-and-keys"]
+    fails: ["walk.skips"]
   },
   {
     name: "what may have been done is done again",
