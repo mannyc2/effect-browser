@@ -4,8 +4,8 @@ import type { Facts } from "./facts.ts"
 import type { Parts } from "./parts.ts"
 
 export const mirror = (
-  { boxOf, drawnBy, is, isElement, isFrame, isSecret, isText, labelOf, refOf, styleOf }: Parts,
-  { attrsOf, isClosed, isControl, isEditor, propsOf }: Facts,
+  { boxOf, drawnBy, is, isDotted, isElement, isFrame, isSecret, isText, labelOf, refOf, styleOf }: Parts,
+  { attrsOf, begin, isClosed, isControl, isEditor, propsOf }: Facts,
   watch: (root: Node) => void
 ) => {
   type Child = Mirrored["children"][number]
@@ -38,6 +38,7 @@ export const mirror = (
     const style = parentElement ? styleOf(parentElement) : undefined
     const text = style?.whiteSpace.startsWith("pre") ? data : data.replace(/\s+/g, " ")
     if (text === "") return []
+    if (parentElement && isDotted(parentElement)) return [{ text: text.replace(/\S+/g, "••••") }]
     if (style?.textTransform === "uppercase") return [{ text: text.toUpperCase() }]
     if (style?.textTransform === "lowercase") return [{ text: text.toLowerCase() }]
     const isCapital = style?.textTransform === "capitalize"
@@ -55,6 +56,11 @@ export const mirror = (
   interface Around {
     readonly isClear: boolean
     readonly isOff: boolean
+  }
+  /** What fades in once it is scrolled to is there to be read before, as all else that is out of view. */
+  const isAhead = (e: Element): boolean => {
+    const { height, y } = boxOf(e)
+    return y >= innerHeight || y + height < 0 && y + scrollY >= 0
   }
   const self = (e: Element, isOff: boolean, children: ReadonlyArray<Child>): Mirrored => {
     const box = boxOf(drawnBy(e))
@@ -75,7 +81,7 @@ export const mirror = (
     const isDrawn = drawnBy(node) !== node
     if (style.display === "none" && !isDrawn) return []
     // Nobody sees what is transparent. But a control there takes a press, as one that shows only under the pointer.
-    const isClear = !isControl(node) && (around.isClear || style.opacity === "0")
+    const isClear = !isControl(node) && (around.isClear || style.opacity === "0" && !isAhead(node))
     const isOff = around.isOff || node.hasAttribute("inert") || node.getAttribute("aria-disabled") === "true"
     // Of a closed list only the choice shows. The options are there by name, to be chosen.
     if (is(node, "option") && isClosed(node.closest("select"))) return [self(node, isOff, [])]
@@ -89,6 +95,7 @@ export const mirror = (
 
   /** The document's body. */
   return (): Mirrored | undefined => {
+    begin()
     const all = document.body ? visit(document.body, { isClear: false, isOff: false }) : []
     return all.find((child): child is Mirrored => child.tag !== undefined)
   }

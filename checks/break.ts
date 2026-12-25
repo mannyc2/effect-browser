@@ -146,6 +146,12 @@ const inBrowser: ReadonlyArray<Break> = [
     ".exec(source)?.[1] ??",
     ".exec(\"\")?.[1] ??"
   ],
+  [
+    "a closed list shows every choice in a test",
+    "internal/document/facts.ts",
+    "!(e.multiple || e.size > 1)",
+    "!e.multiple && e.size <= 1"
+  ],
   // Forms, links and keys in a test's browser
   [
     "a form goes without the button's own words",
@@ -154,7 +160,12 @@ const inBrowser: ReadonlyArray<Break> = [
     "isButton ? true :"
   ],
   ["a button's own address is ignored", "internal/document/facts.ts", "by?.getAttribute(`form${what}`) ?? ", ""],
-  ["Enter sends a form of two texts", "internal/document/facts.ts", ".length === 1 ? { form }", ".length > 0 ? { form }"],
+  [
+    "Enter sends a form of two texts",
+    "internal/document/facts.ts",
+    ".length === 1 ? { form }",
+    ".length > 0 ? { form }"
+  ],
   [
     "Enter passes by a button that is off",
     "internal/document/facts.ts",

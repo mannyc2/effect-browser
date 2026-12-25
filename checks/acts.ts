@@ -791,7 +791,7 @@ const checks: Record<string, Check> = {
     const said = Outline.format(outline).replace(/^.*\n/, "").replace(/\be\d+ /g, "")
     yield* Page.select(Locator.label("Size"), "Small")
     const size = yield* evaluate(() => document.querySelector("select")!.value)
-    return is([said.split("\n"), /twelve|folded|later/.test(Outline.text(outline)), size], [
+    return is([said.split("\n"), /twelve|folded|later|Small/.test(Outline.text(outline)), size], [
       [
         `[button "Hover"]`,
         `[button "More"]`,

@@ -78,7 +78,7 @@ export const keyboard = (
   /** The ends of what is selected, or the places a letter before and after the cursor. */
   const around = ({ from, text, to }: Cursor): readonly [before: number, after: number] => {
     if (from !== to) return [from, to]
-    const [before = ""] = [...text.slice(0, from)].slice(-1)
+    const [before = ""] = /.$/su.exec(text.slice(0, from)) ?? []
     const [after = ""] = text.slice(to)
     return [from - before.length, to + after.length]
   }

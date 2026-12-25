@@ -180,12 +180,12 @@ describe("a guard", () => {
         <button formaction="https://other.example/later"><b>Later</b></button><button type="reset">Clear</button>
         <button formmethod="dialog">Close</button><div role="button">Help</div><button type="button">Add</button>
         <label><i>Agree</i> <input type="checkbox"></label><label for="news"><i>News</i></label><input type="checkbox" id="news" checked></form>
-      <form id="search" action="/find"><input aria-label="Search"></form><button form="search">Find</button>
-      <form method="dialog"><input aria-label="Note"><button>Done</button></form><input aria-label="Alone">
-      <form><input aria-label="One"><input aria-label="Two"></form><a href="?page=2"><i>Next</i></a>
       <form action="/day"><input aria-label="Dated"><input type="date"></form>
       <form action="/go"><input aria-label="Barred"><input type="checkbox" aria-label="Ticked">
-        <button disabled>Not yet</button><button>Go on</button></form>`
+        <button disabled>Not yet</button><button>Go on</button></form>
+      <form id="search" action="/find"><input aria-label="Search"></form><button form="search">Find</button>
+      <form method="dialog"><input aria-label="Note"><button>Done</button></form><input aria-label="Alone">
+      <form><input aria-label="One"><input aria-label="Two"></form><a href="?page=2"><i>Next</i></a>`
   })
   it.effect("hears of the control that the words are in, or of the field that they label", () =>
     Effect.gen(function*() {

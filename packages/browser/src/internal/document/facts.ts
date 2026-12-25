@@ -29,40 +29,56 @@ export const facts = (
   const isControl = (e: Element) =>
     (e.hasAttribute("role") || /^(button|summary|a|select|input|textarea)$/.test(e.localName)) &&
     (e.matches(pressed) || is(e, "textarea"))
-  const isClosed = (e: Element | null): e is HTMLSelectElement => is(e, "select") && !e.multiple && e.size <= 1
+  // A made-up page says nothing of a list's size.
+  const isClosed = (e: Element | null): e is HTMLSelectElement => is(e, "select") && !(e.multiple || e.size > 1)
   const isEditor = (e: Element) => isEditable(e) && !isEditable(e.parentElement)
   /** The role of what ARIA has none for, though a person sees a field, or something to press. */
   const roleOf = (e: Element): string | undefined => {
     if (isInput(e, /^(password|date|time|datetime-local|month|week|color)$/) || isEditor(e)) return "textbox"
-    if (is(e, "select") && (e.multiple || e.size > 1)) return "listbox"
+    if (is(e, "select") && !isClosed(e)) return "listbox"
     return isInput(e, /^file$/) || is(e, "summary") ? "button" : undefined
   }
   const isHidden = (e: Element): boolean => {
+    if (styleOf(e).visibility === "hidden") return true
     for (let node: Node | null = e; node; node = parentOf(node)) {
-      if (isElement(node) && styleOf(node).display === "none") return true
+      if (isElement(node) && (styleOf(node).display === "none" || styleOf(node).opacity === "0")) return true
     }
     return false
   }
-  /** What names an element where that doesn't show itself, so that nothing else here has it. */
+  // What is found out once for each reading, as Chrome would go through all of the page again for each of its fields.
+  const labels = new Map<Node, Map<string, Array<Element>>>()
+  const byText = new Map<HTMLFormElement, string | undefined>()
+  const byEnter = new Map<HTMLFormElement, string | undefined>()
+  const labelsOf = (e: Element, root: Document | ShadowRoot): ReadonlyArray<Element> => {
+    // A label around it shows as it does.
+    if (!is(e, "input", "select", "textarea") || e.id === "" || e.closest("label")) return []
+    const all = labels.get(root) ??
+      Map.groupBy(root.querySelectorAll("label[for]"), (label) => label.getAttribute("for") ?? "")
+    labels.set(root, all)
+    return all.get(e.id) ?? []
+  }
+  /** What names an element where some of that doesn't show itself, so that nothing else here has it whole. */
   const unseenName = (e: Element): string | undefined => {
+    if (e.hasAttribute("aria-label")) return undefined
     const root = e.getRootNode()
+    if (!isRoot(root)) return undefined
     const ids = e.getAttribute("aria-labelledby")?.split(/\s+/) ?? []
-    const naming = ids.flatMap((id) => isRoot(root) && id !== "" ? root.getElementById(id) ?? [] : [])
-    const labels = naming.length === 0 && is(e, "input", "select", "textarea") ? [...e.labels ?? []] : naming
-    if (labels.length === 0 || e.hasAttribute("aria-label") || !labels.every(isHidden)) return undefined
-    return labels.map(({ textContent }) => textContent).join(" ")
+    const named = ids.flatMap((id) => id === "" ? [] : root.getElementById(id) ?? [])
+    const naming = named.length > 0 ? named : labelsOf(e, root)
+    if (naming.length === 0 || !naming.some(isHidden)) return undefined
+    return naming.map(({ textContent }) => textContent).join(" ")
   }
   /** Its attributes that tell it apart. It may be in something that is turned off. */
   const attrsOf = (e: Element, isOff: boolean): Record<string, string> => {
-    const own = [...e.attributes].filter(({ name }) => kept.test(name)).map(({ name, value }) => [name, value])
     const role = e.getAttribute("role") ?? roleOf(e)
-    const name = is(e, "option") ? labelOf(e) : unseenName(e)
+    const called = is(e, "option") ? labelOf(e) : unseenName(e)
+    const own = [...e.attributes].filter(({ name }) => kept.test(name) && !(called && name === "aria-labelledby"))
     const { parentElement: around } = e
     return {
       ...(is(e, "summary") && is(around, "details") && { "aria-expanded": `${around.open}` }),
-      ...Object.fromEntries(own),
+      ...Object.fromEntries(own.map(({ name, value }) => [name, value])),
       ...(role && { role }),
-      ...(name && { "aria-label": name }),
+      ...(called && { "aria-label": called }),
       ...(isControl(e) && (isOff || e.matches(":disabled")) && { disabled: "" })
     }
   }
@@ -105,17 +121,37 @@ export const facts = (
   /** Where a form is sent. One of a dialog only closes that. */
   const addressFor = (sending: Sending): string | undefined => {
     if (/^dialog$/i.test(told(sending, "method"))) return undefined
-    return addressOf(sending.form, told(sending, "action") || sending.form.ownerDocument.URL)
+    // The page's own place on it changes as it is read, and says nothing of where this leads.
+    const here = sending.form.ownerDocument.URL.replace(/#.*$/s, "")
+    return addressOf(sending.form, told(sending, "action") || here)
+  }
+  const sentTo = (e: Sender): string | undefined => {
+    const sending = sendingOf(e)
+    return sending && addressFor(sending)
+  }
+  /** Enter does the same in each text of a form, and the same in all else that it has. */
+  const enterIn = (field: HTMLInputElement, { form } = field): string | undefined => {
+    const known = isWritten(field) ? byText : byEnter
+    if (form && !known.has(form)) known.set(form, sentTo(field))
+    return form ? known.get(form) : undefined
   }
   const leadOf = (e: Element): Mirrored["props"] => {
     if (is(e, "a", "area") && e.hasAttribute("href")) return { leadsTo: addressOf(e, e.getAttribute("href") ?? "") }
-    const sending = isSender(e) || isInput(e, /^(?!button|reset|file|hidden)/) ? sendingOf(e) : undefined
-    const to = sending && addressFor(sending)
-    if (to === undefined) return {}
-    return isSender(e) ? { leadsTo: to } : { enterLeadsTo: to }
+    if (isSender(e)) {
+      const to = sentTo(e)
+      return to === undefined ? {} : { leadsTo: to }
+    }
+    const to = isInput(e, /^(?!button|reset|file|hidden)/) ? enterIn(e) : undefined
+    return to === undefined ? {} : { enterLeadsTo: to }
   }
 
   return {
+    /** The page may have changed since the last reading. */
+    begin: () => {
+      labels.clear()
+      byText.clear()
+      byEnter.clear()
+    },
     isEditor,
     isControl,
     isClosed,

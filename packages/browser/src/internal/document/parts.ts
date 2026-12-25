@@ -61,12 +61,11 @@ export const parts = () => {
 
   const secrets = new WeakSet<Element>()
   const forSecrets = /(^|\s)(current-password|new-password|one-time-code|cc-(number|csc|exp(-month|-year)?))(\s|$)/i
+  /** Whether a style shows dots for its text. */
+  const isDotted = (e: Element) => !/^(none)?$/.test(styleOf(e).getPropertyValue("-webkit-text-security"))
   /** Whether it is a field for a password, a card or a code. Once it is it stays one, though a page may show what it holds. */
   const isSecret = (e: Element): boolean => {
-    const dots = styleOf(e).getPropertyValue("-webkit-text-security")
-    if (
-      isInput(e, /^password$/) || forSecrets.test(e.getAttribute("autocomplete") ?? "") || !/^(none)?$/.test(dots)
-    ) secrets.add(e)
+    if (isInput(e, /^password$/) || forSecrets.test(e.getAttribute("autocomplete") ?? "") || isDotted(e)) secrets.add(e)
     return secrets.has(e)
   }
 
@@ -91,6 +90,7 @@ export const parts = () => {
       const [dx, dy, by] = inner?.documentElement ? offset(inner.documentElement) : [0, 0, 1]
       return [inner, (x - dx) / by, (y - dy) / by]
     },
+    isDotted,
     isSecret,
     /** The fields that held a secret once. */
     secrets,

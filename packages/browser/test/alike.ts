@@ -50,7 +50,9 @@ export const alike: Readonly<Record<string, Alike>> = {
       ["Buy", "Save", "Plain"],
       (text) => Effect.andThen(Page.goto(start), Effect.andThen(Page.click(Locator.text(text)), led)),
       { concurrency: 1 }
-    ).pipe(atOnce, on(`<form id="order" action="/sent?old=1">
+    ).pipe(
+      atOnce,
+      on(`<form id="order" action="/sent?old=1">
       <input name="item" value="Tea &amp; cake"><input value="no name"><input name="off" value="x" disabled>
       <fieldset disabled><legend><input name="kept" value="1"></legend><input name="lost" value="x"></fieldset>
       <input type="checkbox" name="gift" checked><input type="checkbox" name="fast">
@@ -58,7 +60,8 @@ export const alike: Readonly<Record<string, Alike>> = {
       <option selected disabled>XL</option></select><textarea name="note">a\nb</textarea>
       <button name="do" value="buy">Buy</button> <button name="empty">Plain</button>
       <button name="do" value="save" formaction="/later" formmethod="post">Save</button>
-      </form><input name="outside" value="o" form="order">`)),
+      </form><input name="outside" value="o" form="order">`)
+    ),
     wanted: [
       "GET https://alike.example/sent?item=Tea+%26+cake&kept=1&gift=on&size=S&size=m&note=a%0D%0Ab&do=buy&outside=o",
       "POST https://alike.example/later item=Tea+%26+cake&kept=1&gift=on&size=S&size=m&note=a%0D%0Ab&do=save&outside=o",
@@ -76,7 +79,9 @@ export const alike: Readonly<Record<string, Alike>> = {
       yield* Page.goto(start)
       yield* Effect.forEach(["Two", "Off", "Grouped", "Lone box"], enter, { concurrency: 1, discard: true })
       return [...sent, yield* stayed]
-    }).pipe(atOnce, on(`<form action="/sent"><input name="alone" aria-label="Alone"></form>
+    }).pipe(
+      atOnce,
+      on(`<form action="/sent"><input name="alone" aria-label="Alone"></form>
       <form action="/sent"><input name="two" aria-label="Two"><input name="more"></form>
       <form action="/sent"><input name="dated" aria-label="Dated"><input name="day" type="date"></form>
       <form action="/sent"><input aria-label="Buttons"><button type="button">No</button>
@@ -86,7 +91,8 @@ export const alike: Readonly<Record<string, Alike>> = {
       <form action="/sent"><input aria-label="Grouped"><fieldset disabled><button>Not yet</button></fieldset></form>
       <form action="/sent"><input type="checkbox" aria-label="Box"><button disabled>Not yet</button>
       <button name="do" value="2">Go</button></form>
-      <form action="/sent"><input type="checkbox" aria-label="Lone box"></form>`)),
+      <form action="/sent"><input type="checkbox" aria-label="Lone box"></form>`)
+    ),
     wanted: [
       "GET https://alike.example/sent?alone=",
       "GET https://alike.example/sent?dated=&day=",
@@ -184,9 +190,8 @@ export const alike: Readonly<Record<string, Alike>> = {
         Page.text,
         Page.title
       ]
-      return yield* Effect.forEach(tries, (act) => Effect.map(Effect.flip(act), ({ message }) => message), {
-        concurrency: 1
-      })
+      const told = { onFailure: ({ message }: PageError.PageError) => message, onSuccess: () => "done" }
+      return yield* Effect.forEach(tries, (act) => Effect.match(act, told), { concurrency: 1 })
     }).pipe(Effect.provide(Page.layer), on(`<button>Go</button>`)),
     wanted: [
       `Couldn't click text "Go": the tab was closed.`,
