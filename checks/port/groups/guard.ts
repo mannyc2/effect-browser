@@ -1,7 +1,17 @@
 /** What a guard lets pass, who acts when, a person who takes over, and acts that are given up on the way. */
 import { startChrome } from "../chrome.ts"
 import type { Asked, Browser, Page, Task } from "../driver.ts"
-import { type Behaviour, behaviour, html, left, onlyTheFirst, type Served, sleep, type Test, Wrong } from "../harness.ts"
+import {
+  type Behaviour,
+  behaviour,
+  html,
+  left,
+  onlyTheFirst,
+  type Served,
+  sleep,
+  type Test,
+  Wrong
+} from "../harness.ts"
 import { meddler } from "../meddle.ts"
 import { acted } from "./input.ts"
 
