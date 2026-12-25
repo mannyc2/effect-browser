@@ -1,7 +1,7 @@
 /**
  * The browser as tools for a model, for `effect/ai`'s own loop, another one, or an MCP client. After each act the model
- * reads what the act changed, so it needn't look at the whole page again. Calls made together run one after the other, and
- * a failure goes back to the model in words.
+ * reads what the act changed, so it needn't look at the whole page again. Calls made together run one after the other, also
+ * after one that failed. A failure goes back to the model in words.
  */
 import type * as Tool from "effect/ai/Tool"
 import * as Effect from "effect/Effect"

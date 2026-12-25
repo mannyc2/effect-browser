@@ -20,9 +20,9 @@ import type { PageError } from "./PageError.ts"
 export class Moment extends Schema.Class<Moment, { readonly brand: unique symbol }>("effect-browser/Moment/Moment")({
   url: Address,
   title: Schema.String,
-  /** The net changes, oldest first. Empty where the page only drew, as a canvas or a video does. */
+  /** The net changes of the whole page, oldest first. Empty where it only drew, as a canvas or a video does. */
   changes: Schema.Array(Change),
-  /** Taken at the end, so it shows every change. */
+  /** Taken at the end. It shows the window, so nothing that changed out of view. */
   screenshot: Screenshot
 }) {}
 

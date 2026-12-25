@@ -65,7 +65,7 @@ export {
   all,
   /** Elements that match both. */
   and,
-  /** By an attribute. */
+  /** By an attribute that an outline keeps: `id`, `name`, `type`, `href`, `title`, `alt`, `data-testid`, `aria-…` and such. */
   attr,
   /** Only inside what another locator finds: `button.pipe(Locator.inside(dialog))`. */
   inside,

@@ -106,7 +106,8 @@ export const pauses = (median: Duration.Input) => <A, E, R>(program: Effect.Effe
 
 /**
  * Performs a program's acts as a person would: the pointer shows on the page and travels in a curve, keys come at typing
- * speed, the wheel turns in notches, and there is a moment's pause before each act.
+ * speed, the wheel turns in notches, and there is a moment's pause before each act. Put it after a guard in a pipe, and it
+ * pauses only for what that lets pass.
  */
 export const perform = <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   program.pipe(

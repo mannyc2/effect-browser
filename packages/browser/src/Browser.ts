@@ -72,9 +72,9 @@ export const layer: Layer.Layer<Browser | Page, BrowserLost, Socket.Socket> = /*
 )
 
 /**
- * A Chrome that runs already, and a new tab in it. Its address is `"http://127.0.0.1:9222"` if it was started with
- * `--remote-debugging-port=9222`, or the `wss://` or `https://` one that a service gives, with its key. The layer closes its
- * tab, not the browser.
+ * A Chrome that runs already, and a new tab in it. Its address is `"http://127.0.0.1:9222"`, or the `ws://` one that it gives
+ * there, if it was started with `--remote-debugging-port=9222`, or the `wss://` or `https://` one that a service gives, with its
+ * key. `Config.Redacted` keeps that secret. The layer closes its tab, not the browser.
  */
 export const layerUrl = (
   url: string | Redacted.Redacted
@@ -216,8 +216,9 @@ const isNoRoute = (cause: Cause.Cause<unknown>) => {
  * hold requests back, this fails before the program begins.
  *
  * Before some requests to another site, a browser asks that site with an `OPTIONS` whether it allows them, and the rule is
- * asked about that as well. A response to it means yes, unless it has an `access-control-allow-origin` of its own. Chrome
- * doesn't tell what is in a picked file, so to read a body with one in it fails.
+ * asked about that as well. A response to it means yes, and a page may read what a rule answers for another site, unless the
+ * response has an `access-control-allow-origin` of its own. Chrome doesn't tell what is in a picked file, so to read a body
+ * with one in it fails.
  */
 export const onRequest: {
   <E1 = never, R1 = never>(
