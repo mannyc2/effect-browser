@@ -63,7 +63,7 @@ is a span.
   before that. Now none does, and all 30 arrive unless the computer is too busy to keep up. What never holds still is pressed
   all the same, after a second. A press can also move what it presses, as where a field complains once it loses the cursor. The
   pointer then goes after that before it lets go, as a release beside a button is no click. A press at a point is for what was
-  there when the page was last looked at.
+  there when the page was last looked at. A click that is given up isn't done later.
 - **A press and its release come to the page together.** Chrome makes no click of a press if the page draws the button anew
   before the release. So the page's script waits until the release is there too, and only then lets the press through. Of 30
   clicks on a button drawn anew every 60 ms, over a connection that stalled for 30 ms, 7 were clicks before that. Now all are.
@@ -74,7 +74,7 @@ is a span.
   put there without. After the first letter the page's script looks at what became of the cursor: where that stays, the rest
   comes at once, and where it moves, one letter at a time. If the page draws the field anew or takes the cursor away before
   that, the act is tried again. If it puts an empty field in place of a filled one, or goes on to another page, the act fails
-  and says so.
+  and says so. So it does at a point where a press puts the cursor in no field, and where Chrome makes nothing of a date.
 - **A drag that is given up drops nothing.** The pointer leaves the window before it lets go.
 - **Chrome only takes pictures of the whole window, and the page's script cuts parts out of them.** Chrome can cut them itself,
   but changes the tab's view while it does. Of two parts at once both came out wrong, and so did every picture after them, even
@@ -116,7 +116,8 @@ is a span.
 - **What a guard let pass is what is done.** Right before the press, with the pointer there already, the page is read once more,
   and the act fails if its page, name, place or link has changed. As that can take a while, only then is it made sure that
   nothing has moved. A number in a row may move, as prices do, and a row may show buttons of its own under the pointer. That
-  guards against accidents, not against a page that means harm, which can do anything when it is clicked.
+  guards against accidents, not against a page that means harm, which can do anything when it is clicked. An `Act.transform`
+  judges nothing, so a pause before each act doesn't keep a button that counts down from being pressed.
 - **What a guard let pass is what happens.** Before a press, the element, what is around it and where it leads are compared
   with what the guards judged. A price beside it may have moved a little, and a row may show buttons of its own. All else is
   judged once more, and an act whose target has changed again by then fails. A plain number that changes always counts, as it

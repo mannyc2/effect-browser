@@ -1,11 +1,25 @@
 /** Readies an element for input. Sent as source, so it uses nothing from outside itself. */
-import type { Box } from "../page/outlineTypes.ts"
+import type { Box, Point } from "../page/outlineTypes.ts"
 import type { Ability, Placed } from "./documentTypes.ts"
 import type { Hearing } from "./hear.ts"
 import type { Parts } from "./parts.ts"
 
 export const reach = (
-  { boxOf, canFill, drawnBy, element, holds, is, isFrame, pressed, styleOf, textIn, within }: Parts,
+  {
+    boxOf,
+    canFill,
+    drawnBy,
+    element,
+    holds,
+    is,
+    isElement,
+    isFrame,
+    parentOf,
+    pressed,
+    styleOf,
+    textIn,
+    within
+  }: Parts,
   { expect, isLost }: Hearing
 ) => {
   /** The innermost element at a point, through shadow roots and frames. */
@@ -26,6 +40,8 @@ export const reach = (
     x < 0 || y < 0 || x >= innerWidth || y >= innerHeight ? undefined : deepest(x, y) ?? document.documentElement
   /** What was at the last two points that were asked for, as a drag has two. */
   let found: ReadonlyArray<{ readonly x: number; readonly y: number; readonly e: Element }> = []
+  /** How often an input has looked for its target. One that was given up isn't told so, but goes no further than the next. */
+  let searches = 0
   /** What has the cursor, through shadow roots and frames. */
   const cursor = (): Element | null => {
     let e = document.activeElement
@@ -42,7 +58,7 @@ export const reach = (
   const unfit = (e: Element, can: Ability) => {
     if (can === "fill" && !canFill(e) || can === "select" && !is(e, "select")) return "wrong kind"
     if (can === "type" && !canFill(e) && e.matches(pressed)) return "wrong kind"
-    if (can === "fill" && is(e, "input", "textarea") && e.readOnly) return "disabled"
+    if (/fill|type/.test(can) && is(e, "input", "textarea") && e.readOnly) return "disabled"
     return can !== "show" && e.closest(":disabled, [aria-disabled=true], [inert]") ? "disabled" : undefined
   }
 
@@ -77,7 +93,7 @@ export const reach = (
   }
   /** Elements that have moved for a second, and go on. */
   const restless = new WeakSet<Element>()
-  const usable = async (e: Element, can: Ability, isThere: boolean): Promise<Placed> => {
+  const usable = async (e: Element, can: Ability, isThere: boolean, expects: typeof expect): Promise<Placed> => {
     const because = unfit(e, can)
     if (because) return { because }
     const shown = drawnBy(e)
@@ -86,32 +102,69 @@ export const reach = (
     // Where the pointer goes through a word or an icon, what is right around it takes the press. A control takes none then.
     const isThrough = styleOf(shown).pointerEvents === "none"
     if (isThrough && /click|drag/.test(can) && shown.matches(pressed)) return { because: "disabled" }
-    /** What a press there would hit, if it is in view, and whether that is the element. */
+    const spot = (box: Box) => ({ box, hit: deepest(box.x + box.width / 2, box.y + box.height / 2) })
+    /** Whether that is a link or a button in the label that draws a control. A press there does its own, and ticks nothing. */
+    const isAside = (hit: Element | undefined): boolean => {
+      const inner = (shown === e ? undefined : hit?.closest("a[href], button")) ?? null
+      return inner !== null && holds(shown, inner)
+    }
+    /** Where a press goes, what it would hit, if that is in view, and whether that is the element. */
     const look = () => {
-      const box = target(shown)
-      const hit = deepest(box.x + box.width / 2, box.y + box.height / 2)
-      return { hit, hits: hit && (holds(shown, hit) || isThrough && holds(hit, shown) && !is(hit, "body", "html")) }
+      const all = spot(target(shown))
+      const start = { ...all.box, width: all.box.width / 10 }
+      const ends = [start, { ...start, x: all.box.x + all.box.width - start.width }]
+      const { box, hit } = isAside(all.hit) ? ends.map(spot).find(({ hit }) => !isAside(hit)) ?? all : all
+      const isIt = hit && (hit === e || holds(shown, hit) || isThrough && holds(hit, shown) && !is(hit, "body", "html"))
+      return { box, hit, hits: isIt && !isAside(hit) }
     }
     const [block, inline] = can === "show" ? ["nearest", "nearest"] as const : ["center", "center"] as const
     if (!look().hits) shown.scrollIntoView({ block, inline, behavior: "instant" })
-    if (can === "show") return { box: target(shown), came: true, leaves: false }
-    const first = target(shown)
+    if (can === "show") return { box: look().box, came: true, leaves: false }
+    const first = look().box
     if (!isThere) await frame()
-    const box = target(shown)
+    const { box, hit, hits } = look()
     const isStill = box.x === first.x && box.y === first.y && box.width === first.width
     if (!isStill && !restless.has(e)) return { because: "moving" }
-    const { hit, hits } = look()
     if (!hit) return { because: "covered" }
     if (!hits) return { because: "covered", by: words(hit) }
     const placed = { box, came: !isLost(), leaves: leavesField(shown) }
-    expect(hit, { element: shown, hit, isShort: can === "fill" || can === "click" && !placed.leaves })
+    expects(hit, { element: shown, hit, isShort: can === "fill" || can === "click" && !placed.leaves })
     return placed
+  }
+
+  /** Whether nothing around a point scrolls by itself, so that a wheel turns the page there. */
+  const isFree = ({ x, y }: Point): boolean => {
+    const hit = deepest(x, y)
+    if (hit?.ownerDocument !== document) return false
+    for (let e: Node | null = hit; e && !is(e, "body", "html"); e = parentOf(e)) {
+      if (isFrame(e)) return false
+      const isLonger = isElement(e) && (e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth)
+      if (isLonger && /auto|scroll/.test(styleOf(e).overflow)) return false
+    }
+    return true
   }
 
   return {
     cursor,
     unfit,
+    /** Ends the search of an input before. */
+    endSearch: () => {
+      searches++
+    },
+    wheelAt: (): Point => {
+      searches++
+      const root = document.documentElement
+      const isLonger = root.scrollHeight > innerHeight || root.scrollWidth > innerWidth
+      const isHeld = [root, document.querySelector("body")].some((e) =>
+        e !== null && /hidden|clip/.test(styleOf(e).overflowY)
+      )
+      const shares = [0.5, 0.25, 0.75, 0.02, 0.98]
+      const points = shares.flatMap((y) => shares.map((x) => ({ x: x * innerWidth, y: y * innerHeight })))
+      const free = isLonger && !isHeld ? points.find(isFree) : undefined
+      return free ?? { x: innerWidth / 2, y: innerHeight / 2 }
+    },
     at: (x: number, y: number): Element | undefined => {
+      searches++
       const e = under(x, y)
       if (e) found = [{ x, y, e }, ...found.slice(0, 1)]
       return e
@@ -125,10 +178,14 @@ export const reach = (
     frame,
     place: async (ref: string, can: Ability, patience: number, isThere: boolean): Promise<Placed> => {
       const from = performance.now()
+      const own = ++searches
+      const expects: typeof expect = (hit, aim) => {
+        if (own === searches) expect(hit, aim)
+      }
       for (;;) {
         const e = element(ref)
-        if (!e?.isConnected) return { because: "moving" }
-        const placed = await usable(e, can, isThere)
+        if (!e?.isConnected || own !== searches) return { because: "moving" }
+        const placed = await usable(e, can, isThere, expects)
         const took = performance.now() - from
         if ("box" in placed || placed.because === "wrong kind" || took > patience) return placed
         // One that never stops, as a button that beats, can be pressed all the same.

@@ -29,10 +29,30 @@ const that = "do that"
 export const refuse = (why: string): Effect.Effect<never, PageError> => Effect.fail(couldnt(that)(new Refused({ why })))
 const named = (act: Act) => (error: PageError) => error.tried === that ? couldnt(format(act))(error.reason) : error
 
+/** Puts something around every act of a program, and says whether it `judges` them. */
+const wrap = <A, E, R, R1>(
+  program: Effect.Effect<A, E, R>,
+  judges: boolean,
+  f: (perform: Effect.Effect<void, PageError>, act: Act) => Effect.Effect<void, PageError, R1>
+): Effect.Effect<A, E, R | Exclude<R1, Page>> =>
+  Effect.contextWith((around: Context.Context<Exclude<R1, Page>>) => {
+    const hook: Hook = {
+      judges,
+      around: (perform, act, page) =>
+        f(perform, act).pipe(
+          Effect.mapError(named(act)),
+          Effect.provideService(Page, page),
+          Effect.updateContext((own: Context.Context<never>) => Context.merge(around, own))
+        )
+    }
+    return Effect.updateService(program, Hooks, (hooks) => [hook, ...hooks])
+  })
+
 /**
  * Wraps every act of a program, as `HttpClient.transform` wraps requests: `perform` lets the act happen, and what comes
  * before, after or instead is up to you. The page at hand in `f` is the one acted on, and acts done there aren't wrapped
- * by it again.
+ * by it again. What decides whether an act may happen is better a `guard`: only for that one is the page looked at once
+ * more right before, in case the act would be another by then.
  */
 export const transform: {
   <R1 = never>(
@@ -47,16 +67,7 @@ export const transform: {
   <A, E, R, R1>(
     program: Effect.Effect<A, E, R>,
     f: (perform: Effect.Effect<void, PageError>, act: Act) => Effect.Effect<void, PageError, R1>
-  ): Effect.Effect<A, E, R | Exclude<R1, Page>> =>
-    Effect.contextWith((around: Context.Context<Exclude<R1, Page>>) => {
-      const hook: Hook = (perform, act, page) =>
-        f(perform, act).pipe(
-          Effect.mapError(named(act)),
-          Effect.provideService(Page, page),
-          Effect.updateContext((own: Context.Context<never>) => Context.merge(around, own))
-        )
-      return Effect.updateService(program, Hooks, (hooks) => [hook, ...hooks])
-    })
+  ): Effect.Effect<A, E, R | Exclude<R1, Page>> => wrap(program, false, f)
 )
 
 const isPageError = /*#__PURE__*/ Schema.is(PageError)
@@ -81,7 +92,7 @@ export const guard: {
     program: Effect.Effect<A, E, R>,
     check: (act: Act) => Effect.Effect<boolean | void, E1, R1>
   ): Effect.Effect<A, E, R | Exclude<R1, Page>> =>
-    transform(program, (perform, act) =>
+    wrap(program, true, (perform, act) =>
       check(act).pipe(
         Effect.catchCause((cause) => {
           const error = Cause.squash(cause)

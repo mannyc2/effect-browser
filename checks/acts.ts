@@ -648,6 +648,85 @@ const checks: Record<string, Check> = {
     const draw = () => { ul.innerHTML = ["One", "Two", "Three"].map((t) => "<li" + (t === over ? " style='color:red'" : "") + ">" + t).join("") }; draw(); ul.onmouseover = (e) => { if (e.target.textContent !== over) { over = e.target.textContent; draw() } }
     setInterval(() => { div.innerHTML = Math.random() + " <button>Often</button>" }, 60)</script>`
   )),
+  "a click that was given up, and an act that frees what it was for": Effect.gen(function*() {
+    const send = Page.click(Locator.text("Send"))
+    for (let round = 0; round < 3; round++) {
+      const sent = yield* Effect.timeoutOption(send, "200 millis")
+      if (Option.isSome(sent)) return "a button that is off was pressed"
+      yield* Page.click(Locator.label("I agree"))
+      yield* send
+    }
+    return is(yield* Page.title, "Form sent sent sent")
+  }).pipe(on( // while the page takes its time, the next look for the button falls due
+    "Form",
+    `<button id="send" disabled>Send</button><label><input type="checkbox" id="agree"> I agree</label><script>agree.onclick = () => { send.disabled = false; const from = performance.now(); while (performance.now() - from < 80); }
+    send.onclick = () => { document.title += " sent"; send.disabled = true; agree.checked = false }</script>`
+  )),
+  "a box whose label holds a link, and boxes that the page turns late or never": Effect.gen(function*() {
+    yield* Page.check(Locator.label(/^Yes to/))
+    yield* Page.check(Locator.label("Late"))
+    const { isRetryable, message } = yield* Effect.flip(Page.check(Locator.label("Never")))
+    const ticked = yield* evaluate(() => Array.from(document.querySelectorAll("input"), ({ checked }) => checked))
+    return is([yield* Page.title, ticked, message, isRetryable], [
+      "Sign up",
+      [true, true, false],
+      `Couldn't tick it: nothing matches checkbox "Never" that is ticked.`,
+      false
+    ])
+  }).pipe(
+    on(
+      "Sign up",
+      `<style>#terms{position:absolute;opacity:0}</style><input type="checkbox" id="terms"><label for="terms" style="padding-left:40px">Yes to <a href="/terms">all of the Terms of Service of this shop</a></label>
+    <p><label><input type="checkbox" onclick="event.preventDefault(); setTimeout(() => { this.checked = true }, 200)"> Late</label></p><p><label><input type="checkbox" onclick="return false"> Never</label></p>`,
+      { "start.example/terms": html("Terms", "") }
+    )
+  ),
+  "the wheel turns the page, wherever the pointer is": Effect.gen(function*() {
+    const at = evaluate(() => [scrollY, ...Array.from(document.querySelectorAll("div"), ({ scrollTop }) => scrollTop)])
+    const scrolled = Effect.andThen(Page.scroll({ y: 200 }), at)
+    yield* Page.click(Locator.text("First"))
+    const page = yield* scrolled
+    yield* Page.goto(`${start}app`)
+    yield* Page.click(Locator.text("First"))
+    return is([page, yield* scrolled], [[200, 0], [0, 0, 200]])
+  }).pipe(on( // a list over the middle of a long page, and an app whose main part scrolls and not the page
+    "",
+    `<div style="height:60vh;overflow:auto"><p>First</p><p style="height:3000px">List</p></div><p style="height:3000px">Page</p>`,
+    {
+      "start.example/app": html(
+        "",
+        `<style>body{margin:0;overflow:hidden;display:flex;height:100vh}div{overflow:auto}p{margin:0}</style><div style="width:200px"><p>First</p><p style="height:3000px">Menu</p></div>
+    <div style="flex:1"><p style="height:3000px">Main</p></div>`
+      )
+    }
+  )),
+  "a text for a point where there may be no field": Effect.gen(function*() {
+    const why = (x: number) =>
+      Page.fill({ x, y: 20 }, "a b").pipe(
+        Effect.flip,
+        Effect.map(({ isRetryable, message }) => [message.replace(/^.*?: /, ""), isRetryable])
+      )
+    const said = [yield* why(50), yield* why(250)]
+    yield* Page.fill({ x: 450, y: 20 }, "a b")
+    yield* Page.fill({ x: 650, y: 20 }, "c d")
+    const values = yield* evaluate(() => Array.from(document.querySelectorAll("input"), ({ value }) => value))
+    return is([said, values, yield* Page.title], [
+      [[`button "Go" is another kind of element.`, true], [`div "Words" is another kind of element.`, false]],
+      ["a b", "c d"],
+      "Points"
+    ])
+  }).pipe(on( // the third gives the cursor to the first field, a moment later
+    "Points",
+    `<style>button, div, input{position:absolute;top:0;width:100px;height:40px}</style><button onclick="document.title += ' pressed'">Go</button><div style="left:200px">Words</div>
+    <div style="left:400px" onclick="setTimeout(() => document.querySelector('input').focus())">Search</div><input style="top:100px"><input style="left:600px">`
+  )),
+  "a button that counts down, pressed after a pause": Effect.gen(function*() {
+    yield* Page.click(Locator.role("button", { name: /Resend/ })).pipe(Presentation.perform)
+    return is(yield* Page.title, "Sent")
+  }).pipe(on(
+    "",
+    `<button style="width:200px" onclick="document.title = 'Sent'">Resend (99)</button><script>let left = 99; setInterval(() => { document.querySelector("button").textContent = "Resend (" + --left + ")" }, 100)</script>`
+  )),
   "drawn anew while it is pressed": Effect.gen(function*() {
     const again = Locator.role("button", { name: "Again" })
     yield* Page.click(again, { count: 2 })

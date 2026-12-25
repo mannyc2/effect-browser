@@ -4,7 +4,6 @@ import type { Protocol } from "devtools-protocol"
 import * as Array from "effect/Array"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
@@ -12,6 +11,7 @@ import { Page, Patience } from "../../Page.ts"
 import { NotUsable, type Reason } from "../../PageError.ts"
 import { Path, Scrolling } from "../../Presentation.ts"
 import type { Ability } from "../document/documentTypes.ts"
+import { ending } from "../page/ending.ts"
 import * as Keys from "../page/keys.ts"
 import type { Box, Element, Point } from "../page/outlineTypes.ts"
 import { PageEvent, type Tab } from "../page/pageTypes.ts"
@@ -109,7 +109,7 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
   /**
    * Sends it all at once, in order, and the page's script lets a press through once its release is there, so that nothing on
    * the page can change between them. But a field that loses the cursor by it may complain, and so move what is pressed. Then
-   * the pointer goes `after` that, to let go there.
+   * the pointer goes `after` that, to let go there. Who gives up meanwhile doesn't wait for a page that takes long to complain.
    */
   const press = (button: keyof typeof pressed, count: number, after?: Aimed) => {
     const clicks = Array.map(Array.range(1, count), (clickCount) => ({
@@ -118,10 +118,12 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
     }))
     return after === undefined
       ? Effect.all(Array.flatMap(clicks, ({ down, up }) => [down, up]), { concurrency: 2 * count, discard: true })
-      : Effect.forEach(clicks, ({ down, up }) => Effect.acquireUseRelease(down, () => follow(after), () => up), {
-        concurrency: 1,
-        discard: true
-      })
+      : Effect.forEach(
+        clicks,
+        ({ down, up }) =>
+          Effect.andThen(down, follow(after)).pipe(Effect.onInterrupt(() => ending(up)), Effect.andThen(up)),
+        { concurrency: 1, discard: true }
+      )
   }
   const drag = Effect.fnUntraced(function*(from: Aimed, to: Aimed, reached: Effect.Effect<void, Reason>) {
     yield* Effect.addFinalizer(() => session.tell(Input.setInterceptDrags({ enabled: false })))
@@ -157,14 +159,15 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
     const letGo = mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 })
     yield* goTo(from, "drag", Effect.andThen(reached, session.send(Input.setInterceptDrags({ enabled: true }))))
     // The page takes no other input while something is dragged, so that has to end, whatever becomes of this.
-    yield* Effect.acquireUseRelease(
-      mouse("mousePressed", { ...left, clickCount: 1 }),
-      () => carry,
-      (_, exit) => Exit.isSuccess(exit) ? letGo : Effect.ignore(Effect.andThen(Effect.ignore(takeOut), letGo))
+    yield* Effect.andThen(mouse("mousePressed", { ...left, clickCount: 1 }), carry).pipe(
+      Effect.onError(() => ending(Effect.andThen(Effect.ignore(takeOut), letGo))),
+      Effect.andThen(letGo)
     )
   }, Effect.scoped)
   const scroll = Effect.fnUntraced(function*(by: Point, over: Aimed | undefined, reached: Effect.Effect<void, Reason>) {
-    if (over !== undefined) {
+    // The pointer may still be over a list or a map that scrolls by itself, from the act before.
+    if (over === undefined) pointer = yield* document.ask("wheelAt")
+    else {
       const { height, width, x, y } = (yield* place(over, "show")).box
       pointer = { x: x + width / 2, y: y + height / 2 }
     }
