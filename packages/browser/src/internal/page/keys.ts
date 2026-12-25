@@ -6,6 +6,7 @@ import * as Option from "effect/Option"
 import * as Record from "effect/Record"
 import * as String from "effect/String"
 import { NotFound } from "../../PageError.ts"
+import { ending } from "./ending.ts"
 
 type Known = readonly [code: string, keyCode: number, text?: string]
 const named: Readonly<Record<string, Known>> = {
@@ -29,19 +30,31 @@ const named: Readonly<Record<string, Known>> = {
   Meta: ["MetaLeft", 91],
   Shift: ["ShiftLeft", 16]
 }
-const signs: Readonly<Record<string, string>> = {
-  "`": "Backquote",
-  "-": "Minus",
-  "=": "Equal",
-  "[": "BracketLeft",
-  "]": "BracketRight",
-  "\\": "Backslash",
-  ";": "Semicolon",
-  "'": "Quote",
-  ",": "Comma",
-  ".": "Period",
-  "/": "Slash"
-}
+/** The keys of an American keyboard that write a sign, by what each writes alone and with Shift. */
+const signs: ReadonlyArray<readonly [written: string, code: string, keyCode: number]> = [
+  [" ", "Space", 32],
+  ["0)", "Digit0", 48],
+  ["1!", "Digit1", 49],
+  ["2@", "Digit2", 50],
+  ["3#", "Digit3", 51],
+  ["4$", "Digit4", 52],
+  ["5%", "Digit5", 53],
+  ["6^", "Digit6", 54],
+  ["7&", "Digit7", 55],
+  ["8*", "Digit8", 56],
+  ["9(", "Digit9", 57],
+  [";:", "Semicolon", 186],
+  ["=+", "Equal", 187],
+  [",<", "Comma", 188],
+  ["-_", "Minus", 189],
+  [".>", "Period", 190],
+  ["/?", "Slash", 191],
+  ["`~", "Backquote", 192],
+  ["[{", "BracketLeft", 219],
+  ["\\|", "Backslash", 220],
+  ["]}", "BracketRight", 221],
+  ["'\"", "Quote", 222]
+]
 const bits: Readonly<Record<string, number>> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 }
 /** What a chord does while editing, on every system alike. Chrome leaves it to the system, and a headless one does nothing. */
 const editing: Readonly<Record<string, string>> = {
@@ -61,9 +74,11 @@ const plainly = (key: string): Known => {
   const upper = String.toUpperCase(key)
   const [, f] = /^F(\d\d?)$/.exec(key) ?? []
   if (f !== undefined) return [key, 111 + globalThis.Number(f)]
-  const keyCode = /^[A-Z0-9]$/.test(upper) ? Option.getOrElse(String.charCodeAt(upper, 0), () => 0) : 0
-  if (/^\d$/.test(key)) return [`Digit${key}`, keyCode, key]
-  return [/^[A-Z]$/.test(upper) ? `Key${upper}` : signs[key] ?? "", keyCode, key]
+  if (/^[A-Z]$/.test(upper)) return [`Key${upper}`, Option.getOrElse(String.charCodeAt(upper, 0), () => 0), key]
+  const [, code, keyCode] = Array.findFirst(signs, ([written]) => String.includes(written, key)).pipe(
+    Option.getOrElse(() => ["", "", 0] as const)
+  )
+  return [code, keyCode, key]
 }
 
 type KeyEvent = Protocol.Input.DispatchKeyEventRequest
@@ -97,12 +112,15 @@ export const hold = <E2, R2>(
 <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | E2, R | R2> =>
   Array.reduceRight(keys, effect, (inner: Effect.Effect<A, E | E2, R | R2>, key, i) => {
     const before = [...held, ...Array.take(keys, i)]
-    return Effect.acquireUseRelease(
-      send(turn("keyDown", key, before)),
-      () => inner,
-      () => Effect.ignore(send(turn("keyUp", key, before)))
+    // Who is interrupted while it goes down can't know whether it did, so it goes up in any case.
+    return Effect.andThen(send(turn("keyDown", key, before)), inner).pipe(
+      Effect.ensuring(ending(send(turn("keyUp", key, before))))
     )
   })
+
+/** Presses one key and lets it go, in one go: Chrome keeps the order of what it is sent. */
+export const strike = <E, R>(send: (event: KeyEvent) => Effect.Effect<unknown, E, R>) => (key: string) =>
+  Effect.all([send(turn("keyDown", key, [])), send(turn("keyUp", key, []))], { concurrency: 2, discard: true })
 
 const isKnown = (key: string): boolean =>
   Record.has(named, key) || /^F\d\d?$/.test(key) || Array.fromIterable(key).length === 1

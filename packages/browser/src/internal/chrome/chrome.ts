@@ -4,13 +4,17 @@ import * as Target from "@effect-browser/cdp/Target"
 import type { Protocol } from "devtools-protocol"
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Fiber from "effect/Fiber"
 import * as Option from "effect/Option"
 import * as PubSub from "effect/PubSub"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import type * as Take from "effect/Take"
 import { BrowserLost } from "../../PageError.ts"
 import { couldnt } from "../page/couldnt.ts"
 import { during } from "../page/during.ts"
+import { ending } from "../page/ending.ts"
 import { Browser, type Dialog, type Events, PageEvent, type Tab } from "../page/pageTypes.ts"
 import { next } from "../page/streams.ts"
 import { makeGate, owning } from "../page/turns.ts"
@@ -36,7 +40,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
   const last = { ref: 0 }
   const onRequest = yield* Requests.make
   const tabs = new Set<Open>()
-  const opened = yield* PubSub.unbounded<Tab>()
+  const opened = yield* PubSub.unbounded<Take.Take<Tab>>()
   const setups = new Set<(tab: Tab) => Effect.Effect<void, never, Scope.Scope>>()
   const dialogs = new Set<OnDialog>()
   const answer: OnDialog = (dialog) =>
@@ -52,19 +56,20 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       tabs.add(open)
       // This waits first, so the tab is off the list before anybody else hears that it is gone.
       yield* Effect.flip(Cdp.ended).pipe(
-        Effect.tap(() => Effect.sync(() => tabs.delete(open))),
+        Effect.ensuring(Effect.sync(() => tabs.delete(open))),
         Effect.flatMap(({ because }) =>
           because === "closed" || because === "crashed"
             ? tab.tell((on) => PageEvent.cases.Closed.make({ ...on, because }))
             : Effect.void
         ),
+        Effect.ensuring(tab.end),
         Effect.forkIn(scope, { startImmediately: true })
       )
       const { id, opener } = tab.page
       const begin = Effect.gen(function*() {
         open.isSetUp = true
         yield* tab.start
-        yield* PubSub.publish(opened, tab.page)
+        yield* PubSub.publish(opened, [tab.page])
         for (const { page, tell } of tabs) {
           if (page.id === opener) yield* tell((on) => PageEvent.cases.OpenedTab.make({ ...on, tab: id }))
         }
@@ -79,19 +84,30 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     }),
     { types: ["page"] }
   )
+  yield* Effect.exit(ended).pipe(
+    Effect.ensuring(PubSub.end(opened, Exit.void)),
+    Effect.forkIn(scope, { startImmediately: true })
+  )
 
   const newPage = Effect.gen(function*() {
     const watching = yield* PubSub.subscribe(opened)
     const { targetId } = yield* browser.send(Target.createTarget({ url: "about:blank" }))
-    const created = Stream.filter(Stream.fromSubscription(watching), ({ id }) => id === targetId)
+    const created = Stream.fromSubscription(watching).pipe(
+      Stream.flattenTake,
+      Stream.filter(({ id }) => id === targetId)
+    )
     return yield* Effect.raceFirst(next(created), browser.ended)
   }).pipe(Effect.scoped, Effect.mapError(couldnt("open a tab")))
 
   return Browser.of({
     onRequest,
     pages: Effect.sync(() => Array.map(Array.fromIterable(tabs), ({ page }) => page)),
-    newPage: Effect.acquireRelease(newPage, ({ close }) => Effect.ignore(close)),
-    opened: Stream.fromPubSub(opened),
+    // Whoever waits can give up, however long Chrome takes. The tab that comes after that is closed.
+    newPage: Effect.acquireRelease(
+      Effect.forkDetach(newPage, { startImmediately: true }),
+      (opening) => ending(Effect.flatMap(Fiber.join(opening), ({ close }) => close))
+    ).pipe(Effect.flatMap(Fiber.join)),
+    opened: Stream.fromPubSubTake(opened),
     lost: Effect.map(Effect.flip(ended), ({ cause }) => new BrowserLost({ cause })),
     onPage: Effect.fnUntraced(function*(setup) {
       yield* during(setups, setup)

@@ -178,3 +178,34 @@ it.effect("fails what is sent to a tab that has gone before it ran its first lin
     const why = yield* Effect.flip(Effect.provideService(Page.enable(), Cdp.Session, tab))
     assert.strictEqual(why.message, "The target was closed.")
   }).pipe(Effect.scoped, chrome))
+it.effect("a tab that comes when nobody waits for it any more is closed", () =>
+  Effect.gen(function*() {
+    const created = yield* Deferred.make<{ readonly targetId: string }>()
+    const slow = TestCdp.reply(Target.createTarget, () => Deferred.await(created))
+    yield* Effect.gen(function*() {
+      const inTab = Effect.provide(evaluate, Cdp.layerTab)
+      assert.isTrue(Option.isNone(yield* Effect.timeoutOption(inTab, "50 millis")))
+      yield* Deferred.succeed(created, { targetId: "tab" })
+      yield* quiet
+      assert.deepStrictEqual(yield* lines, ["Target.createTarget", "Target.closeTarget"])
+    }).pipe(Effect.provide(TestCdp.layer([slow])))
+  }).pipe(TestClock.withLive))
+it.effect("a connection that has gone silent holds nobody up for long", () =>
+  Effect.gen(function*() {
+    const silent = Socket.make({
+      reader: Effect.succeed({ pull: Effect.never, upgrade: () => Effect.void }),
+      writer: Effect.succeed({ write: () => Effect.never, writeAll: () => Effect.never })
+    })
+    const over = Effect.provide(Layer.provide(Cdp.layer, Layer.succeed(Socket.Socket, silent)))
+    const inTab = Effect.provide(evaluate, Cdp.layerTab)
+    const program = Effect.all([evaluate, Effect.scoped(Cdp.attach("tab")), inTab], { concurrency: 3 }).pipe(
+      Effect.timeoutOption("1 second"),
+      over
+    )
+    const running = yield* Effect.forkChild(program)
+    yield* quiet
+    yield* TestClock.adjust("1 second")
+    yield* quiet
+    yield* TestClock.adjust("3 seconds")
+    assert.isTrue(Option.isNone(yield* Fiber.join(running)))
+  }))

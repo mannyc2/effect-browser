@@ -171,12 +171,18 @@ export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): 
         if (state.over === undefined) post(state, "Target.detachFromTarget", { sessionId: child.id })
         drop(child, new SessionEnded({ because: "detached" }))
       }
-      // Chrome may forget a command that it hasn't come to when its session goes.
-      return Effect.acquireRelease(attached, (child) =>
-        Effect.suspend(() => Fiber.awaitAll(child.telling)).pipe(
-          Effect.andThen(Effect.sync(() => detach(child))),
-          Effect.forkIn(scope, { startImmediately: true })
-        )).pipe(Effect.map((child) => speaking(sessions, child, scope)))
+      // Whoever waits can give up, however long Chrome takes. The session that comes after that ends at once.
+      return Effect.acquireRelease(
+        Effect.forkDetach(attached, { startImmediately: true }),
+        (attaching) =>
+          Fiber.join(attaching).pipe(
+            // Chrome may forget a command that it hasn't come to when its session goes.
+            Effect.tap((child) => Fiber.awaitAll(child.telling)),
+            Effect.map(detach),
+            Effect.ignore,
+            Effect.forkIn(scope, { startImmediately: true })
+          )
+      ).pipe(Effect.flatMap(Fiber.join), Effect.map((child) => speaking(sessions, child, scope)))
     }
   }
 }

@@ -179,7 +179,7 @@ const inBrowser: ReadonlyArray<Break> = [
   ["a price that moves stops an act", "internal/page/approval.ts", "String.replace(now, amount, \"\")]", "now]"],
   [
     "a space presses the control that has the cursor",
-    "internal/testing/tab.ts",
+    "internal/testing/input.ts",
     `/[ \\n]/.test(written(text)) ?`,
     "text === \"\" ?"
   ],
@@ -190,6 +190,68 @@ const inBrowser: ReadonlyArray<Break> = [
   ["a read waits for an element that is gone", "Page.ts", "isLocator(target) ? Duration", "target ? Duration"],
   ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
   ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],
+  [
+    "short names lose the bundler's wrapper",
+    "internal/page/source.ts",
+    ".exec(source)?.[1] ??",
+    ".exec(\"\")?.[1] ??"
+  ],
+  [
+    "a closed list shows every choice in a test",
+    "internal/document/facts.ts",
+    "!(e.multiple || e.size > 1)",
+    "!e.multiple && e.size <= 1"
+  ],
+  // Forms, links and keys in a test's browser
+  [
+    "a form goes without the button's own words",
+    "internal/document/pretend.ts",
+    "isButton ? e !== by :",
+    "isButton ? true :"
+  ],
+  ["a button's own address is ignored", "internal/document/facts.ts", "by?.getAttribute(`form${what}`) ?? ", ""],
+  [
+    "Enter sends a form of two texts",
+    "internal/document/facts.ts",
+    ".length === 1 ? { form }",
+    ".length > 0 ? { form }"
+  ],
+  [
+    "Enter passes by a button that is off",
+    "internal/document/facts.ts",
+    "isWritten(e) ? senders[0] : senders.find(isOn)",
+    "senders.find(isOn)"
+  ],
+  [
+    "a group turns off no button in it",
+    "internal/document/facts.ts",
+    ` || !e.closest("fieldset[disabled]")`,
+    " || true"
+  ],
+  [
+    "a form is posted without what it holds",
+    "internal/testing/visits.ts",
+    "postDataEntries: [{ bytes: Base64.encode(body) }]",
+    "postDataEntries: []"
+  ],
+  ["a link within the page loads it anew", "internal/testing/visits.ts", "if (isWithin && ", "if (false && "],
+  ["a script's click on a link leads nowhere", "internal/testing/tab.ts", "Effect.tap(follow)", "Effect.tap(look)"],
+  [
+    "a closed tab can still be used",
+    "internal/testing/tab.ts",
+    `SubscriptionRef.set(shown, new PageGone({ because: "closed" }))`,
+    "Effect.void"
+  ],
+  [
+    "Backspace erases nothing",
+    "internal/document/keyboard.ts",
+    `if (key === "Backspace") return put(e, before, cursor.to, "")`,
+    `if (key === "Backspace") return`
+  ],
+  ["Tab leaves the cursor where it is", "internal/document/keyboard.ts", "focus(next)", "focus(now)"],
+  ["Tab comes to what is off", "internal/document/keyboard.ts", "!isOn(e) || ", ""],
+  ["a space presses a link", "internal/document/keyboard.ts", `text === " " && (isButton || isBox)`, `text === " "`],
+  ["what can't be pasted is no failure", "internal/document/keyboard.ts", "commands.length > 0 || ", ""],
   // Tabs
   [
     "a new tab isn't set up",
@@ -204,6 +266,45 @@ const inBrowser: ReadonlyArray<Break> = [
     "Effect.forEach(Array.empty<Tab>(), setup,"
   ],
   ["a failed setup is ignored", "Browser.ts", "Effect.andThen(FiberSet.join(setups), Effect.never)", "Effect.never"],
+  [
+    "a tab that goes before it is set up keeps others waiting",
+    "internal/chrome/waiting.ts",
+    "yield* Effect.addFinalizer(() => isSetUp.open)",
+    ""
+  ],
+  ["what a tab tells never ends", "internal/chrome/chrome.ts", "        Effect.ensuring(tab.end),\n", ""],
+  ["what a made-up tab tells never ends", "internal/testing/tab.ts", "PubSub.end(events, Exit.void)", "Effect.void"],
+  [
+    "the tabs that are opened never end",
+    "internal/chrome/chrome.ts",
+    "    Effect.ensuring(PubSub.end(opened, Exit.void)),\n",
+    ""
+  ],
+  [
+    "a crashed tab is still open",
+    "internal/chrome/chrome.ts",
+    "        Effect.ensuring(Effect.sync(() => tabs.delete(open))),\n",
+    ""
+  ],
+  [
+    "a closed tab can't be closed",
+    "internal/chrome/tab.ts",
+    "Effect.raceFirst(gone, Effect.fail(refused))",
+    "Effect.fail(refused)"
+  ],
+  ["a silent browser holds up every end", "internal/page/ending.ts", `"3 seconds"`, `"3 hours"`],
+  [
+    "a tab that comes too late stays open",
+    "internal/chrome/chrome.ts",
+    "Effect.flatMap(Fiber.join(opening), ({ close }) => close)",
+    "Fiber.interrupt(opening)"
+  ],
+  [
+    "live pictures end without saying why",
+    "internal/chrome/pictures.ts",
+    "Stream.catchCauseIf(shared, Cause.hasInterruptsOnly, () => Stream.fromEffectDrain(ended))",
+    "shared"
+  ],
   [
     "a blank tab can't be read",
     "internal/testing/tab.ts",
@@ -354,7 +455,7 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   [
     "a rule's scope closes before its answer is read",
-    "internal/testing/tab.ts",
+    "internal/testing/visits.ts",
     "Effect.scoped(Effect.flatMap(rules.answerTo(asked), read))",
     "Effect.flatMap(Effect.scoped(rules.answerTo(asked)), read)"
   ],
@@ -366,7 +467,7 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   [
     "typing goes on in a field that can only be read",
-    "internal/testing/tab.ts",
+    "internal/testing/input.ts",
     `=== "disabled") return input`,
     `=== "never") return input`
   ],
@@ -376,6 +477,29 @@ const inBrowser: ReadonlyArray<Break> = [
     "if (isMiss(act, reason)) reachedPage = false",
     ""
   ],
+  [
+    "a guard doesn't look once more before a press",
+    "internal/chrome/mouse.ts",
+    "    yield* reached\n    if (at !== undefined) {",
+    "    if (at !== undefined) {"
+  ],
+  ["a press at a point goes to whatever is there", "internal/chrome/mouse.ts", "isAsFound ? false :", "true ? false :"],
+  ["shown typing waits for Chrome", "internal/chrome/input.ts", "  concurrency: mostKeys\n", "  concurrency: 1\n"],
+  ["a text goes on to the next page", "internal/chrome/input.ts", "isSo ? Effect.void :", "true ? Effect.void :"],
+  [
+    "a text goes on where its field has gone",
+    "internal/chrome/input.ts",
+    `if (goes === "gone")`,
+    `if (goes === "never")`
+  ],
+  ["a line break in a field sends the form", "internal/chrome/input.ts", "isField && !isKey(stroke)", "false"],
+  [
+    "a drag that is given up holds the button",
+    "internal/chrome/mouse.ts",
+    "Effect.ignore(Effect.andThen(Effect.ignore(takeOut), letGo))",
+    "Effect.void"
+  ],
+  ["a drag that is given up drops what it holds", "internal/chrome/mouse.ts", "pointer = { x: -1, y: -1 }", ""],
   ["rules answer for Chrome's own extensions", "internal/chrome/requests.ts", `"chrome-extension:"`, `"nothing"`],
   // Changes and presentation
   ["changes don't name their act", "internal/page/changes.ts", "lastAct(), unrest", "undefined, unrest"],
