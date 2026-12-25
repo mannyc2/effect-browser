@@ -35,8 +35,8 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   [
     "held questions don't end with their session",
     "internal/sessions.ts",
-    "for (const holder of holders) holder.end(why)",
-    ""
+    "holder.end(why)",
+    "void holder"
   ],
   [
     "questions asked for too late never end",
