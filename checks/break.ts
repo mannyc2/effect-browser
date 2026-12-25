@@ -1,6 +1,7 @@
 /**
  * Breaks one behaviour at a time in a copy of the library, and says which tests notice. A break that no test notices is a
- * behaviour that could go away unseen. `bun checks/break.ts [part of a name…]` does only some.
+ * behaviour that could go away unseen. `bun checks/break.ts [part of a name…]` does only some, and `PART=1/3` the first of
+ * three parts, as CI does on three computers at once.
  */
 import { $ } from "bun"
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
@@ -901,7 +902,10 @@ const one = async ({ it: [what, file, from, to], source, tests }: typeof breaks[
 }
 
 const chosen = process.argv.slice(2)
-const queue = breaks.filter(({ it: [what] }) => chosen.length === 0 || chosen.some((part) => what.includes(part)))
+const [part = 1, parts = 1] = (process.env["PART"] ?? "1/1").split("/").map(Number)
+const queue = breaks.filter(({ it: [what] }, i) =>
+  i % parts === part - 1 && (chosen.length === 0 || chosen.some((words) => what.includes(words)))
+)
 const results: Array<string> = []
 let next = 0
 const few = Number(process.env["AT_ONCE"] ?? Math.max(2, Math.min(4, Math.floor(availableParallelism() / 2))))
@@ -915,4 +919,4 @@ rmSync(root, { recursive: true })
 console.log(results.join("\n"))
 const noticed = results.filter((result) => result.startsWith("noticed")).length
 console.log(`${noticed} of ${results.length} noticed`)
-if (noticed < results.length) process.exitCode = 1
+if (noticed < results.length || noticed === 0) process.exitCode = 1
