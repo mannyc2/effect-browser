@@ -132,7 +132,10 @@
     },
     {
       // Our scripts in the page are sent there as source, so they have the page's own APIs and no Effect.
-      "files": ["packages/browser/src/internal/document/{parts,facts,mirror,glimpse,reach,see,world,pretend}.ts"],
+      "files": [
+        "packages/browser/src/internal/document/{parts,facts,mirror,glimpse,reach,see,world,pretend}.ts",
+        "packages/diagram/src/internal/{pageTime,picture}.ts"
+      ],
       "rules": {
         "effecttsgo/prefer-effect-array": "off",
         "effecttsgo/prefer-effect-record": "off",
@@ -143,6 +146,11 @@
         "effecttsgo/global-json": "off",
         "effect-browser/no-throwing-url-globals": "off"
       }
+    },
+    {
+      // The page's own clock is what they hold, and what their test sets off in the page.
+      "files": ["packages/diagram/src/internal/pageTime.ts", "packages/diagram/test/DiagramHost.test.ts"],
+      "rules": { "effecttsgo/global-date": "off", "effecttsgo/global-timers": "off" }
     },
     {
       // Tests run Effects through @effect/vitest (`it.effect`, `layer`): none runs an Effect itself (PAT-09).

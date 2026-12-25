@@ -24,13 +24,18 @@ import * as Schema from "effect/Schema"
 import browser from "../packages/browser/package.json" with { type: "json" }
 import cdp from "../packages/cdp/package.json" with { type: "json" }
 import chromium from "../packages/chromium/package.json" with { type: "json" }
+import diagram from "../packages/diagram/package.json" with { type: "json" }
+import strokes from "../packages/human-strokes/package.json" with { type: "json" }
 import * as Npm from "./npm.ts"
 
 const owner = "mannyc2"
 const repo = "effect-browser"
 const workflow = "release.yml"
 /** In the order they go out, as the later ones need the ones before them. */
-export const packages = Array.map([cdp, browser, chromium], ({ name, version }) => ({ name, version }))
+export const packages = Array.map(
+  [cdp, browser, chromium, strokes, diagram],
+  ({ name, version }) => ({ name, version })
+)
 const tag = `v${browser.version}`
 
 class NotReleased extends Schema.TaggedError<NotReleased, { readonly NotReleased: unique symbol }>()("NotReleased", {

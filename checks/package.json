@@ -5,9 +5,11 @@
   "dependencies": {
     "@effect-browser/chromium": "workspace:*",
     "@effect-browser/human-strokes": "workspace:*",
+    "@effect-browser/diagram": "workspace:*",
     "@effect/platform-node": "4.2.2",
     "@yielded/agent": "0.1.0-beta.194",
     "effect": "4.2.2",
-    "effect-browser": "workspace:*"
+    "effect-browser": "workspace:*",
+    "effect-diagram": "3.0.0"
   }
 }

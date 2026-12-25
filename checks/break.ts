@@ -380,6 +380,17 @@ const inStrokes: ReadonlyArray<Break> = [
   ["a slow page makes a stroke late", "HumanStrokes.ts", "if (early < 0 && at !== end.at) return undefined", ""],
   ["every way is the same stroke", "HumanStrokes.ts", "Array.drop(strokes, first), choices)", "strokes, 1)"]
 ]
+const inDiagram: ReadonlyArray<Break> = [
+  ["a name that means several elements is a part", "DiagramHost.ts", " || others.length > 0", ""],
+  ["a film's picture stays on the page", "DiagramHost.ts", "Page.evaluate(Schema.Unknown, clear), ", "Effect.void, "],
+  ["a page that comes later keeps real time", "DiagramHost.ts", `yield* clock("hold", last)\n      `, ""],
+  ["a film larger than its window is cut off", "DiagramHost.ts", "width > window.width || height > ", "0 > "],
+  ["a camera's turn is lost", "DiagramHost.ts", "down !== 0 || across !== 0 || scale !== tall", "false"],
+  ["poses are lost", "DiagramHost.ts", "poses.length > 0", "false"],
+  ["timers due in one step run in any order", "internal/pageTime.ts", "a.due - b.due", "b.due - a.due"],
+  ["a timer is late by its page's clock", "internal/pageTime.ts", "reach(Math.max(at, next[1].due))", "reach(at)"],
+  ["a page's date goes on while it is held", "internal/pageTime.ts", "isHeld ? epoch + at : ", ""]
+]
 
 interface Report {
   readonly testResults: ReadonlyArray<{
@@ -400,7 +411,8 @@ for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
 const breaks = [
   ...inCdp.map((it) => ({ it, source: "packages/cdp/src", tests: ["packages/cdp"] })),
   ...inBrowser.map((it) => ({ it, source: "packages/browser/src", tests: ["packages/browser", "checks"] })),
-  ...inStrokes.map((it) => ({ it, source: "packages/human-strokes/src", tests: ["packages/human-strokes"] }))
+  ...inStrokes.map((it) => ({ it, source: "packages/human-strokes/src", tests: ["packages/human-strokes"] })),
+  ...inDiagram.map((it) => ({ it, source: "packages/diagram/src", tests: ["packages/diagram"] }))
 ]
 const one = async ({ it: [what, file, from, to], source, tests }: typeof breaks[number], i: number) => {
   const copy = join(root, `${i}`)
