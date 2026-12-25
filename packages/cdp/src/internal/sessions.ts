@@ -67,6 +67,8 @@ export const makeSessions = (send: (message: string) => void) => {
     if (state.over !== undefined) return
     state.over = why
     for (const child of state.children) end(child, why)
+    // First of all, so that a program that keeps a list of sessions has this one off it before a command on it fails.
+    Deferred.doneUnsafe(state.ended, Exit.fail(why))
     for (const [id, call] of calls) {
       if (call.state !== state) continue
       calls.delete(id)
@@ -74,7 +76,6 @@ export const makeSessions = (send: (message: string) => void) => {
     }
     for (const followers of state.followers.values()) for (const follower of followers) follower.end(why)
     for (const holders of state.holders.values()) for (const holder of holders) holder.end(why)
-    Deferred.doneUnsafe(state.ended, Exit.fail(why))
   }
   /** Ends a session that Chrome doesn't know any more. */
   const drop = (state: State, why: SessionEnded) => {

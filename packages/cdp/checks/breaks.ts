@@ -7,6 +7,12 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "call.done(Exit.fail(new SessionEnded(",
     "void ((("
   ],
+  [
+    "a command fails before anybody knows that its session is over",
+    "internal/sessions.ts",
+    "    Deferred.doneUnsafe(state.ended, Exit.fail(why))",
+    "    queueMicrotask(() => Deferred.doneUnsafe(state.ended, Exit.fail(why)))"
+  ],
   ["nobody knows whether a command was sent", "internal/sessions.ts", ", unanswered: call.method", ""],
   [
     "a command to a session that is over waits",

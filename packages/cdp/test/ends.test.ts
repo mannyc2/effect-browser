@@ -68,6 +68,18 @@ it.effect("says of a command without an answer whether it was sent", () =>
       new Cdp.SessionEnded({ because: "closed" })
     ])
   }).pipe(Effect.scoped, chrome))
+it.effect("tells whoever follows the end of a session before a command on it fails", () =>
+  Effect.gen(function*() {
+    const tab = yield* Cdp.attach("tab")
+    const said: Array<string> = []
+    const command = Effect.flip(Effect.provideService(evaluate, Cdp.Session, tab))
+    const asked = yield* Effect.forkChild(Effect.andThen(command, Effect.sync(() => said.push("command"))))
+    const list = yield* Effect.forkChild(Effect.andThen(Effect.flip(tab.ended), Effect.sync(() => said.push("end"))))
+    yield* heard
+    yield* ends.closed
+    yield* Fiber.joinAll([asked, list])
+    assert.deepStrictEqual(said, ["end", "command"])
+  }).pipe(Effect.scoped, chrome))
 it.effect("ends only the session that ended", () =>
   Effect.gen(function*() {
     const tab = yield* Cdp.attach("tab")
