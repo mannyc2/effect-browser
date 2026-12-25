@@ -57,7 +57,9 @@ it.effect("goes the way of one person or another, and ends in the middle of its 
       concurrency: 1
     })
     for (const { last, points } of ways) {
-      const { at = 0, to: { x, y } = { x: 0, y: 0 } } = last ?? {}
+      const at = last?.at ?? 0
+      const x = last?.to.x ?? 0
+      const y = last?.to.y ?? 0
       assert.isTrue(x >= 914 && x <= 926 && y >= 314 && y <= 326, `it ended at ${x}, ${y}`)
       assert.isTrue(points.length > 4 && at > 100 && at <= 2000, `${points.length} points in ${at} ms`)
       assert.isTrue(Array.every(points, ({ at }, i) => i === 0 || at - (points[i - 1]?.at ?? 0) >= 16))
@@ -76,6 +78,18 @@ it.effect("arrives on time where the page is slow to follow", () =>
         assert.deepStrictEqual(slow.last?.to, quick.last?.to)
         const late = (slow.last?.at ?? Infinity) - (quick.last?.at ?? 0)
         assert.isTrue(late >= 0 && late <= 80, `it was ${late} ms late`)
+      }), { concurrency: 1, discard: true })
+  }).pipe(Effect.provide(nothing)))
+
+it.effect("makes a recorded way smaller where none is as short", () =>
+  Effect.gen(function*() {
+    yield* Effect.forEach(seeds, (seed) =>
+      Effect.map(follow({ x: 100, y: 400 }, spot(110, 400), seed), ({ last, points }) => {
+        assert.deepStrictEqual(last?.to, { x: 110, y: 400 })
+        const at = last?.at ?? 0
+        assert.isTrue(at > 50 && at < 1000, `it took ${at} ms`)
+        // No stroke travels more than one and a half times its length. The rest is for rounding.
+        assert.isTrue(Array.every(points, ({ to: { x, y } }) => Math.hypot(x - 100, y - 400) < 16))
       }), { concurrency: 1, discard: true })
   }).pipe(Effect.provide(nothing)))
 

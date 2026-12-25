@@ -1,6 +1,6 @@
 /**
- * Pointer paths recorded from people, in place of the ones that `Presentation` works out. The recordings are part of the
- * module, so nothing is read or fetched, and a path takes apart only the one that it follows.
+ * Pointer paths recorded from people, in place of those that `Presentation` works out. The recordings are part of the
+ * package's code, so nothing is read or fetched, and a path takes apart only the one that it follows.
  */
 import * as Page from "effect-browser/Page"
 import type * as Presentation from "effect-browser/Presentation"
@@ -17,11 +17,11 @@ import { recorded } from "./internal/recorded.ts"
 
 /** From the shortest to the longest. Each begins with its length in pixels. */
 const strokes = /*#__PURE__*/ String.split(recorded, ";")
-/** How many a path is chosen from: those whose length is the nearest, so that none is stretched much. */
+/** How many a path is chosen from: those whose length is the nearest, so that few are stretched much. */
 const choices = 30
 const Size = /*#__PURE__*/ Schema.Tuple([Schema.Finite, Schema.Finite])
 
-/** Where the pointer was at which millisecond, from 0, 0 on. Each sample is written as what it adds to the one before. */
+/** Where the pointer was at which millisecond, from 0, 0 on. A sample is written as what it adds to the one before. */
 const samplesOf = (stroke: string) =>
   Array.scan(
     Array.map(
@@ -29,12 +29,15 @@ const samplesOf = (stroke: string) =>
       (sample) => Array.map(String.split(sample, ","), (part) => globalThis.Number(part))
     ),
     { at: 0, x: 0, y: 0 },
-    ({ at, x, y }, [wait = 0, right = 0, down = 0]) => ({ at: at + wait, x: x + right, y: y + down })
+    ({ at, x, y }, [wait, right = 0, down = 0]) => ({ at: at + wait, x: x + right, y: y + down })
   )
 
 /**
  * A recorded path between two places, for `Presentation.Path`: one that a person took over about that distance, turned,
- * scaled and perhaps mirrored to fit, in the time that it took them. Like a pointer on a screen, it stops at the window's edges.
+ * scaled and perhaps mirrored to fit, in the time that it took them. Like a pointer on a screen, it stops at the edges.
+ *
+ * The recorded ones are 30 to 3,779 pixels long. A shorter way is one of the 30 shortest made smaller, and still takes
+ * its 0.1 to 0.8 seconds. Under 2 pixels there is no way to show, so the pointer is there at once.
  */
 export const path: Presentation.Way = (from, to) =>
   Stream.unwrap(Effect.gen(function*() {

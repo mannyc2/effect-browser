@@ -1,10 +1,14 @@
 /**
- * Writes `src/internal/recorded.ts`: some hundred strokes out of the 32,130 that the package had up to 0.3.0, where they were
- * 3 MB. `bun scripts/thin.ts FILE`, with the `data/strokes.bin.br` of `@effect-browser/human-strokes@0.3.0-beta.25`.
+ * Writes `src/internal/recorded.ts`: 507 of the 32,130 strokes that this package had up to 0.3.0, in 3 MB.
+ *
+ *   bun packages/human-strokes/scripts/thin.ts FILE
+ *
+ * FILE is the `data/strokes.bin.br` of `@effect-browser/human-strokes@0.3.0-beta.25`. Nothing here is left to chance,
+ * so the same file gives the same strokes.
  */
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { brotliDecompressSync } from "node:zlib"
+import { brotliDecompressSync, gzipSync } from "node:zlib"
 
 /** A screen shows no more than one place of the pointer in this many milliseconds. */
 const tick = 16
@@ -48,31 +52,41 @@ const all = Array.from({ length: unsigned() }, () => {
 })
 if (offset !== bytes.length) throw new Error("The file goes on after its last stroke.")
 
-/** Those of about the same length, in the order of the recordings, and of these some at even steps, so from every person. */
+/** Those of about the same length, in the order they were recorded. Some at even steps are then from every person. */
 const alike = Map.groupBy(all.filter(isPlain), ({ far }) => Math.floor(Math.log(far) / Math.log(1.1)))
-const chosen = [...alike.values()].flatMap((strokes) =>
-  strokes.length <= each ? strokes : Array.from({ length: each }, (_, i) => strokes[Math.floor(i * strokes.length / each)]!)
-).toSorted((a, b) => a.far - b.far)
+const chosen = [...alike.values()].flatMap((strokes) => {
+  const step = Math.max(1, strokes.length / each)
+  return Array.from({ length: Math.min(each, strokes.length) }, (_, i) => strokes[Math.floor(i * step)]!)
+}).toSorted((a, b) => a.far - b.far)
 
 const written = chosen.map(({ far, samples }) => {
   // From the end back, as the end has to stay.
-  const kept = samples.reduceRight<typeof samples>(
-    (kept, sample) => kept.length === 0 || (sample.at > 0 && kept[0]!.at - sample.at >= tick) ? [sample, ...kept] : kept,
-    []
-  )
+  const kept = samples.reduceRight<typeof samples>((kept, sample) => {
+    const [next] = kept
+    return next === undefined || (sample.at > 0 && next.at - sample.at >= tick) ? [sample, ...kept] : kept
+  }, [])
   const steps = kept.map(({ at, x, y }, i) => {
     const before = kept[i - 1] ?? { at: 0, x: 0, y: 0 }
     return [at - before.at, x - before.x, y - before.y].join(",")
   })
-  return [far, ...steps].join(" ")
+  return { count: kept.length, stroke: [far, ...steps].join(" ") }
 })
 const text = `/**
- * Ways that people took with the pointer, from the BOUN Mouse Dynamics Dataset by Metehan Yıldırım, Arjen Aykan Kılıç and
- * Emin Anarım, changed, under CC BY 4.0: see LICENSE-data. Written by \`scripts/thin.ts\`. After its length, a stroke has for
- * each sample the milliseconds since the one before, and the pixels to the right and down.
+ * Ways that people took with the pointer, from the BOUN Mouse Dynamics Dataset by Metehan Yıldırım, Arjen Aykan Kılıç
+ * and Emin Anarım, changed, under CC BY 4.0: see LICENSE-data. \`scripts/thin.ts\` wrote it. After its length, a stroke
+ * has for each sample the milliseconds since the one before, and the pixels to the right and down.
  */
 export const recorded: string =
-  "${written.join(";")}"
+  "${written.map(({ stroke }) => stroke).join(";")}"
 `
 writeFileSync(join(import.meta.dirname, "../src/internal/recorded.ts"), text)
-console.log(`${written.length} strokes of ${chosen[0]?.far} to ${chosen.at(-1)?.far} pixels, ${text.length} bytes`)
+
+const spread = (values: ReadonlyArray<number>) => {
+  const sorted = values.toSorted((a, b) => a - b)
+  return `${sorted[0]} to ${sorted.at(-1)}, half of them up to ${sorted[Math.floor(sorted.length / 2)]}`
+}
+console.log(`${all.length} strokes read, ${all.filter(isPlain).length} of them plain, ${chosen.length} written
+pixels:       ${spread(chosen.map(({ far }) => far))}
+milliseconds: ${spread(chosen.map(({ took }) => took))}
+samples:      ${spread(written.map(({ count }) => count))}
+bytes:        ${Buffer.byteLength(text)}, compressed ${gzipSync(text).length}`)

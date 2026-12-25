@@ -191,7 +191,8 @@ const scout = Agent.make("scout", {
   input: Schema.String,
   output: Hotel,
   instructions: "Answer with the help of the browser.",
-  toolkit: BrowserTools.toolkit
+  toolkit: BrowserTools.toolkit,
+  policy: { toolResultBounds: { maxBytes: 2_000_000 } } // by default, a picture over 50 KiB is left out
 })
 const sight = { // the run keeps none of these pictures, so its history stays small
   load: () =>
