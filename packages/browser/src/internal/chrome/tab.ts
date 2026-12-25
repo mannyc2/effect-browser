@@ -16,7 +16,7 @@ import type { Target } from "../page/actTypes.ts"
 import * as Changes from "../page/changes.ts"
 import { couldnt } from "../page/couldnt.ts"
 import { inWords, isLocator, isPoint, one } from "../page/find.ts"
-import { type Dialog, type Events as Told, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
+import { Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import * as Performing from "../page/performing.ts"
 import * as Time from "../page/time.ts"
 import * as Tree from "../page/tree.ts"
@@ -35,7 +35,9 @@ export interface Options {
   readonly info: Protocol.Target.TargetInfo
   readonly gate: Gate
   readonly last: Document.Last
-  readonly answer: (dialog: Dialog) => Effect.Effect<boolean | string>
+  /** The tabs that the program opened or did something in. A person or another program may be at the others. */
+  readonly own: Set<string>
+  readonly answer: Events.Answer
 }
 export interface Open {
   readonly page: Tab
@@ -50,7 +52,7 @@ export interface Open {
 export const make: (
   options: Options
 ) => Effect.Effect<Open, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
-  function*({ answer, browser, gate, info, last }) {
+  function*({ answer, browser, gate, info, last, own }) {
     const session = yield* here
     const gone = Effect.flip(session.ended)
     const { openerId, targetId } = info
@@ -58,7 +60,7 @@ export const make: (
     const events = yield* PubSub.unbounded<Take.Take<PageEvent>>()
     const tell: Performing.Tell = (event) =>
       Effect.flatMap(Time.now, (at) => PubSub.publish(events, [event({ at, page: id })]))
-    yield* Events.follow(targetId, tell, (dialog) => document.asking(answer(dialog)))
+    yield* Events.follow(targetId, tell, (...asked) => document.asking(answer(...asked)))
     // A tab that another one covers draws nothing and hardly takes input, unless it seems to be in front.
     yield* Cdp.tell(Emulation.setFocusEmulationEnabled({ enabled: true }))
     const document = yield* Document.follow(targetId, info.url, last)
@@ -85,6 +87,7 @@ export const make: (
       return Tree.meant(outline, ref, { ref })
     })
 
+    const acting = Effect.andThen(Effect.sync(() => own.add(targetId)), running)
     const reading = <A, E extends Reason>(tried: string, effect: Effect.Effect<A, E>) =>
       running.pipe(Effect.andThen(turns.acted), Effect.andThen(effect), Effect.mapError(couldnt(tried)))
     const page: Tab = {
@@ -96,7 +99,7 @@ export const make: (
         tell,
         turns,
         page: () => page,
-        ready: running,
+        ready: acting,
         url: Effect.map(document.run("location.href"), trusted<string>),
         urlToLeave: document.address,
         carryOut: Input.make(session, document, tell, () => page),
@@ -109,7 +112,7 @@ export const make: (
       ),
       settled: reading("wait until the page has settled", document.settled),
       still: reading("wait until the picture is still", pictures.still),
-      evaluate: (expression) => reading("run a function in the page", document.run(expression)),
+      evaluate: (expression) => Effect.andThen(acting, reading("run a function in the page", document.run(expression))),
       screenshot: (part, scale) => Effect.mapError(pictures.screenshot(part, scale), couldnt("take a screenshot")),
       screencast: Stream.mapError(pictures.screencast, couldnt("follow the picture")),
       changes: Stream.mapError(Changes.follow(document.seen, () => lastAct), couldnt("follow the changes")),
@@ -125,8 +128,7 @@ export const make: (
       ),
       addInitScript: (source) => Effect.mapError(addInitScript(source), couldnt("add an init script")),
       send: (method, ...params) => send(named(method)(...params)).pipe(Effect.mapError(couldnt(`send ${method}`))),
-      on: <K extends keyof Told>(event: K) =>
-        Stream.mapError(session.on(Cdp.event<K, Told[K][0]>(event)), couldnt(`follow ${event}`))
+      on: (event) => Stream.mapError(session.told(event), couldnt(`follow ${event}`))
     }
     return { page, start, tell, end: PubSub.end(events, Exit.void) }
   }

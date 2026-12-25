@@ -18,6 +18,7 @@ import { ending } from "../page/ending.ts"
 import { Browser, type Dialog, type Events, PageEvent, type Tab } from "../page/pageTypes.ts"
 import { next } from "../page/streams.ts"
 import { makeGate, owning } from "../page/turns.ts"
+import type { Answer } from "./events.ts"
 import * as Requests from "./requests.ts"
 import { here, named } from "./session.ts"
 import * as Tabs from "./tab.ts"
@@ -31,8 +32,7 @@ type OnDialog = (dialog: Dialog) => Effect.Effect<boolean | string>
 /** What a dialog gets where nobody answers: OK for an alert and for leaving, Cancel for the others. */
 export const usual = ({ kind }: Dialog): boolean => kind === "alert" || kind === "beforeunload"
 
-/** The Chrome whose session is at hand. */
-export const make = /*#__PURE__*/ Effect.gen(function*() {
+const making = /*#__PURE__*/ Effect.fnUntraced(function*(isShared: boolean) {
   const browser = yield* here
   const { ended } = yield* Cdp.Session
   const scope = yield* Effect.scope
@@ -43,20 +43,24 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
   const opened = yield* PubSub.unbounded<Take.Take<Tab>>()
   const setups = new Set<(tab: Tab) => Effect.Effect<void, never, Scope.Scope>>()
   const dialogs = new Set<OnDialog>()
-  const answer: OnDialog = (dialog) =>
+  const own = new Set<string>()
+  const answer: Answer = (dialog, isShown) =>
     Option.match(Array.last(Array.fromIterable(dialogs)), {
-      onNone: () => Effect.succeed(usual(dialog)),
+      // One that a person sees in a tab of their own is theirs to answer.
+      onNone: () => isShown && !own.has(dialog.page) ? Effect.never : Effect.succeed(usual(dialog)),
       onSome: (answer) => answer(dialog)
     })
 
   yield* Cdp.forEachTarget(
     Effect.fnUntraced(function*(info: Protocol.Target.TargetInfo) {
-      const tab = yield* Tabs.make({ browser, info, gate, last, answer })
+      if (!isShared || own.has(info.openerId ?? "")) own.add(info.targetId)
+      const tab = yield* Tabs.make({ browser, info, gate, last, own, answer })
       const open: Open = { ...tab, scope: yield* Effect.scope, isSetUp: false }
       tabs.add(open)
       // This waits first, so the tab is off the list before anybody else hears that it is gone.
       yield* Effect.flip(Cdp.ended).pipe(
         Effect.ensuring(Effect.sync(() => tabs.delete(open))),
+        Effect.ensuring(Effect.sync(() => own.delete(info.targetId))),
         Effect.flatMap(({ because }) =>
           because === "closed" || because === "crashed"
             ? tab.tell((on) => PageEvent.cases.Closed.make({ ...on, because }))
@@ -66,14 +70,21 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
         Effect.forkIn(scope, { startImmediately: true })
       )
       const { id, opener } = tab.page
-      // A set's loop also comes to what is added meanwhile.
-      for (const setup of setups) yield* setup(tab.page).pipe(owning(id))
-      open.isSetUp = true
-      yield* tab.start
-      yield* PubSub.publish(opened, [tab.page])
-      for (const { page, tell } of tabs) {
-        if (page.id === opener) yield* tell((on) => PageEvent.cases.OpenedTab.make({ ...on, tab: id }))
-      }
+      const isThere = Effect.gen(function*() {
+        open.isSetUp = true
+        yield* tab.start
+        yield* PubSub.publish(opened, [tab.page])
+        for (const { page, tell } of tabs) {
+          if (page.id === opener) yield* tell((on) => PageEvent.cases.OpenedTab.make({ ...on, tab: id }))
+        }
+      })
+      yield* Effect.gen(function*() {
+        // A set's loop also comes to what is added meanwhile.
+        for (const setup of setups) yield* setup(tab.page).pipe(owning(id))
+      }).pipe(
+        // Whoever waits for the tab would wait for ever for one that a setup closes, as where there are too many.
+        Effect.ensuring(isThere)
+      )
     }),
     { types: ["page"] }
   )
@@ -85,6 +96,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
   const newPage = Effect.gen(function*() {
     const watching = yield* PubSub.subscribe(opened)
     const { targetId } = yield* browser.send(Target.createTarget({ url: "about:blank" }))
+    own.add(targetId)
     const created = Stream.fromSubscription(watching).pipe(
       Stream.flattenTake,
       Stream.filter(({ id }) => id === targetId)
@@ -117,3 +129,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       Stream.mapError(browser.on(Cdp.event<K, Events[K][0]>(event)), couldnt(`follow ${event}`))
   })
 })
+/** The Chrome whose session is at hand, and all of its tabs. */
+export const make = /*#__PURE__*/ making(false)
+/** One that ran already, so a person or another program may be at the tabs that this program has nothing to do with. */
+export const join = /*#__PURE__*/ making(true)

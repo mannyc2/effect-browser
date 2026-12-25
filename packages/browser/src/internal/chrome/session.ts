@@ -1,9 +1,11 @@
 /** What a page does on the session at hand later, when no session is at hand any more, in the reasons that a page gives. */
 import * as Cdp from "@effect-browser/cdp/Cdp"
 import * as Effect from "effect/Effect"
+import type * as Queue from "effect/Queue"
+import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { BrowserLost, CommandFailed, PageGone } from "../../PageError.ts"
-import type { Commands } from "../page/pageTypes.ts"
+import type { Commands, Events } from "../page/pageTypes.ts"
 
 /** Commands that set something up, which Chrome answers with nothing. */
 export const answersNothing =
@@ -18,6 +20,18 @@ const asFailure = (error: Cdp.Failure): Failure => {
   if (error.because === "lost") return new BrowserLost({ cause: error.cause })
   return new PageGone({ because: error.because === "crashed" ? "crashed" : "closed" })
 }
+
+const streaming = <A>(
+  queue: Effect.Effect<Queue.Dequeue<A, Cdp.SessionEnded>, never, Cdp.Session | Scope.Scope>,
+  session: Cdp.SessionService
+): Stream.Stream<A, Failure> =>
+  Stream.unwrap(Effect.map(queue, Stream.fromQueue)).pipe(
+    Stream.provideService(Cdp.Session, session),
+    Stream.mapError(asFailure)
+  )
+/** What Chrome waits on in a tab, and nobody here answers. */
+const asks =
+  /^(Fetch\.(requestPaused|authRequired)|Debugger\.paused|FedCm\.dialogShown|DeviceAccess\.deviceRequestPrompted)$/
 
 /** The session of the browser, or of a tab. */
 export type Session = Effect.Success<typeof here>
@@ -40,10 +54,12 @@ export const here = /*#__PURE__*/ Effect.map(Cdp.Session, (session) => ({
     ),
   tell: <R>(commands: Effect.Effect<unknown, Cdp.Failure, R>): Effect.Effect<void, never, Exclude<R, Cdp.Session>> =>
     Effect.provideService(Cdp.tell(commands), Cdp.Session, session),
-  on: <A>(event: Cdp.Event<string, A>): Stream.Stream<A, Failure> =>
-    Stream.unwrap(Effect.map(Cdp.subscribe(event), Stream.fromQueue)).pipe(
-      Stream.provideService(Cdp.Session, session),
-      Stream.mapError(asFailure)
-    ),
+  on: <A>(event: Cdp.Event<string, A>): Stream.Stream<A, Failure> => streaming(Cdp.subscribe(event), session),
+  /** The events of a tab by name, for a program. What Chrome waits on there is the program's to answer while it follows it. */
+  told: <K extends keyof Events>(event: K): Stream.Stream<Events[K][0], Failure> => {
+    const named = Cdp.event<K, Events[K][0]>(event)
+    const queue = asks.test(event) ? Cdp.hold({ ...named, isQuestion: true }) : Cdp.subscribe(named)
+    return streaming(queue, session)
+  },
   ended: Effect.mapError(session.ended, asFailure)
 }))
