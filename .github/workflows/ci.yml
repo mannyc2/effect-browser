@@ -29,4 +29,6 @@ jobs:
         with:
           bun-version: "1.4.2"
       - run: bun install --frozen-lockfile
+      # Chrome tells of a crashed tab once its memory has been dumped, which takes more than a minute here. So dump none.
+      - run: echo core | sudo tee /proc/sys/kernel/core_pattern
       - run: bun run ready
