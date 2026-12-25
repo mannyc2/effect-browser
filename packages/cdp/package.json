@@ -1,6 +1,6 @@
 {
   "name": "@effect-browser/cdp",
-  "version": "0.4.0-alpha.0",
+  "version": "0.4.0-alpha.1",
   "description": "The Chrome DevTools Protocol for Effect: every command typed, no event lost, nothing left hanging",
   "license": "MIT",
   "repository": {

@@ -131,9 +131,21 @@ const outside = (world: World) => {
       case "GET releases":
         return [200, []]
       case "POST releases": {
-        const { tag_name, target_commitish } = JSON.parse(body)
-        happened.push(`GitHub releases ${tag_name}${target_commitish === commit ? "" : " of another commit"}`)
-        return [201, { id: 1, node_id: "1", tag_name, name: null, draft: false, prerelease: true, html_url: "" }]
+        const { body: notes, tag_name, target_commitish } = JSON.parse(body)
+        const what = `${tag_name}${target_commitish === commit ? "" : " of another commit"}${
+          notes ? "" : " without a word"
+        }`
+        happened.push(`GitHub releases ${what}`)
+        return [201, {
+          id: 1,
+          node_id: "1",
+          tag_name,
+          name: null,
+          draft: false,
+          prerelease: true,
+          html_url: "",
+          body: notes
+        }]
       }
       default:
         return [404, { message: "Not Found" }]

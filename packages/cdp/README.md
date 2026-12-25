@@ -28,7 +28,13 @@ It works with Chrome, Chromium, Edge and other browsers made from Chromium, with
 for programs that need the protocol itself: tools for performance, network, memory and debugging, recorders, crawlers. It has
 no functions to find or click a button. See [when to use something else](#when-to-use-something-else).
 
-It needs `effect` 4.2, and runs wherever Effect has a `Socket`: Node, Bun, Deno, a browser, a worker. It isn't on npm yet.
+It needs `effect` 4.2, and runs wherever Effect has a `Socket`: Node, Bun, Deno, a browser, a worker:
+
+```sh
+npm install @effect-browser/cdp@alpha effect
+```
+
+**This is an early version.**
 
 - [Connect](#connect)
 - [Commands](#commands)

@@ -1,6 +1,6 @@
 {
   "name": "@effect-browser/chromium",
-  "version": "0.4.0-alpha.0",
+  "version": "0.4.0-alpha.1",
   "description": "Starts a local Chrome for effect-browser",
   "license": "MIT",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "@effect-browser/diagram",
-  "version": "0.4.0-alpha.0",
+  "version": "0.4.0-alpha.1",
   "description": "Plays and records effect-diagram's films over a page that effect-browser drives",
   "license": "MIT",
   "repository": {

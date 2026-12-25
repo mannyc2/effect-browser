@@ -4,7 +4,7 @@
  *   1. npm trusts `release.yml` of this repository, run from main, to hand it new versions
  *   2. GitHub runs that workflow, which builds the packages and hands them over. Nobody can install them yet
  *   3. the owner confirms on npm's page, and npm publishes them
- *   4. GitHub gets a release, with its tag
+ *   4. GitHub gets a release, with its tag and what `notes.md` says of this version
  *
  * It runs on the owner's machine, where npm's page can open. Steps that are done are not done again, so a release that
  * stopped goes on from there, and with no new version there is nothing to do.
@@ -16,6 +16,7 @@ import * as Output from "alchemy/Output"
 import * as RemovalPolicy from "alchemy/RemovalPolicy"
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as ChildProcess from "effect/process/ChildProcess"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
@@ -114,13 +115,14 @@ export const program = Effect.gen(function*() {
     }), { concurrency: 1 })
   const staged = yield* Stage({ packages, trusted: Output.all(...Array.map(trusted, ({ id }) => id)) })
   const published = yield* Publish({ packages, commit: staged.commit })
+  const fs = yield* FileSystem.FileSystem
   const release = yield* GitHub.Release("release", {
     owner,
     repository: repo,
     tagName: tag,
     targetCommitish: published.commit,
     prerelease: tag.includes("-"),
-    generateReleaseNotes: true
+    body: yield* Effect.orDie(fs.readFileString(new URL("notes.md", import.meta.url).pathname))
   }).pipe(RemovalPolicy.retain())
   return { release: release.htmlUrl }
 })

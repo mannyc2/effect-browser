@@ -1,6 +1,6 @@
 {
   "name": "effect-browser",
-  "version": "0.4.0-alpha.0",
+  "version": "0.4.0-alpha.1",
   "description": "Use Chrome from Effect programs, by steps of your own or a language model's",
   "license": "MIT",
   "repository": {

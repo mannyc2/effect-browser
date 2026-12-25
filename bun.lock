@@ -37,7 +37,7 @@
     },
     "packages/browser": {
       "name": "effect-browser",
-      "version": "0.4.0-alpha.0",
+      "version": "0.4.0-alpha.1",
       "dependencies": {
         "@effect-browser/cdp": "workspace:*",
         "devtools-protocol": "0.0.1781925",
@@ -52,7 +52,7 @@
     },
     "packages/cdp": {
       "name": "@effect-browser/cdp",
-      "version": "0.4.0-alpha.0",
+      "version": "0.4.0-alpha.1",
       "dependencies": {
         "devtools-protocol": "0.0.1781925",
       },
@@ -68,7 +68,7 @@
     },
     "packages/chromium": {
       "name": "@effect-browser/chromium",
-      "version": "0.4.0-alpha.0",
+      "version": "0.4.0-alpha.1",
       "dependencies": {
         "@effect-browser/cdp": "workspace:*",
       },
@@ -82,7 +82,7 @@
     },
     "packages/diagram": {
       "name": "@effect-browser/diagram",
-      "version": "0.4.0-alpha.0",
+      "version": "0.4.0-alpha.1",
       "devDependencies": {
         "effect-browser": "workspace:*",
         "effect-diagram": "3.0.0",
@@ -95,7 +95,7 @@
     },
     "packages/human-strokes": {
       "name": "@effect-browser/human-strokes",
-      "version": "0.4.0-alpha.0",
+      "version": "0.4.0-alpha.1",
       "devDependencies": {
         "effect-browser": "workspace:*",
       },

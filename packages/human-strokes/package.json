@@ -1,6 +1,6 @@
 {
   "name": "@effect-browser/human-strokes",
-  "version": "0.4.0-alpha.0",
+  "version": "0.4.0-alpha.1",
   "description": "Pointer paths recorded from people, for effect-browser",
   "license": "(MIT AND CC-BY-4.0)",
   "repository": {
