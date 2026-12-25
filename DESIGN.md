@@ -63,6 +63,10 @@ ours. Every public function that does something is a span.
   of a new document. For a part beyond the window it tells the page for a moment that its window is one pixel wide. A picture
   under way while a page goes elsewhere is never answered, so it is asked for again in the new document: 7 pairs of 20 were lost
   before that, and none of 260 now.
+- **A Chrome started here leaves nothing behind, unless asked to.** Its temporary files go into the folder of its profile, which
+  is removed in the end; an installed Chrome left up to 400 KB elsewhere each time. A profile to keep is closed the way a person
+  closes a browser. A signal ends Chrome before it has written down what pages stored: in 4 tries an installed Chrome lost the
+  cookies twice and `localStorage` each time, a headless shell the cookies each time.
 - **A change follows an act** if it comes within three seconds, unless that part of the page goes on by itself: its words
   changed twice in the last ten seconds without an act, as a clock's do, or lines came and went, as in a chat.
 - **A page is settled** when it has loaded and nothing new has shown for half a second: 5 seconds at most, and one and a half
