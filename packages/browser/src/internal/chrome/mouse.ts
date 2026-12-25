@@ -98,8 +98,8 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
   /** Goes there and presses nothing. At a point it doesn't matter what is there by then. */
   const hover = (aimed: Aimed) =>
     aimed.at === undefined
-      ? Effect.asVoid(goTo(aimed, "click", Effect.void))
-      : Effect.flatMap(place(aimed, "click"), ({ box }) => moveTo(box))
+      ? Effect.asVoid(goTo(aimed, "hover", Effect.void))
+      : Effect.flatMap(place(aimed, "hover"), ({ box }) => moveTo(box))
   /** Goes after what it has pressed, where the page has moved that since. */
   const follow = (aimed: Aimed) =>
     place(aimed, "show").pipe(

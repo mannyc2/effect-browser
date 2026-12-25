@@ -32,8 +32,8 @@ interface Turn {
   readonly nth: number
   /** What a guard of an act on this page does goes first, then what a guard elsewhere or a holder does, then all else. */
   readonly rank: 0 | 1 | 2
-  /** The acts whose guards ask for it, and the hold that it is done in. */
-  readonly own: ReadonlySet<unknown>
+  /** The acts whose guards ask for it, and the holds that it is done in, also one that its own guard has put around it. */
+  own: ReadonlySet<unknown>
   /** Its guards let it pass, so nothing sets it aside now. */
   isBeingDone: boolean
 }
@@ -107,10 +107,11 @@ export const makeGate: Effect.Effect<Gate> = /*#__PURE__*/ Effect.sync(() => {
         const now = yield* TxRef.get(state)
         const rank = isHere(now, own) ? 2 : isAmong([...now.asked, ...now.holders], own) ? 1 : 0
         const turn: Turn = { page, nth: last++, rank, own, isBeingDone: false }
-        const again = Effect.flatMap(
-          TxRef.get(state),
-          ({ underWay }) => Array.contains(underWay, turn) ? Effect.void : begin(turn)
-        )
+        const again = Effect.gen(function*() {
+          if (Array.contains((yield* TxRef.get(state)).underWay, turn)) return
+          turn.own = new Set(Array.filter(yield* Own, (one) => one !== turn))
+          yield* begin(turn)
+        })
         const setBeingDone = (is: boolean) =>
           Effect.sync(() => {
             turn.isBeingDone = is

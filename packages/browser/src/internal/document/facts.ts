@@ -69,6 +69,19 @@ export const facts = (
     if (naming.length === 0 || !naming.some(isHidden)) return undefined
     return naming.map(({ textContent }) => textContent).join(" ")
   }
+  /** The shadow roots and frames so far, by number. An id is unique in one of them only, and an outline has them all in one. */
+  const trees = new WeakMap<Node, number>()
+  let treeCount = 0
+  /** What is added to an id, so that it is no other's. The page's own stay as they are. */
+  const markOf = (e: Element): string => {
+    const root = e.getRootNode()
+    if (root === document) return ""
+    const nth = trees.get(root) ?? ++treeCount
+    trees.set(root, nth)
+    return `@${nth}`
+  }
+  const marked = (e: Element, { name, value }: Attr): string =>
+    /^(id|for|aria-labelledby)$/.test(name) ? value.replace(/\S+/g, (id) => id + markOf(e)) : value
   /** Its attributes that tell it apart. It may be in something that is turned off. */
   const attrsOf = (e: Element, isOff: boolean): Record<string, string> => {
     const role = e.getAttribute("role") ?? roleOf(e)
@@ -77,7 +90,7 @@ export const facts = (
     const { parentElement: around } = e
     return {
       ...(is(e, "summary") && is(around, "details") && { "aria-expanded": `${around.open}` }),
-      ...Object.fromEntries(own.map(({ name, value }) => [name, value])),
+      ...Object.fromEntries(own.map((one) => [one.name, marked(e, one)])),
       ...(role && { role }),
       ...(called && { "aria-label": called }),
       ...(isControl(e) && (isOff || e.matches(":disabled")) && { disabled: "" })

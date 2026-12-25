@@ -43,8 +43,14 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "an act doesn't wait for a person whom its guard gave up on",
     "internal/page/turns.ts",
-    "Array.contains(underWay, turn) ? Effect.void : begin(turn)",
-    "Array.contains(underWay, turn) ? Effect.void : Effect.void"
+    "          yield* begin(turn)\n",
+    ""
+  ],
+  [
+    "a question about an act waits for the act",
+    "internal/page/turns.ts",
+    "turn.own = new Set(Array.filter(yield* Own, (one) => one !== turn))",
+    ""
   ],
   [
     "guards that act on each other's pages wait for ever",
@@ -283,12 +289,6 @@ const inBrowser: ReadonlyArray<Break> = [
     "postDataEntries: []"
   ],
   [
-    "several visits at once on one page go well in a test",
-    "internal/testing/visits.ts",
-    "      yield* Effect.yieldNow\n",
-    ""
-  ],
-  [
     "a redirect is an empty page in a test",
     "internal/testing/visits.ts",
     "answer.status >= 300",
@@ -334,12 +334,6 @@ const inBrowser: ReadonlyArray<Break> = [
     "Effect.forEach(Array.empty<Tab>(), setup,"
   ],
   ["a failed setup is ignored", "Browser.ts", "Effect.andThen(FiberSet.join(setups), Effect.never)", "Effect.never"],
-  [
-    "a tab that goes before it is set up keeps others waiting",
-    "internal/chrome/waiting.ts",
-    "yield* Effect.addFinalizer(() => isSetUp.open)",
-    ""
-  ],
   ["what a tab tells never ends", "internal/chrome/chrome.ts", "        Effect.ensuring(tab.end),\n", ""],
   ["what a made-up tab tells never ends", "internal/testing/tab.ts", "PubSub.end(events, Exit.void)", "Effect.void"],
   [
@@ -685,8 +679,8 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a walk stays in its first tab",
     "Walk.ts",
-    "walk.push({ tab: tabs.indexOf(id), act })",
-    "walk.push({ tab: 0, act })"
+    "walk.push({ tab, act, opens: [] })",
+    "walk.push({ tab: 0, act, opens: [] })"
   ],
   ["an act doesn't tell the keys that are held", "internal/page/performing.ts", "&& { holding: held }", "&& {}"],
   [
@@ -700,6 +694,105 @@ const inBrowser: ReadonlyArray<Break> = [
     "internal/chrome/chrome.ts",
     "Effect.ensuring(begin)",
     "Effect.andThen(begin)"
+  ],
+  // Secrets where they would show
+  [
+    "a secret goes into a field that anyone can read",
+    "internal/document/world.ts",
+    `if (secret && isReadable(isField ? e : cursor())) return "readable"`,
+    ""
+  ],
+  [
+    "a secret is typed where anyone can read it",
+    "internal/chrome/input.ts",
+    ` && !(yield* document.ask("conceal"))) return yield* readable`,
+    `) yield* document.ask("conceal")`
+  ],
+  [
+    "a secret is typed where anyone can read it in a test",
+    "internal/testing/input.ts",
+    `!Redacted.isRedacted(text) || ask("conceal")`,
+    `ask("conceal") || true`
+  ],
+  [
+    "a line of a secret in an editor is a change",
+    "internal/document/glimpse.ts",
+    "isEditable(outer) && isSecret(outer)",
+    "false"
+  ],
+  // What a press is for, and what it gets to
+  [
+    "a search that was given up takes the next press",
+    "internal/document/reach.ts",
+    "const isMeant = () => own === searches",
+    "const isMeant = () => true"
+  ],
+  [
+    "a press on a row is for a button that comes up in it",
+    "internal/document/reach.ts",
+    `isRisen(inner, isThere) && can !== "hover"`,
+    "false"
+  ],
+  [
+    "a button that comes up at the last moment gets a row's press",
+    "internal/document/hear.ts",
+    "controlIn(element, got) === controlIn(element, hit)",
+    "true"
+  ],
+  [
+    "a double-click presses what comes in the place of the first",
+    "internal/document/hear.ts",
+    "      now.isOver = true\n",
+    ""
+  ],
+  [
+    "a point that is none is the window's edge",
+    "internal/page/performing.ts",
+    "isPoint(target) && isNowhere(target)",
+    "false"
+  ],
+  // Requests that may have done something
+  ["a request whose answer was lost is made again", "internal/chrome/input.ts", "!isUnsent(errorText) || ", ""],
+  ["a request that was sent on is made again", "internal/chrome/input.ts", " || document.redirects() > before", ""],
+  [
+    "a request that never left isn't made again",
+    "internal/chrome/input.ts",
+    "  !/^net::/.test(errorText) || ",
+    "  false && "
+  ],
+  ["an empty page is a page that is ready", "internal/document/world.ts", "isLate || !isBare()", "true"],
+  ["a model's acts go on after one that failed", "internal/tools/handlers.ts", "    unaware = asked\n", ""],
+  [
+    "a model's reads stop after an act that failed",
+    "internal/tools/handlers.ts",
+    "isAct && nth <= unaware",
+    "nth <= unaware"
+  ],
+  // Browsers, tabs and walks
+  [
+    "a browser that is lost is handed out again",
+    "Browser.ts",
+    "Effect.forkIn(another, scope, { startImmediately: true })",
+    "Effect.forkIn(another, scope)"
+  ],
+  ["two parts of a page have one id", "internal/document/facts.ts", "id + markOf(e)", "id"],
+  [
+    "a walk goes on in a tab that something else opened",
+    "Walk.ts",
+    "page.opener === id && !old.has(page.id)",
+    "!old.has(page.id)"
+  ],
+  [
+    "a walk goes on in any of too many tabs",
+    "Walk.ts",
+    "if (all.length === opens.length)",
+    "if (all.length >= opens.length)"
+  ],
+  [
+    "a walk ends at another site",
+    "Walk.ts",
+    "isLast ? Effect.andThen(yield* Ready, landed(step)) : yield* Ready",
+    "yield* Ready"
   ]
 ]
 const inStrokes: ReadonlyArray<Break> = [

@@ -23,7 +23,21 @@ export const makeWorld = (
   makeSight: typeof see
 ): World => {
   const own = makeParts()
-  const { canFill, element, holds, is, isEditable, isElement, isInput, labelOf, lastRef, refOf } = own
+  const {
+    canFill,
+    element,
+    holds,
+    is,
+    isEditable,
+    isElement,
+    isFrame,
+    isInput,
+    isSecret,
+    labelOf,
+    lastRef,
+    refOf,
+    textIn
+  } = own
   const watched = new WeakSet<Node>()
   let changedAt = performance.now()
   /** When something new showed last, or went. A clock or a price that changes in place is no news. */
@@ -70,17 +84,23 @@ export const makeWorld = (
 
   const hearing = makeHearing(own)
   const { arrival, conceal, expect, follow, followed, isStrayed, successor } = hearing
-  const { arm, at, cursor, frame, place, unfit } = makeReach(own, hearing)
+  const { arm, at, cursor, endSearch, frame, place, unfit } = makeReach(own, hearing)
   const entered = (e: Element) => {
     e.dispatchEvent(new Event("input", { bubbles: true, composed: true }))
     e.dispatchEvent(new Event("change", { bubbles: true }))
   }
-  /** Puts the cursor in a field, on all that is in it. */
-  const selectAllOf = (e: Element) => {
+  const enter = (e: Element) => {
     if (!holds(e, cursor()) && "focus" in e && typeof e.focus === "function") e.focus()
+  }
+  const isReadable = (e: Element | null | undefined) => !!e && canFill(e) && !isSecret(e)
+  const selectAllOf = (e: Element) => {
     if (is(e, "input", "textarea")) e.select()
     else e.ownerDocument.getSelection()?.selectAllChildren(e)
   }
+  /** Whether nothing is there to see, as before a script has drawn the page. What a component or a frame has isn't told apart. */
+  const isBare = () =>
+    location.protocol !== "about:" && textIn(document.body ?? document.documentElement).trim() === "" &&
+    ![...document.querySelectorAll("*")].some((e) => e.matches(pictures) || isFrame(e) || e.shadowRoot)
   return {
     ...makeSight(own),
     element,
@@ -101,7 +121,12 @@ export const makeWorld = (
       const isField = canFill(e)
       // What isn't a field may have one in it, which has the cursor by the press alone.
       if (!isField && isStrayed()) return "gone"
-      if (isField) follow(e)
+      if (isField) {
+        follow(e)
+        enter(e)
+      }
+      // Some fields are for a password only once they have the cursor, so that the browser doesn't fill them in.
+      if (secret && isReadable(isField ? e : cursor())) return "readable"
       if (secret) conceal()
       if (isInput(e, /^(date|time|datetime-local|month|week|color|range)$/)) return "value"
       if (isField) selectAllOf(e)
@@ -110,7 +135,11 @@ export const makeWorld = (
       if (at) follow(at)
       return isField ? "text" : "other"
     },
-    conceal,
+    conceal: () => {
+      if (isReadable(followed())) return false
+      conceal()
+      return true
+    },
     rest: async (left) => {
       const e = followed()
       const hasRoom = (letters: number) =>
@@ -154,6 +183,7 @@ export const makeWorld = (
     arm,
     focused: (last) => {
       lastRef(last)
+      endSearch()
       const e = cursor()
       if (!e) return undefined
       expect(e)
@@ -173,9 +203,9 @@ export const makeWorld = (
       for (;;) {
         const now = performance.now()
         const quietFor = (at: number) => now - Math.max(from, at) >= ms
-        if (document.readyState === "complete" && quietFor(newsAt) && (quietFor(changedAt) || now - from >= 3 * ms)) {
-          return
-        }
+        const isLate = now - from >= 3 * ms
+        const isQuiet = document.readyState === "complete" && quietFor(newsAt) && (isLate || quietFor(changedAt))
+        if (isQuiet && (isLate || !isBare())) return
         await new Promise((resolve) => setTimeout(resolve, 30))
       }
     }

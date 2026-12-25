@@ -10,13 +10,13 @@ import * as Schedule from "effect/Schedule"
 import * as String from "effect/String"
 import { format } from "../../Act.ts"
 import { Patience } from "../../Page.ts"
-import { NotUsable, PageError, type Reason } from "../../PageError.ts"
+import { NotUsable, PageError, type Reason, Refused } from "../../PageError.ts"
 import { Act, type Request, type Target } from "./actTypes.ts"
 import { withoutSecrets } from "./addresses.ts"
 import { isSame, pinned, placeOf } from "./approval.ts"
 import type { Done } from "./changes.ts"
 import { couldnt } from "./couldnt.ts"
-import { inWords, isPoint } from "./find.ts"
+import { inWords, isNowhere, isPoint } from "./find.ts"
 import * as Keys from "./keys.ts"
 import type { Element, Point } from "./outlineTypes.ts"
 import { type Id, PageEvent, type Tab } from "./pageTypes.ts"
@@ -56,11 +56,16 @@ const isMoving = (reason: Reason) => reason._tag === "NotUsable" && reason.becau
 /** Whether an act came to nothing at all, so that the page can't have noticed it. A drag may have begun. */
 const isMiss = (act: Act, reason: Reason) =>
   act._tag !== "Drag" &&
-  (reason._tag === "NotFound" || reason._tag === "NotUsable" && reason.because !== "replaced")
+  (reason._tag === "NotFound" || reason._tag === "Refused" ||
+    reason._tag === "NotUsable" && reason.because !== "replaced")
 const pointOf = (target: Target | undefined) => target !== undefined && isPoint(target) ? target : undefined
 const pointsOf = (request: Request): Points => ({
   on: pointOf("on" in request ? request.on : "over" in request ? request.over : undefined),
   to: request._tag === "Drag" ? pointOf(request.to) : undefined
+})
+/** A `Redacted` says that nobody may read it, and what a plain field holds is told to whoever reads the page. */
+export const readable = /*#__PURE__*/ new Refused({
+  why: "this field isn't for a secret, so anyone could read it there. If that is fine, give the text itself."
 })
 /** What is written in a field for a secret is one, though the program may not say so. */
 const written = ({ isSecret }: Element, text: string | Redacted.Redacted) =>
@@ -85,7 +90,11 @@ const tried = (request: Request): string => {
 }
 
 /** What a tab's `perform` does, in this kind of browser. */
-export const make = ({ aim, carryOut, did, page, ready, tell, turns, url, urlToLeave }: Doing): Tab["perform"] => {
+export const make = ({ carryOut, did, page, ready, tell, turns, url, urlToLeave, ...doing }: Doing): Tab["perform"] => {
+  const aim: Doing["aim"] = (target) =>
+    !Predicate.isString(target) && isPoint(target) && isNowhere(target)
+      ? Effect.fail(new NotUsable({ target: inWords(target), because: "hidden" }))
+      : doing.aim(target)
   /** The page it is done to, and the keys that are held there. */
   const placeAt = (url: Doing["url"]) =>
     Effect.zipWith(url, Held, (url, held) => ({

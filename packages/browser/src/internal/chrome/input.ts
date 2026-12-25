@@ -14,7 +14,7 @@ import { withoutSecrets } from "../page/addresses.ts"
 import * as Keys from "../page/keys.ts"
 import type { Element } from "../page/outlineTypes.ts"
 import type { Tab } from "../page/pageTypes.ts"
-import type { Doing, Tell } from "../page/performing.ts"
+import { type Doing, readable, type Tell } from "../page/performing.ts"
 import { quoted } from "../page/text.ts"
 import { Held } from "../page/turns.ts"
 import type { Document } from "./document.ts"
@@ -27,6 +27,11 @@ const isPress = /*#__PURE__*/ Act.isAnyOf(["Click", "Drag", "Type", "Press"])
 /** What Chrome says where the tab stays as it is. The server may have got the request, and done what that asks for. */
 const aborted = "net::ERR_ABORTED"
 const refused = `${aborted}, as where a rule blocks it, the page refuses to be left, or the answer has no page`
+/** What Chrome says where it hasn't asked the server. After all else, such as a line that broke, the server may have done it. */
+const isUnsent = (errorText: string) =>
+  !/^net::/.test(errorText) || /^net::ERR_(NAME|ADDRESS|CERT|PROXY|TUNNEL|SOCKS|FILE)_/.test(errorText) ||
+  /^net::ERR_(INTERNET_DISCONNECTED|CONNECTION_(REFUSED|FAILED|TIMED_OUT)|UNSAFE_PORT)$/.test(errorText) ||
+  /^net::ERR_(INVALID_URL|(DISALLOWED|UNKNOWN)_URL_SCHEME|BLOCKED_BY_(CLIENT|ADMINISTRATOR))$/.test(errorText)
 const isWriting = /*#__PURE__*/ Act.isAnyOf(["Fill", "Type"])
 
 /** For how many letters at most keys are pressed. A longer text is put in a field at once, as each key takes the page time. */
@@ -128,7 +133,7 @@ export const make = (
         return yield* Mouse.unusable(element, unfit ?? "wrong kind")
       }
       yield* reached
-      if (Redacted.isRedacted(text)) yield* document.ask("conceal")
+      if (Redacted.isRedacted(text) && !(yield* document.ask("conceal"))) return yield* readable
       yield* write(text, { element, isField, gone: "replaced", isHere })
     }
   )
@@ -140,6 +145,7 @@ export const make = (
       yield* goTo(field, "fill", reached)
       yield* press("left", 1)
       const got = yield* document.ask("focus", element.ref, Redacted.isRedacted(written))
+      if (got === "readable") return yield* readable
       if (got === "gone" || got === "other" && at === undefined) return yield* Mouse.unusable(element, "moving")
       if (got === "value") return yield* document.ask("set", element.ref, text)
       // What is at a point may hold a field that our script can't reach, as a frame of another site does.
@@ -153,6 +159,7 @@ export const make = (
 
   const goto = Effect.fnUntraced(function*(url: string, reached: Effect.Effect<void, Reason>) {
     yield* document.freed
+    const before = document.redirects()
     const { errorText = "", isDownload = false } = yield* session.send(Page.navigate({ url })).pipe(
       Effect.catchTag("CommandFailed", ({ message }) => Effect.succeed({ errorText: message, isDownload: false })),
       // Without an answer from Chrome, the server may have got the request all the same.
@@ -160,7 +167,7 @@ export const make = (
       // The tab would go there still, and until then Chrome asks the page that shows nothing.
       Effect.onInterrupt(() => session.tell(Page.stopLoading()))
     )
-    if (errorText === "" || errorText === aborted) yield* reached
+    if (!isUnsent(errorText) || errorText === "" || document.redirects() > before) yield* reached
     if (errorText === "") return
     const why = errorText === aborted ? refused : errorText
     return yield* new NotLoaded({ url: withoutSecrets(url), why: isDownload ? "it is a file to download" : why })

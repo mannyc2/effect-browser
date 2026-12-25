@@ -23,7 +23,8 @@ import * as String from "effect/String"
 import { play } from "./model.ts"
 
 const site = TestBrowser.layer({
-  "https://a.example": `<title>A</title><button>One</button><button>Two</button><label>Name <input></label>`,
+  "https://a.example": `<title>A</title><button>One</button><button>Two</button><label>Name <input></label>
+    <label>Pin <input type="password"></label>`,
   "https://a.example/b": `<title>B</title><button>One</button>`
 })
 const one = Page.click(Locator.text("One"))
@@ -88,6 +89,18 @@ describe("a pause", () => {
       yield* Act.pauseUntil(Effect.andThen(one, Act.pauseUntil(two)))
       yield* one
       assert.deepStrictEqual(Array.drop(yield* TestBrowser.acts, 1), [`click "One"`, `click "Two"`, `click "One"`])
+    }).pipe(Effect.provide(site)))
+
+  it.live("may have an act and the question about it in it", () =>
+    Effect.gen(function*() {
+      const { log, note } = notes()
+      const asked = Act.transform((perform, act) =>
+        Act.pauseUntil(Effect.andThen(note(`may I ${Act.format(act)}?`), perform))
+      )
+      yield* Effect.andThen(Page.goto("https://a.example"), one).pipe(asked, Effect.timeout("2 seconds"))
+      yield* two
+      assert.deepStrictEqual(log, ["may I go to https://a.example?", `may I click "One"?`])
+      assert.deepStrictEqual(Array.drop(yield* TestBrowser.acts, 1), [`click "One"`, `click "Two"`])
     }).pipe(Effect.provide(site)))
 
   it.live("may be a guard's, in several tabs at once, before the act that it is for", () =>
@@ -372,9 +385,9 @@ it.effect("a secret stays out of words, data and errors", () =>
     const keep = Effect.fnUntraced(function*(act: Act.Act) {
       said.push(Act.format(act), yield* Effect.orDie(toJson(act)))
     })
-    yield* Page.fill(Locator.label("Name"), secret).pipe(Act.guard(keep))
-    said.push((yield* Effect.flip(Page.fill(Locator.label("Nome"), secret))).message, yield* Page.text)
-    assert.strictEqual(said[0], `fill "Name" with <redacted>`)
+    yield* Page.fill(Locator.label("Pin"), secret).pipe(Act.guard(keep))
+    said.push((yield* Effect.flip(Page.fill(Locator.label("Pine"), secret))).message, yield* Page.text)
+    assert.strictEqual(said[0], `fill "Pin" with <redacted>`)
     assert.include(said[1], "<redacted>")
     assert.notInclude(Array.join(said, "\n"), "hunter2")
   }).pipe(Effect.provide(site)))

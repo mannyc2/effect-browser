@@ -201,6 +201,74 @@ describe("a walk", () => {
       assert.include(alone, `Couldn't click "Agree": nothing matches the tab that opened then.`)
     }))
 
+  it.effect("does each act in the tab that its own act opened, though others opened before it or beside it", () =>
+    Effect.gen(function*() {
+      const link = (name: string) => Page.click(Locator.role("link", { name }))
+      const site = {
+        "https://shop.example": `<a href="/lamp" target="_blank">Lamp</a> <a href="/desk" target="_blank">Desk</a>`,
+        "https://shop.example/lamp": `<title>Lamp</title><button>Add</button>`,
+        "https://shop.example/desk": `<title>Desk</title><button>Add</button>`
+      }
+      /** Looks at the lamp, and buys the desk. */
+      const buying = Effect.gen(function*() {
+        yield* Page.goto("https://shop.example")
+        yield* link("Lamp")
+        yield* Page.click(button("Add")).pipe(Effect.provide(Page.layerOpenedBy(link("Desk"))))
+      })
+      const [, walk] = yield* Walk.record(buying).pipe(Effect.provide(TestBrowser.layer(site)))
+      assert.deepStrictEqual(Array.map(walk, ({ opens, tab }) => [tab, opens]), [[0, undefined], [0, [1]], [0, [2]], [
+        2,
+        undefined
+      ]])
+      const added: Array<string> = []
+      const noting = Act.transform((perform, act) =>
+        act._tag === "Click" && act.element.name === "Add"
+          ? Effect.andThen(Effect.map(Page.title, (title) => added.push(title)), perform)
+          : perform
+      )
+      yield* Walk.replay(walk).pipe(noting, Effect.provide(TestBrowser.layer(site)))
+      assert.deepStrictEqual(added, ["Desk"])
+
+      // Another part of the program opens a window of its own just then.
+      const besides = Effect.gen(function*() {
+        const other = Page.goto("https://shop.example").pipe(
+          Effect.andThen(link("Lamp")),
+          Effect.provide(Page.layer)
+        )
+        const crowding = Act.transform((perform, act) =>
+          act._tag === "Click" && act.element.name === "Desk" ? Effect.andThen(Effect.orDie(other), perform) : perform
+        )
+        yield* Walk.replay(walk).pipe(crowding, noting)
+      })
+      yield* besides.pipe(Effect.provide(TestBrowser.layer(site)))
+      assert.deepStrictEqual(added, ["Desk", "Desk"])
+
+      // An advert that opens by the same press: nothing tells which is meant.
+      const advert = Act.transform((perform, act) =>
+        act._tag === "Click" && act.element.name === "Desk" ? Effect.andThen(link("Lamp"), perform) : perform
+      )
+      const stopped = yield* Walk.replay(walk).pipe(
+        advert,
+        noting,
+        Effect.flip,
+        Effect.provide(TestBrowser.layer(site))
+      )
+      assert.include(stopped.message, "2 tabs opened before it, and 1 when it was recorded.")
+      assert.deepStrictEqual([stopped.left.length, added.length], [1, 2])
+    }))
+
+  it.effect("stops where its last act leads to another site", () =>
+    Effect.gen(function*() {
+      const pay = Effect.andThen(Page.goto("https://a.example"), Page.click(Locator.role("link", { name: "Pay" })))
+      const site = (to: string) => ({ "https://a.example": `<a href="${to}">Pay</a>`, [to]: "<title>Pay</title>" })
+      const walked = ["go to https://a.example", `click "Pay"`]
+      const [here, there] = ["https://pay.example/1", "https://pay.example/2"]
+      assert.deepStrictEqual(yield* again(site(here), pay, site(there)), [...walked, "done"])
+      const [, , other] = yield* again(site(here), pay, site("https://other.example/1"))
+      const why = `it led to https://other.example/1, and to https://pay.example/1 when it was recorded.`
+      assert.strictEqual(other, `The walk stopped with 0 to go. Couldn't go on after click "Pay": ${why}`)
+    }))
+
   it.effect("goes on from where it stopped, in the tab where that was", () =>
     Effect.gen(function*() {
       const link = (name: string) => Page.click(Locator.role("link", { name }))

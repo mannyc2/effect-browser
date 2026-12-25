@@ -400,7 +400,7 @@ const checks: Record<string, Check> = {
     on(
       "Form",
       `<form><label>Name <input></label><label>Day <input type="date" name="day"></label><label>Count <input type="number" value="7"></label><label>Volume <input type="range" name="volume"></label>
-    <label>Notes <textarea>old</textarea></label><div contenteditable aria-label="Editor">old <b>bold</b></div><label>Secret <input></label><label>Pin <input type="password"></label><label>Old <input value="something"></label>
+    <label>Notes <textarea>old</textarea></label><div contenteditable aria-label="Editor">old <b>bold</b></div><label>Secret <input autocomplete="one-time-code"></label><label>Pin <input type="password"></label><label>Old <input value="something"></label>
     <label>Country <select name="country"><option>Sweden</option><option>Norway</option></select></label><label>Fruit <select multiple name="fruit"><option>Apple</option><option>Fig</option><option>Pear</option></select></label>
     <label><input type="checkbox"> Agree</label><label><input type="checkbox" checked> News</label><label><input type="radio" name="c"> Red</label><label><input type="radio" name="c"> Blue</label></form>
     <script>heard = []; onchange = (e) => { if (e.target.name && e.target.name !== "c") heard.push(e.target.name) }</script>`
@@ -822,7 +822,7 @@ const checks: Record<string, Check> = {
     "",
     `<p></p><p></p><p></p><p></p><script>const held = ["", "", "", "", "", ""]
     for (const [row, name] of ["Now", "Later", "Anew", "Shown"].entries()) { const p = document.querySelectorAll("p")[row]
-      const draw = () => { p.innerHTML = held.map((digit, i) => '<input maxlength="1" size="1" aria-label="' + name + " " + (i + 1) + '" value="' + (name === "Anew" ? digit : "") + '">').join("") }; draw()
+      const draw = () => { p.innerHTML = held.map((digit, i) => '<input maxlength="1" size="1" aria-label="' + name + " " + (i + 1) + '" value="' + (name === "Anew" ? digit : "") + '"' + (i === 0 ? ' autocomplete="one-time-code">' : ">")).join("") }; draw()
       p.oninput = ({ target }) => { const i = [...p.children].indexOf(target); if (name === "Anew") { held[i] = target.value; draw() }
         const next = () => p.children[i + 1]?.focus(); if (name === "Later") setTimeout(next, 60); else next() } }</script>`
   )),
@@ -844,7 +844,7 @@ const checks: Record<string, Check> = {
     Effect.provideService(Page.Patience, "400 millis"),
     on( // as a field gets the cursor, the page gives that to another, draws it anew once, or puts another in its place
       "",
-      `<label>Else <input></label><p><label>Away <input></label></p><p></p><p></p><script>const [other] = document.getElementsByTagName("input"), [away, anew, taken] = document.getElementsByTagName("p")
+      `<label>Else <input></label><p><label>Away <input type="password"></label></p><p></p><p></p><script>const [other] = document.getElementsByTagName("input"), [away, anew, taken] = document.getElementsByTagName("p")
     const draw = (p, name) => { p.innerHTML = "<label>" + name + " <input></label>" }; draw(anew, "Anew"); draw(taken, "Taken")
     away.addEventListener("focusin", () => other.focus()); anew.addEventListener("focusin", () => draw(anew, "Anew"), { once: true })
     taken.addEventListener("focusin", () => { draw(taken, "Zip"); taken.querySelector("input").focus() }, { once: true })</script>`
@@ -1488,7 +1488,56 @@ const checks: Record<string, Check> = {
       "Ada"
     ]]) ??
       (/^•+$/.test(given[0] ?? "") ? undefined : given[0])
-  }).pipe(on("Pin", `<label>Pin <input></label><label>Name <input></label>`)),
+  }).pipe(on("Pin", `<label>Pin <input type="password"></label><label>Name <input></label>`)),
+  "a secret goes where nobody can read it, or nowhere": Effect.gen(function*() {
+    const secret = Redacted.make("hunter2")
+    yield* Page.fill(Locator.label("Late"), secret)
+    const refused = yield* Effect.flip(Page.fill(Locator.label("Name"), secret))
+    yield* Page.click(Locator.label("Name"))
+    const typed = yield* Effect.flip(Page.type(secret))
+    const values = yield* evaluate(() => Array.from(document.querySelectorAll("input"), (field) => field.value))
+    return is([values, refused.reason._tag, typed.reason._tag, refused.message.includes("hunter2")], [
+      ["hunter2", ""],
+      "Refused",
+      "Refused",
+      false
+    ])
+  }).pipe(on("Sign in", `<label>Late <input onfocus="this.type = 'password'"></label><label>Name <input></label>`)),
+  "a row whose button comes up under the pointer": Effect.gen(function*() {
+    const { message, reachedPage } = yield* Effect.flip(Page.click(Locator.testId("row")))
+    yield* Page.click(Locator.role("button", { name: "Archive" }))
+    return is([message, reachedPage, yield* evaluate(() => (globalThis as any).heard)], [
+      `Couldn't click "Letter": div "Letter" is covered by button "Archive".`,
+      false,
+      ["Archive"]
+    ])
+  }).pipe(
+    Effect.provideService(Page.Patience, "400 millis"),
+    on(
+      "Mail",
+      `<style>button { position: absolute; left: 80px; top: 0; width: 40px; display: none } div:hover button { display: block }</style>
+      <div data-testid="row" style="position:relative;width:200px;height:30px" onclick="heard.push(event.target.textContent.trim())">Letter <button>Archive</button></div>
+      <script>heard = []</script>`
+    )
+  ),
+  "a page that a script draws a little later": on(
+    "Later",
+    `<div id="root"></div><script>setTimeout(() => { root.innerHTML = "<h1>Here</h1>" }, 900)</script>`
+  )(
+    Effect.map(Page.outline, (outline) => is(Outline.text(outline).trim(), "Here"))
+  ),
+  "a server that breaks off has got the request": Effect.gen(function*() {
+    const server = createServer((request) => request.socket.destroy())
+    yield* Effect.acquireRelease(
+      Effect.promise(() => once(server.listen(0, "127.0.0.1"), "listening")),
+      () => Effect.sync(() => server.close())
+    )
+    const { port } = server.address() as AddressInfo
+    const broken = yield* Effect.flip(Page.goto(`http://127.0.0.1:${port}/order`))
+    yield* Effect.promise(() => new Promise((resolve) => server.close(resolve)))
+    const nobody = yield* Effect.flip(Page.goto(`http://127.0.0.1:${port}/order`))
+    return is([broken.reachedPage, nobody.reachedPage], [true, false])
+  }).pipe(Effect.scoped, Effect.provide(another)),
   "nothing happens that can't": Effect.gen(function*() {
     yield* Page.fill(Locator.label("Name"), "Ada")
     const said = yield* Effect.forEach(

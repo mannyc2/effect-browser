@@ -5,7 +5,7 @@ import type { Hearing } from "./hear.ts"
 import type { Parts } from "./parts.ts"
 
 export const reach = (
-  { boxOf, canFill, drawnBy, element, holds, is, isFrame, pressed, styleOf, textIn, within }: Parts,
+  { boxOf, canFill, controlIn, drawnBy, element, holds, is, isFrame, pressed, styleOf, textIn, within }: Parts,
   { expect, isLost }: Hearing
 ) => {
   /** The innermost element at a point, through shadow roots and frames. */
@@ -26,6 +26,8 @@ export const reach = (
     x < 0 || y < 0 || x >= innerWidth || y >= innerHeight ? undefined : deepest(x, y) ?? document.documentElement
   /** What was at the last two points that were asked for, as a drag has two. */
   let found: ReadonlyArray<{ readonly x: number; readonly y: number; readonly e: Element }> = []
+  /** How often an input has looked for its target. A search that was given up isn't told so, and ends with the next one. */
+  let searches = 0
   /** What has the cursor, through shadow roots and frames. */
   const cursor = (): Element | null => {
     let e = document.activeElement
@@ -77,15 +79,33 @@ export const reach = (
   }
   /** Elements that have moved for a second, and go on. */
   const restless = new WeakSet<Element>()
-  const usable = async (e: Element, can: Ability, isThere: boolean): Promise<Placed> => {
+  /** The control inside of the last target that a press on it would have hit before the pointer went there. */
+  let before: Element | undefined
+  /** Controls that came up under the pointer, as those of a row do. A press on the row isn't for them. */
+  const risen = new WeakSet<Element>()
+  /** Whether what a press would hit is such a control. */
+  const isRisen = (inner: Element | undefined, isThere: boolean): inner is Element => {
+    if (!isThere) before = inner
+    const isRedrawn = before && inner && !before.isConnected && words(before) === words(inner)
+    if (inner && inner !== before && !isRedrawn) risen.add(inner)
+    return inner !== undefined && risen.has(inner)
+  }
+  /** Why it can't take the input wherever it is, by what it is or by how it is drawn. */
+  const unready = (e: Element, shown: Element, can: Ability): Placed | undefined => {
     const because = unfit(e, can)
     if (because) return { because }
-    const shown = drawnBy(e)
-    const before = target(shown)
-    if (!before.width || !before.height || styleOf(shown).visibility !== "visible") return { because: "hidden" }
+    const { height, width } = target(shown)
+    const { pointerEvents, visibility } = styleOf(shown)
+    if (!width || !height || visibility !== "visible") return { because: "hidden" }
     // Where the pointer goes through a word or an icon, what is right around it takes the press. A control takes none then.
+    const isOff = pointerEvents === "none" && /click|hover|drag/.test(can) && shown.matches(pressed)
+    return isOff ? { because: "disabled" } : undefined
+  }
+  const usable = async (e: Element, can: Ability, isThere: boolean, isMeant: () => boolean): Promise<Placed> => {
+    const shown = drawnBy(e)
+    const why = unready(e, shown, can)
+    if (why) return why
     const isThrough = styleOf(shown).pointerEvents === "none"
-    if (isThrough && /click|drag/.test(can) && shown.matches(pressed)) return { because: "disabled" }
     /** What a press there would hit, if it is in view, and whether that is the element. */
     const look = () => {
       const box = target(shown)
@@ -99,10 +119,12 @@ export const reach = (
     if (!isThere) await frame()
     const box = target(shown)
     const isStill = box.x === first.x && box.y === first.y && box.width === first.width
-    if (!isStill && !restless.has(e)) return { because: "moving" }
+    if (!isMeant() || !isStill && !restless.has(e)) return { because: "moving" }
     const { hit, hits } = look()
     if (!hit) return { because: "covered" }
     if (!hits) return { because: "covered", by: words(hit) }
+    const inner = controlIn(shown, hit)
+    if (isRisen(inner, isThere) && can !== "hover") return { because: "covered", by: words(inner) }
     const placed = { box, came: !isLost(), leaves: leavesField(shown) }
     expect(hit, { element: shown, hit, isShort: can === "fill" || can === "click" && !placed.leaves })
     return placed
@@ -111,7 +133,12 @@ export const reach = (
   return {
     cursor,
     unfit,
+    /** Ends the search of an input before. */
+    endSearch: () => {
+      searches++
+    },
     at: (x: number, y: number): Element | undefined => {
+      searches++
       const e = under(x, y)
       if (e) found = [{ x, y, e }, ...found.slice(0, 1)]
       return e
@@ -125,10 +152,12 @@ export const reach = (
     frame,
     place: async (ref: string, can: Ability, patience: number, isThere: boolean): Promise<Placed> => {
       const from = performance.now()
+      const own = ++searches
+      const isMeant = () => own === searches
       for (;;) {
         const e = element(ref)
-        if (!e?.isConnected) return { because: "moving" }
-        const placed = await usable(e, can, isThere)
+        if (!e?.isConnected || !isMeant()) return { because: "moving" }
+        const placed = await usable(e, can, isThere, isMeant)
         const took = performance.now() - from
         if ("box" in placed || placed.because === "wrong kind" || took > patience) return placed
         // One that never stops, as a button that beats, can be pressed all the same.

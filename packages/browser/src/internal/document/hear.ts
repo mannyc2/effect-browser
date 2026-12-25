@@ -13,11 +13,23 @@ interface Aim {
   readonly isShort: boolean
 }
 
-export const hear = ({ canFill, fieldsLike, holds, is, isFrame, isRoot, knownBy, secrets }: Parts) => {
+export const hear = (
+  { canFill, controlIn, fieldsLike, holds, is, isFrame, isRoot, knownBy, pressed, secrets }: Parts
+) => {
   const isElement = (target: EventTarget | undefined): target is Element => target !== undefined && "closest" in target
+  /** What tells what is pressed from another that the page puts there: the words of its control. */
+  const saidBy = (e: Element): string => {
+    const control = e.closest(pressed) ?? e
+    return `${knownBy(control)}\n${control.textContent}`
+  }
   let arrival: Arrival = "came"
-  /** The next press, what it got `down` on, and whether that `lasted`: it was there still when a field had lost the cursor. */
-  let press: (Aim & { readonly at: number; down?: Element; lasted?: boolean }) | undefined
+  /**
+   * The next press, what it got `down` on and what that was `known` by then, and whether it `lasted`: it was there still when
+   * a field had lost the cursor. One that `isOver` goes on with nothing more.
+   */
+  let press:
+    | (Aim & { readonly at: number; down?: Element; known?: string; lasted?: boolean; isOver?: boolean })
+    | undefined
   /** What a text goes to, and the tree it was in and what it was `known` by then. */
   let field: { readonly element: Element; readonly known: string; readonly root: Node } | undefined
   /** Whether the text is a secret, so that each field that gets some of it is one for secrets. */
@@ -38,6 +50,23 @@ export const hear = ({ canFill, fieldsLike, holds, is, isFrame, isRoot, knownBy,
     const from = performance.now()
     while (input && !input.isInputPending() && performance.now() - from < 1000);
   }
+  /** Whether a part of a press has got to something else than what the press is for. */
+  const isAstray = (got: EventTarget | undefined, isStart: boolean, now: NonNullable<typeof press>): boolean => {
+    const { down, element, hit, known } = now
+    // Within a row the pointer may have brought up a button of its own.
+    const isRight = isElement(got) && (got === hit ||
+      element !== undefined && holds(element, got) && controlIn(element, got) === controlIn(element, hit))
+    if (!down) {
+      if (!isRight) arrival = "strayed"
+      return arrival === "strayed"
+    }
+    // For the second one of a double-click, the page may have drawn anew what was clicked, or put another thing there.
+    if (isStart && !isRight && !(isElement(got) && saidBy(got) === known)) {
+      arrival = "cut"
+      now.isOver = true
+    }
+    return now.isOver === true
+  }
   /**
    * Keeps a press from the page that would get to another element, as the page has just moved the one it is for. So it can
    * be tried again. One that begins a second later is another's, such as of a person who looks on.
@@ -49,17 +78,10 @@ export const hear = ({ canFill, fieldsLike, holds, is, isFrame, isRoot, knownBy,
     else if (isStart && press.isShort) awaitRelease()
     if (!press) return
     const [got] = event.composedPath()
-    const { element, hit } = press
-    const isRight = isElement(got) && (got === hit || element !== undefined && holds(element, got))
-    if (!press.down && (arrival === "strayed" || !isRight)) {
-      arrival = "strayed"
+    if (isAstray(got, isStart, press)) {
       event.preventDefault()
       event.stopImmediatePropagation()
-    } else if (isStart && isElement(got)) {
-      // The second one of a double-click has its own, as the page may have drawn anew what was clicked.
-      press.down = got
-      press.lasted = false
-    }
+    } else if (isStart && isElement(got)) press = { ...press, down: got, known: saidBy(got), lasted: false }
   }
   /** A page may put another in place of what is pressed because a field lost the cursor by it. No click comes of that. */
   const watch = ({ type }: Event) => {

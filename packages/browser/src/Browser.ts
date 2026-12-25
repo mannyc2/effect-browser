@@ -150,7 +150,11 @@ export const keep: <I, E, R>(
       const own = newest = Context.get(services, Browser)
       // The loss of one that a newer one has replaced doesn't matter, nor does the end of one that is let go of.
       const another = Effect.suspend(() => own === newest ? kept.invalidate : Effect.void)
-      return own.lost.pipe(Effect.andThen(Effect.forkIn(another, scope)), Effect.forkScoped)
+      // At once, or whoever hears of the loss and asks for the browser again would still get this one.
+      return own.lost.pipe(
+        Effect.andThen(Effect.forkIn(another, scope, { startImmediately: true })),
+        Effect.forkScoped({ startImmediately: true })
+      )
     }),
     { idleTimeToLive: Duration.infinity }
   )

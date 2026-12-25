@@ -11,6 +11,8 @@ import type { Node, Outline, Point } from "./outlineTypes.ts"
 import * as Tree from "./tree.ts"
 
 export const isPoint = (target: Target): target is Point => !Predicate.isString(target) && "x" in target
+/** A miscalculated point is no place, though Chrome would take it for the window's edge. */
+export const isNowhere = ({ x, y }: Point): boolean => !(Number.isFinite(x) && Number.isFinite(y))
 export const isLocator = (target: Target): target is Locator => !Predicate.isString(target) && "all" in target
 const isNode = (target: Target): target is Node => !Predicate.isString(target) && "ref" in target && "tag" in target
 export const inWords = (target: Target): string => {

@@ -64,6 +64,8 @@ export interface Document extends Leaving.Leaving {
   readonly focused: Effect.Effect<string | undefined, Failure>
   /** Where the page is, as it says itself. */
   readonly place: Effect.Effect<string, Failure | ScriptThrew>
+  /** How many servers have sent the tab on to another address so far. Each of them had got a request. */
+  readonly redirects: () => number
   readonly settled: Effect.Effect<void, Failure>
   /**
    * Gives what says, each time that it is asked, whether the tab still shows the document that it shows now. Once the page
@@ -125,6 +127,7 @@ export const follow: (
       changed: 0
     })
     const underWay = new Map<string, number>()
+    let redirects = 0
     let asked = 0
 
     const update = (change: (now: State) => Partial<State>) =>
@@ -186,8 +189,9 @@ export const follow: (
     yield* Cdp.listen(Page.navigatedWithinDocument, ({ frameId, url }) => updateFor(frameId, navigated(url)))
     yield* Cdp.listen(
       Network.requestWillBeSent,
-      ({ requestId, type = "Other" }) =>
+      ({ frameId, redirectResponse, requestId, type = "Other" }) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
+          if (redirectResponse && type === "Document" && frameId === targetId) redirects++
           if (awaited.has(type)) underWay.set(requestId, now)
         })
     )
@@ -255,6 +259,7 @@ export const follow: (
       ask,
       read,
       place,
+      redirects: () => redirects,
       settled,
       ...leaving,
       asking: (answer) =>

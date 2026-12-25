@@ -4,6 +4,7 @@ import * as Browser from "effect-browser/Browser"
 import * as Locator from "effect-browser/Locator"
 import * as Outline from "effect-browser/Outline"
 import * as Page from "effect-browser/Page"
+import { NotUsable } from "effect-browser/PageError"
 import * as TestBrowser from "effect-browser/TestBrowser"
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
@@ -174,6 +175,59 @@ describe("input", () => {
       assert.notInclude(words, "1234")
     }).pipe(Effect.provide(form)))
 
+  it.effect("puts a secret in no field that anyone can read", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://form.example")
+      const secret = Redacted.make("hunter2")
+      const acts = [Page.fill(Locator.label("Name"), secret), Page.type(secret)]
+      const errors = yield* Effect.forEach(acts, Effect.flip, { concurrency: 1 })
+      assert.deepStrictEqual(Array.map(errors, ({ isRetryable, reachedPage }) => [isRetryable, reachedPage]), [
+        [false, false],
+        [false, false]
+      ])
+      assert.include(errors[0]?.message, `Couldn't fill "Name" with <redacted>: this field isn't for a secret`)
+      assert.strictEqual((yield* values)[0], "old")
+      // Some fields are for a password only once they have the cursor.
+      yield* Page.evaluate(Schema.Void, () => {
+        const [name] = document.querySelectorAll("input")
+        name?.addEventListener("focus", () => name.setAttribute("type", "password"))
+        name?.blur()
+      })
+      yield* Page.fill(Locator.label("Name"), secret)
+      assert.strictEqual((yield* values)[0], "hunter2")
+    }).pipe(Effect.provide(form)))
+
+  it.effect("goes to no point that is no number", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://form.example")
+      const nowhere = { x: NaN, y: 1 }
+      const acts = [Page.click(nowhere), Page.hover(nowhere), Page.drag(Locator.text("Plain"), nowhere)]
+      const errors = yield* Effect.forEach(acts, Effect.flip, { concurrency: 1 })
+      for (const { reachedPage, reason } of errors) {
+        assert.deepStrictEqual([reason, reachedPage], [
+          new NotUsable({ target: "the point NaN, 1", because: "hidden" }),
+          false
+        ])
+      }
+    }).pipe(Effect.provide(form)))
+
+  it.effect("fills the field of a label, though parts of the page that know nothing of each other share its id", () =>
+    Effect.gen(function*() {
+      yield* Page.goto("https://parts.example")
+      yield* Page.evaluate(Schema.Void, () => {
+        for (const [i, part] of document.querySelectorAll("section").entries()) {
+          const [name, type] = [["Email", "email"], ["Password", "password"]][i] ?? []
+          part.attachShadow({ mode: "open" }).innerHTML =
+            `<label for="field">${name}</label><input id="field" type="${type}">`
+        }
+      })
+      yield* Page.fill(Locator.label("Password"), Redacted.make("hunter2"))
+      yield* Page.fill(Locator.label("Email"), "ada@parts.example")
+      const words = Outline.format(yield* Page.outline)
+      assert.include(words, `textbox "Email" = "ada@parts.example"`)
+      assert.include(words, `textbox "Password" = "••••"`)
+    }).pipe(Effect.provide(TestBrowser.layer({ "https://parts.example": "<section></section><section></section>" }))))
+
   it.effect("says why an element can't take it", () =>
     Effect.gen(function*() {
       yield* Page.goto("https://form.example")
@@ -229,8 +283,11 @@ it.effect("says at once that an element is gone", () =>
     yield* Page.evaluate(Schema.Void, () => {
       document.querySelector("li")?.remove()
     })
-    const read = yield* Effect.flip(Page.textOf(first))
-    const pictured = yield* Effect.flip(Page.screenshotOf(first.ref))
+    // The clock stands still here, so a wait would never end.
+    const [read, pictured] = yield* Effect.all([
+      Effect.flip(Page.textOf(first)),
+      Effect.flip(Page.screenshotOf(first.ref))
+    ], { concurrency: 1 }).pipe(Effect.provideService(Page.Patience, "1 minute"))
     assert.match(read.message, /^Couldn't read it: nothing matches listitem "One" \(e\d+\)\.$/)
     assert.match(pictured.message, /^Couldn't picture it: nothing matches e\d+\.$/)
   }).pipe(Effect.provide(news)))

@@ -75,6 +75,13 @@ export const parts = () => {
   const pressed =
     "button, summary, a[href], select, input, [role=button], [role=link], [role=checkbox], [role=radio], " +
     "[role=switch], [role=tab], [role=option], [role^=menuitem]"
+  /** The control inside of an element that something there is, or is in. */
+  const controlIn = (outer: Element, inner: Node): Element | undefined => {
+    for (let node: Node | null = inner; node && node !== outer; node = parentOf(node)) {
+      if (isElement(node) && node.matches(pressed)) return node
+    }
+    return undefined
+  }
 
   const secrets = new WeakSet<Element>()
   const forSecrets = /(^|\s)(current-password|new-password|one-time-code|cc-(number|csc|exp(-month|-year)?))(\s|$)/i
@@ -106,6 +113,7 @@ export const parts = () => {
     drawnBy,
     boxOf,
     pressed,
+    controlIn,
     /** The document in a frame, and the point of it that is at a point of the page. */
     within: (frame: HTMLIFrameElement, x: number, y: number): readonly [Document | null, number, number] => {
       const inner = frame.contentDocument

@@ -41,8 +41,6 @@ export const make = ({ answering, arrived, blank, open, running }: Tab): Visits 
 
   const load = Effect.fnUntraced(
     function*({ request, url }: Pick<Visit, "request" | "url">): Effect.fn.Return<Window, Reason> {
-      // In Chrome this takes a while, and of several visits at once on one page, all then read what the last one shows.
-      yield* Effect.yieldNow
       const read = (answer: HttpServerResponse.HttpServerResponse) =>
         answer.status >= 300 && answer.status < 400
           ? Effect.fail(notLoaded(url, "a test browser can't follow a redirect"))

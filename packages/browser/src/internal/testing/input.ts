@@ -7,7 +7,7 @@ import type { Ability } from "../document/documentTypes.ts"
 import { Act } from "../page/actTypes.ts"
 import * as Keys from "../page/keys.ts"
 import type { Element } from "../page/outlineTypes.ts"
-import type { Doing } from "../page/performing.ts"
+import { type Doing, readable } from "../page/performing.ts"
 import { quoted, titled } from "../page/text.ts"
 import { Held } from "../page/turns.ts"
 import type { Document } from "./document.ts"
@@ -27,7 +27,7 @@ export const make = ({ ask, does }: Document, { back, reload, visit }: Visits): 
 
   return Effect.fnUntraced(function*(act, _, reached) {
     /** Input to an element, which it has to be able to take. */
-    const input = (element: Element, can: Ability, run: Effect.Effect<void>) =>
+    const input = (element: Element, can: Ability, run: Effect.Effect<void, Reason>) =>
       canTake(element, can).pipe(Effect.andThen(reached), Effect.andThen(run))
     yield* Act.match(act, {
       Goto: ({ to }) => Effect.andThen(visit(to), reached),
@@ -40,15 +40,19 @@ export const make = ({ ask, does }: Document, { back, reload, visit }: Visits): 
         input(
           element,
           "fill",
-          Effect.map(does("fill", element.ref, written(text)), () => {
-            ask("focus", element.ref, Redacted.isRedacted(text))
+          Effect.suspend(() => {
+            if (ask("focus", element.ref, Redacted.isRedacted(text)) === "readable") return readable
+            return does("fill", element.ref, written(text))
           })
         ),
       Type: ({ element, text }) => {
         const unfit = ask("unfit", element.ref, "fill")
         // Where no field has the cursor, the page hears each key.
         const type = unfit === undefined
-          ? does("type", written(text))
+          ? Effect.suspend(() => {
+            const isKept = !Redacted.isRedacted(text) || ask("conceal")
+            return isKept ? does("type", written(text)) : readable
+          })
           : Effect.forEach(written(text), (letter) => hold([letter === "\n" ? "Enter" : letter], []), {
             concurrency: 1,
             discard: true

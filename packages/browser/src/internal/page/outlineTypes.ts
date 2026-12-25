@@ -29,7 +29,10 @@ export interface Node extends Locators.Node {
   /** Its accessible role and name, such as `button` and `Sign in`. Empty where it has none. */
   readonly role: string
   readonly name: string
-  /** Of its attributes, those that tell elements apart: `id`, `data-testid`, `type`, `href`, `placeholder`, `aria-*` and such. */
+  /**
+   * Of its attributes, those that tell elements apart: `id`, `data-testid`, `type`, `href`, `placeholder`, `aria-*` and such.
+   * An `id` in a shadow root or a frame ends in a mark such as `@1`, and so does what refers to it, as others may have the same.
+   */
   readonly attrs: Readonly<Record<string, string | undefined>>
   readonly props: {
     /** What a field holds. Of a field for a secret, only that it holds something: `••••`. */

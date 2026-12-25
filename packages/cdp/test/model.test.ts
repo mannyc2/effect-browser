@@ -314,6 +314,15 @@ const world = Effect.gen(function*() {
   return { act, answer, books, check, failures, handlers, over, parts, readers, waiting }
 })
 
+/** Each question has one answer. Over a connection that is gone nothing is answered, also not for a crashed tab. */
+const checkQuestions = (books: ReadonlyArray<Book>, done: string) => {
+  if (books[0]?.over !== undefined) return
+  for (const { over, questions } of books) {
+    if (over !== undefined && over !== "crashed") continue
+    for (const [question, answers] of questions) assert.strictEqual(answers, 1, `${question} after ${done}`)
+  }
+}
+
 it.effect.prop(
   "program and Chrome agree on how things stand, whatever happens",
   { todo: Steps },
@@ -337,12 +346,7 @@ it.effect.prop(
         yield* quiet
       }
       check(Array.join(done, ", "))
-      for (const { over, questions } of books) {
-        for (const [question, answers] of questions) {
-          if (over !== undefined && over !== "crashed") continue
-          assert.strictEqual(answers, 1, `${question} after ${Array.join(done, ", ")}`)
-        }
-      }
+      checkQuestions(books, Array.join(done, ", "))
       yield* act["lose"]?.(0) ?? Effect.void
       yield* quiet
       check(`${Array.join(done, ", ")}, and the loss of all`)

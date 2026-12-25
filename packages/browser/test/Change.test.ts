@@ -132,6 +132,33 @@ it.effect("tells what came and went before the page was read again, but not each
     }))
   ))
 
+it.effect("tells nothing of what is written in an editor for a secret, line by line as it may be", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://seed.example")
+    const seen: Array<string> = []
+    yield* Page.changes.pipe(
+      Stream.runForEach((change) => Effect.sync(() => seen.push(Change.format([change])))),
+      Effect.forkScoped({ startImmediately: true })
+    )
+    yield* Effect.yieldNow
+    yield* Page.evaluate(Schema.Void, () => {
+      const [secret, plain] = document.querySelectorAll("[contenteditable]")
+      for (const editor of [secret, plain]) {
+        editor?.insertAdjacentHTML("beforeend", `<p>${editor.getAttribute("aria-label")} words</p>`)
+      }
+    })
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 })
+    const said = Array.join(seen, "\n")
+    assert.include(said, "Notes words")
+    assert.notInclude(said, "Seed words")
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestBrowser.layer({
+      "https://seed.example": `<div contenteditable autocomplete="one-time-code" aria-label="Seed"></div>
+        <div contenteditable aria-label="Notes"></div>`
+    }))
+  ))
+
 it.effect("tells times that never go back, though the computer's clock does", () =>
   Effect.gen(function*() {
     const times: Array<number> = []

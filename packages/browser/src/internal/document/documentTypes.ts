@@ -3,7 +3,7 @@ import type { Box } from "../page/outlineTypes.ts"
 import type { Glimpse, Mirrored } from "../page/tree.ts"
 
 /** What an element is asked to be able to do. `type` is to have the cursor while a space or a line break is typed. */
-export type Ability = "show" | "click" | "drag" | "fill" | "select" | "type"
+export type Ability = "show" | "hover" | "click" | "drag" | "fill" | "select" | "type"
 
 /**
  * Where an element can take an input, or why it can't. Also whether the pointer sent to one before has come, and whether a
@@ -53,17 +53,18 @@ export interface World {
   readonly place: (ref: string, can: Ability, patience: number, isThere: boolean) => Promise<Placed>
   /**
    * Puts the cursor in a field, with all that it holds selected, so that a text can go there, or says that its value has to
-   * be set. Any `other` element is left as it is. A field is `gone` where the page has taken it away, or the cursor from it.
+   * be set. Any `other` element is left as it is. A field is `gone` where the page has taken it away, or the cursor from it, and
+   * `readable` where it would show a secret.
    */
-  readonly focus: (ref: string, secret: boolean) => "text" | "value" | "other" | "gone"
+  readonly focus: (ref: string, secret: boolean) => "text" | "value" | "other" | "gone" | "readable"
   /**
    * Waits until the page has dealt with a letter, and says where the rest of a text goes: the cursor `stays` where it is and
    * there is room for so many more, or it `moves`, as in a row of boxes for one digit each. The field may also be `gone`, and
    * the letter with it.
    */
   readonly rest: (left: number) => Promise<"stays" | "moves" | "gone">
-  /** What is typed until the next act is a secret, whichever fields the page has it go to. */
-  readonly conceal: () => void
+  /** What is typed until the next act is a secret, whichever fields the page has it go to. Says whether the first is for one. */
+  readonly conceal: () => boolean
   readonly set: (ref: string, value: string) => void
   readonly clear: () => void
   /** Chooses options by their labels, or gives the labels there are. */
@@ -76,7 +77,7 @@ export interface World {
    */
   readonly arm: (x: number, y: number, isShort: boolean) => boolean
   readonly focused: (last: number) => string | undefined
-  /** Waits until nothing new has shown for this long, or three times as long where text only changes in place. */
+  /** Waits until nothing new has shown for this long, or three times as long where text only changes in place or none is there. */
   readonly quiet: (ms: number) => Promise<void>
   /** Waits until all of the document has come, though not its pictures. */
   readonly parsed: () => Promise<void>

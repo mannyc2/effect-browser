@@ -3,12 +3,14 @@ import { assert, describe, it } from "@effect/vitest"
 import * as Browser from "effect-browser/Browser"
 import * as Locator from "effect-browser/Locator"
 import * as Page from "effect-browser/Page"
+import { BrowserLost } from "effect-browser/PageError"
 import * as TestBrowser from "effect-browser/TestBrowser"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as HttpRouter from "effect/http/HttpRouter"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
+import * as Layer from "effect/Layer"
 import * as Ref from "effect/Ref"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
@@ -22,13 +24,39 @@ it.effect("two links followed at once give each its own tab", () =>
   Effect.gen(function*() {
     yield* Page.goto("https://a.example/two")
     const titles = yield* Effect.forEach(["One", "Other"], (name) =>
-      Page.title.pipe(Effect.provide(Page.layerOpenedBy(Page.click(Locator.text(name))))), { concurrency: 2 })
+      Page.title.pipe(
+        // The second begins before the first one has clicked.
+        Effect.provide(Page.layerOpenedBy(Effect.andThen(Effect.yieldNow, Page.click(Locator.text(name)))))
+      ), { concurrency: 2 })
     assert.deepStrictEqual([titles, (yield* Browser.pages).length], [["One", "Other"], 1])
   }).pipe(Effect.provide(TestBrowser.layer({
     "https://a.example/two": `<a href="/one" target="_blank">One</a> <a href="/other" target="_blank">Other</a>`,
     "https://a.example/one": "<title>One</title>",
     "https://a.example/other": "<title>Other</title>"
   }))))
+
+it.effect("a kept browser that is lost isn't handed out again", () =>
+  Effect.gen(function*() {
+    const losses: Array<Deferred.Deferred<BrowserLost>> = []
+    const mortal = Layer.effect(
+      Browser.Browser,
+      Effect.gen(function*() {
+        const lost = yield* Deferred.make<BrowserLost>()
+        losses.push(lost)
+        return Browser.Browser.of({ ...(yield* Browser.Browser), lost: Deferred.await(lost) })
+      })
+    ).pipe(Layer.provide(site))
+    const browsers = yield* Browser.keep(mortal)
+    /** Which browser it got, once that is lost. */
+    const used = Effect.suspend(() => Effect.as(Browser.lost, losses.length)).pipe(Effect.provide(browsers.get))
+    const both = yield* Effect.forkChild(Effect.all([used, used], { concurrency: 1 }), { startImmediately: true })
+    for (const nth of [0, 1]) {
+      yield* Effect.repeat(Effect.yieldNow, { times: 50 })
+      const lost = losses[nth]
+      if (lost) yield* Deferred.succeed(lost, new BrowserLost({ cause: "gone" }))
+    }
+    assert.deepStrictEqual(yield* Effect.timeout(Fiber.join(both), "1 second"), [1, 2])
+  }).pipe(Effect.scoped))
 
 describe("onPage", () => {
   it.effect("sets up the tabs that are open, and each new one", () =>

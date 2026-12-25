@@ -3,6 +3,7 @@ import * as Prompt from "effect/ai/Prompt"
 import * as Array from "effect/Array"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
@@ -57,13 +58,33 @@ const hearing = <A, E>(all: Stream.Stream<A, E>, hear: (one: A) => void) =>
     Effect.forkScoped({ startImmediately: true })
   )
 
+/** Runs calls one after the other. Where one fails, the acts that a model asked for before it heard of that aren't done. */
+const oneByOne = /*#__PURE__*/ Effect.gen(function*() {
+  const calls = yield* Semaphore.make(1)
+  let asked = 0
+  let unaware = 0
+  const failed = Effect.gen(function*() {
+    // The model may be in the middle of its next call. It hears of this one once that is here, too.
+    yield* Effect.sleep(Math.min(Duration.toMillis(yield* Patience), 1000))
+    unaware = asked
+  })
+  return <A, E, R>(effect: Effect.Effect<A, E, R>, isAct: boolean) =>
+    Effect.suspend(() => {
+      const nth = ++asked
+      const done = Effect.suspend((): Effect.Effect<A, E | string, R> =>
+        isAct && nth <= unaware ? Effect.fail("This wasn't done, as a call before it failed.") : effect
+      )
+      return calls.withPermit(Effect.tapError(done, () => failed))
+    })
+})
+
 /** The tools on the browser at hand, and the page that follows the model from tab to tab. */
 export const make = /*#__PURE__*/ Effect.gen(function*() {
   const browser = yield* Browser
   const scope = yield* Effect.scope
   const tab = yield* SubscriptionRef.make(yield* Page)
   const page = following(tab)
-  const calls = yield* Semaphore.make(1)
+  const inTurn = yield* oneByOne
   /** Fails after a while, as a script of the page may never end. */
   const answered = <A>(effect: Effect.Effect<A, PageError>) =>
     Effect.timeoutOrElse(effect, {
@@ -96,16 +117,17 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     const another = Scope.provide(browser.newPage, scope)
     yield* SubscriptionRef.set(tab, yield* Option.match(other, { onNone: () => another, onSome: Effect.succeed }))
   })
-  const call = (effect: Effect.Effect<string, PageError | string, Page>) =>
-    calls.withPermit(Effect.andThen(keepOpen, effect)).pipe(
+  const call = (effect: Effect.Effect<string, PageError | string, Page>, isAct = false) =>
+    inTurn(Effect.andThen(keepOpen, effect), isAct).pipe(
       // A model acts on what it has just seen, so what it means is there by now.
       unlessSet(Patience, "3 seconds"),
       Effect.provideService(Page, page),
       Effect.mapError((error) => Predicate.isString(error) ? error : error.message)
     )
+  const acting = (effect: Effect.Effect<string, PageError | string, Page>) => call(effect, true)
   /** An act, and what the page made of it. A page that hangs can still be left. */
   const act = (doing: Effect.Effect<void, PageError, Page>, { isLeaving = false } = {}) =>
-    call(Effect.scoped(Effect.gen(function*() {
+    acting(Effect.scoped(Effect.gen(function*() {
       const from = yield* SubscriptionRef.get(tab)
       const before = isLeaving
         ? yield* Effect.option(Effect.timeout(outline, "2 seconds"))
@@ -235,7 +257,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
         : Effect.fail(`${quoted(url)} is no web address. Begin it with https://.`),
     back: () => act(Effect.andThen(page.perform({ _tag: "Back" }), page.settled), { isLeaving: true }),
     switch_tab: (params) =>
-      call(Effect.gen(function*() {
+      acting(Effect.gen(function*() {
         const number = globalThis.Number(String.replace(params.tab, /\D/g, ""))
         const other = Array.findFirst(yield* numbered, (tab) => tab.number === number)
         if (Option.isNone(other)) return yield* Effect.fail(`There is no tab ${params.tab}.`)

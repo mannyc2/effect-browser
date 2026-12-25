@@ -1,10 +1,11 @@
 /** What the keyboard and the mouse of a tab send to a made-up Chrome. */
-import { Input, TestCdp } from "@effect-browser/cdp"
+import { Input, Page as Chrome, TestCdp } from "@effect-browser/cdp"
 import { assert, it } from "@effect/vitest"
 import * as Array from "effect/Array"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
+import * as Redacted from "effect/Redacted"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
 import * as TestClock from "effect/testing/TestClock"
@@ -36,19 +37,24 @@ const field = {
 /** Does an act on a page of which our script says this, and gives what that was asked, and when the act was judged. */
 const act = Effect.fnUntraced(function*(
   what: Act,
-  { on, says = field, stays = true }: {
+  { on, order = [], redirects = 0, says = field, stays = true }: {
     readonly on?: Point
+    readonly order?: Array<string>
+    /** How many servers send the page on to another while it is on its way. */
+    readonly redirects?: number
     readonly says?: Record<string, unknown>
     readonly stays?: boolean
   } = {}
 ) {
-  const order: Array<string> = []
+  let asked = 0
   const document = trusted<Document>({
     ask: (method: string) =>
       Effect.sync(() => {
         order.push(method)
         return says[method]
       }),
+    freed: Effect.void,
+    redirects: () => asked++ * redirects,
     shown: Effect.succeed("came"),
     stays: Effect.succeed(Effect.succeed(stays))
   })
@@ -96,6 +102,40 @@ it.live("where a thing is gets looked at once more after the act was judged, rig
     assert.deepStrictEqual(yield* act(fill("a")), ["place", "judged", "place", "focus"])
     assert.deepStrictEqual(yield* act(select), ["place", "judged", "place", "choose"])
     assert.deepStrictEqual((yield* act(drag)).slice(0, 3), ["place", "judged", "place"])
+  }).pipe(Effect.provide(TestCdp.layer([]))))
+
+it.effect("a page counts as asked for unless Chrome says why its server never was", () => {
+  const goto = Act.cases.Goto.make({ url, to: "https://shop.example/order" })
+  let answer: Effect.Effect<{ readonly errorText?: string }> = Effect.succeed({})
+  return Effect.gen(function*() {
+    const isAsked = (errorText: string, first: Effect.Effect<void> = Effect.void) => {
+      answer = Effect.as(first, { errorText })
+      const order: Array<string> = []
+      const failing = Effect.flip(act(goto, { order, redirects: first === Effect.void ? 0 : 1 }))
+      return Effect.map(failing, () => order.length > 0)
+    }
+    const broken = ["net::ERR_EMPTY_RESPONSE", "net::ERR_CONNECTION_RESET", "net::ERR_ABORTED", "net::ERR_TIMED_OUT"]
+    const unsent = ["net::ERR_CONNECTION_REFUSED", "net::ERR_NAME_NOT_RESOLVED", "Cannot navigate to invalid URL"]
+    const said = yield* Effect.forEach([...broken, ...unsent], (why) => isAsked(why), { concurrency: 1 })
+    assert.deepStrictEqual(said, [true, true, true, true, false, false, false])
+    // The first server got it, and sent the page on to one that isn't there.
+    assert.isTrue(yield* isAsked("net::ERR_NAME_NOT_RESOLVED", Effect.yieldNow))
+  }).pipe(Effect.provide(TestCdp.layer([TestCdp.reply(Chrome.navigate, () => answer)])))
+})
+
+it.effect("a secret goes into no field that anyone can read", () =>
+  Effect.gen(function*() {
+    const secret = Redacted.make("hunter2")
+    const fill = Act.cases.Fill.make({ url, element: element("Name"), text: secret })
+    const type = Act.cases.Type.make({ url, element: element("Name"), text: secret })
+    const why = [
+      yield* Effect.flip(act(fill, { says: { ...field, focus: "readable" } })),
+      yield* Effect.flip(act(type, { says: { ...field, conceal: false } }))
+    ]
+    assert.deepStrictEqual(Array.map(why, ({ _tag }) => _tag), ["Refused", "Refused"])
+    assert.deepStrictEqual(yield* typed, [])
+    yield* act(type, { says: { ...field, conceal: true } })
+    assert.deepStrictEqual(yield* typed, Array.fromIterable("hunter2"))
   }).pipe(Effect.provide(TestCdp.layer([]))))
 
 it.effect("nothing is pressed at a point where something else is by now", () =>

@@ -10,6 +10,7 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
@@ -142,6 +143,26 @@ it.effect("a model chooses several in a list that takes them", () =>
         <option>Monday</option><option>Tuesday</option><option>Friday</option></select></label>`
     })))
   ))
+
+it.effect("what a model asked for together with a call that fails isn't done, but it reads and goes on", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://news.example")
+    const tools = yield* BrowserTools.toolkit
+    const said = <E>(all: Stream.Stream<{ readonly result: unknown }, E>) =>
+      Effect.map(Stream.runCollect(all), (all) => trusted<string>(Array.last(all).pipe(Option.getOrThrow).result))
+    const press = Effect.flatMap(tools.handle("press", { keys: "Tab" }), said)
+    const [failed, after, read] = yield* Effect.all([
+      Effect.flatMap(tools.handle("fill", { field: "e999", text: "Oslo" }), said),
+      press,
+      Effect.flatMap(tools.handle("look", {}), said)
+    ], { concurrency: 3 })
+    assert.include(failed, "nothing matches e999")
+    assert.strictEqual(after, "This wasn't done, as a call before it failed.")
+    assert.include(read, "News")
+    assert.deepStrictEqual(Array.drop(yield* TestBrowser.acts, 1), [])
+    yield* press
+    assert.deepStrictEqual(Array.drop(yield* TestBrowser.acts, 1), ["press Tab"])
+  }).pipe(Effect.provide(toolsOn(site))))
 
 it.effect("a model goes on in a new tab where its last one has gone", () =>
   Effect.gen(function*() {
