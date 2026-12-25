@@ -131,5 +131,32 @@ export default [
       to: "cookies.some((cookie) => cookie.name === name && cookie.name === \"\")"
     }],
     fails: ["requests.cookie"]
+  },
+  {
+    name: "every request is the program's own",
+    edits: [{
+      file: "browser/src/internal/page/request-owner.ts",
+      from: "return direct.targetInfo.browserContextId === owned",
+      to: "return direct.targetInfo.browserContextId !== undefined"
+    }],
+    fails: ["requests.two-programs"]
+  },
+  {
+    name: "rules wait for ever for Chrome's word",
+    edits: [{ file, from: "duration: bound,", to: "duration: Duration.hours(1)," }],
+    fails: ["requests.setup-in-time"]
+  },
+  {
+    name: "a body that isn't text is passed on as if it were",
+    edits: [
+      {
+        file,
+        from: "if (request.postData === undefined || request.postDataEntries === undefined) return undefined;",
+        to: "if (request.postDataEntries === undefined) return undefined;"
+      },
+      { file, from: "{ fatal: true }", to: "{ fatal: false }" },
+      { file, from: "return text === request.postData ? text : undefined;", to: "return text;" }
+    ],
+    fails: ["requests.binary-bodies"]
   }
 ] satisfies ReadonlyArray<Break>

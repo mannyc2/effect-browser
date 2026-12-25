@@ -241,5 +241,23 @@ export default [
       to: "const quiet = (millis: number) =>\n      Effect.gen(function* () {\n        if (millis > 0) return;"
     }],
     fails: ["pictures.still"]
+  },
+  {
+    name: "a picture that can't be read is passed over",
+    edits: [{
+      file: "browser/src/internal/pictures/capture.ts",
+      from: "const decoded = Base64.decode(native.data);",
+      to: "const decoded = Base64.decode(native.data);\n    if (Result.isFailure(decoded)) return;"
+    }],
+    fails: ["pictures.malformed"]
+  },
+  {
+    name: "all pictures are JPEGs",
+    edits: [{
+      file: "browser/src/internal/pictures/pictures.ts",
+      from: `send("Page.captureScreenshot", {\n        format,`,
+      to: `send("Page.captureScreenshot", {\n        format: "jpeg",`
+    }],
+    fails: ["pictures.png"]
   }
 ] satisfies ReadonlyArray<Break>

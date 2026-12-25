@@ -190,5 +190,15 @@ export default [
       }
     ],
     fails: ["life.fake-forms", "life.fake-fields"]
+  },
+  {
+    name: "the sandbox is never asked for",
+    edits: [{ file: chromium, from: "chromiumSandbox: options.sandbox ?? false,", to: "chromiumSandbox: false," }],
+    fails: ["life.sandbox"]
+  },
+  {
+    name: "a made-up failure is forgotten",
+    edits: [{ file: madePage, from: "outcomes.push(Effect.fail(error));", to: "void error;" }],
+    fails: ["life.fake-fail"]
   }
 ] satisfies ReadonlyArray<Break>

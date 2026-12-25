@@ -9,6 +9,7 @@ export default [
     name: "what comes isn't noticed",
     edits: [{ file: `${inPage}/marks.inpage.ts`, from: "content(node, batch.at, undefined, () => null);", to: "" }],
     fails: [
+      "changes.busy-reader",
       "changes.notice",
       "changes.short-notice",
       "changes.short-notice-on-a-long-page",

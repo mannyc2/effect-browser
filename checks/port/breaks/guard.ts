@@ -139,7 +139,7 @@ export default [
       from: "return state.inputs.size === 0\n        ? { _tag: \"Held\", claims: new Set([input.id]), stopped }",
       to: "return state.inputs.size >= 0\n        ? { _tag: \"Held\", claims: new Set([input.id]), stopped }"
     }],
-    fails: ["guard.pause-mid-act", "guard.pause-given-up"]
+    fails: ["guard.pause-for-lost-reply", "guard.pause-mid-act", "guard.pause-given-up"]
   },
   {
     name: "a second hold waits for the first",
@@ -431,5 +431,14 @@ export default [
     name: "a refused act is told as done",
     edits: [{ file: `${src}/internal/input/perform.ts`, from: "ok: Exit.isSuccess(exit),", to: "ok: true," }],
     fails: ["guard.refusal-told"]
+  },
+  {
+    name: "a title takes its time",
+    edits: [{
+      file: `${src}/internal/page/navigation.ts`,
+      from: `const title = native("title", () => send("Page.getNavigationHistory")).pipe(`,
+      to: `const title = Effect.delay(native("title", () => send("Page.getNavigationHistory")), "5 seconds").pipe(`
+    }],
+    fails: ["guard.title-while-reading"]
   }
 ] satisfies ReadonlyArray<Break>

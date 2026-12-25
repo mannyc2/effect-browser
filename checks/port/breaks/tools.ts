@@ -139,5 +139,12 @@ export default [
     "open.find((id) => state.refs[id] === ref),",
     "open[Number(ref.slice(3)) - 1],",
     "tab-names"
+  ),
+  one(
+    "a model always goes along",
+    `${ai}Tabs.ts`,
+    `policy !== "never" && newest !== undefined`,
+    "newest !== undefined",
+    "stay-on-page"
   )
 ] satisfies ReadonlyArray<Break>

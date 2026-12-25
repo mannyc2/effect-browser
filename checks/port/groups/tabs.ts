@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type ServerResponse } from "node:http"
-import { type AddressInfo, createServer as createTcpServer, type Socket } from "node:net"
+import { type AddressInfo, connect, createServer as createTcpServer, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -847,6 +847,34 @@ const connecting = (t: Test, endpoint: string, seconds = 3): Promise<unknown> =>
   )
 }
 /** The new library as a program has it, for what comes before there is a browser. */
+/** Hands on to Chrome whoever has the key in a header, and nobody else. */
+const locked = async (t: Test, endpoint: string, key: string): Promise<string> => {
+  const to = new URL(endpoint)
+  const open = new Set<{ readonly destroy: () => unknown }>()
+  const server = createServer((_, response) => void response.writeHead(401).end())
+  server.on("upgrade", (request, client) => {
+    if (request.headers["x-key"] !== key) {
+      return void client.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+    }
+    const chrome = connect(Number(to.port), to.hostname)
+    for (const [one, other] of [[client, chrome], [chrome, client]] as const) {
+      open.add(one)
+      one.on("error", () => {})
+      one.on("close", () => other.destroy())
+      one.pipe(other)
+    }
+    chrome.write(
+      `GET ${to.pathname} HTTP/1.1\r\nHost: ${to.host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+        `Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${request.headers["sec-websocket-key"]}\r\n\r\n`
+    )
+  })
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()))
+  t.after(() => {
+    for (const one of open) one.destroy()
+    server.close()
+  })
+  return `ws://127.0.0.1:${(server.address() as AddressInfo).port}${to.pathname}`
+}
 const bringNew = async (): Promise<any> => ({
   ...await import("effect-browser"),
   Effect: await import("effect/Effect"),
@@ -1623,12 +1651,43 @@ const listed = [
     ["Connector.test.ts:14"],
     "the new library has no such option: time is the program's"
   ),
-  left(
+  behaviour(
     "tabs.own-connector",
-    "A program can bring its own way to connect, with headers, whose words stay out of errors",
+    "A program can connect with a key in a header, and no error shows the key",
     ["A8"],
     ["Connector.test.ts:53", "Connector.test.ts:245", "Connector.test.ts:307", "Connector.test.ts:365"],
-    "Playwright's connector; the new library takes a Socket, whose errors are its provider's"
+    async (t) => {
+      const [right, wrong] = ["made-up-key-right", "made-up-key-wrong"]
+      const site = await t.site({ "/": html("Here", "Reached") })
+      const chrome = await running(t)
+      const endpoint = await locked(t, chrome.endpoint, right)
+      const reach = async (key: string): Promise<unknown> => {
+        const headers = { "x-key": key }
+        if (t.library === "old") {
+          return t.open({ endpoint, old: { headers } }, async ({ page }) => {
+            await page.goto(`${site.origin}/`)
+            return page.title()
+          })
+        }
+        const { Browser, Effect, Layer, Page } = await bringNew()
+        const Socket: any = await import("effect/socket/Socket")
+        const { NodeSocket }: any = await import("@effect/platform-node")
+        const provider = Layer.provide(
+          Socket.layerWebSocket(endpoint, { headers }),
+          NodeSocket.layerWebSocketConstructor
+        )
+        return Effect.runPromise(
+          Effect.andThen(Page.goto(`${site.origin}/`), Page.title).pipe(
+            Effect.provide(Browser.layer.pipe(Layer.provide(provider))),
+            Effect.timeout("15 seconds")
+          )
+        )
+      }
+      t.is(await reach(right), "Reached")
+      const error = await reach(wrong).then(() => undefined, (error) => error)
+      t.ok(error !== undefined, "a wrong key gets in")
+      t.ok(!textsOf(error).includes(wrong), `the error shows the key: ${textsOf(error).slice(0, 300)}`)
+    }
   ),
   left("tabs.workers", "It connects from a Cloudflare worker", ["A8"], [
     "Connector.test.ts:39",

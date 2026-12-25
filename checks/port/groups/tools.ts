@@ -51,7 +51,7 @@ export const modelOn = async (t: Test, browser: Browser, options: Record<string,
   const { Toolkit }: any = isOld ? browser.lib["ai"] : { Toolkit: undefined }
   const made = isOld ? BrowserTools.make() : BrowserTools
   const toolkit = isOld ? Toolkit.merge(made.toolkit, BrowserTools.Find) : made.toolkit
-  const layer = isOld ? made.layer({ browser: browser.raw }, options) : made.layer
+  const layer = isOld ? made.layer({ browser: browser.raw, follow: options["follow"] }, options) : made.layer
   const context = await browser.run(Layer.build(layer), isOld ? undefined : browser.page)
   const handlers = await browser.run(Effect.provide(
     Effect.gen(function*(): any {
@@ -793,12 +793,29 @@ export default [
     ["BrowserTools.test.ts:145"],
     "An option of the old library's own."
   ),
-  left(
+  behaviour(
     "tools.stay-on-page",
-    "Keeps a model on one page, or on its tab though a click opened another",
+    "A model can be kept on one page: a tab that its click opens isn't gone to, and the click isn't told as failed",
     ["G1"],
     ["PageControl.test.ts:362", "PageControl.test.ts:404"],
-    "An option only of the old library. The new one's tools always go along: \"A tab that a click opens is gone to by itself\"."
+    async (t) => {
+      await t.on({
+        "/": html(`<h1>Shop</h1><a href="/terms" target="_blank">Terms</a><button>Buy</button>`),
+        "/terms": html("<h1>The small print</h1>")
+      }, async (_, browser) => {
+        if (t.library === "new") {
+          const { Browser, Effect, Page } = browser.lib as any
+          const alone = Effect.flatMap(Page.Page, (tab: any) => tab.opener === undefined ? Effect.void : Page.close)
+          t.after(browser.run(Browser.onPage(Effect.never, alone)).cancel)
+          await t.sleep(200)
+        }
+        const model = await modelOn(t, browser, t.library === "old" ? { follow: "never" } : {})
+        const told = await model.click(refIn((await model.look()).said, `link "Terms"`))
+        const now = await model.look()
+        t.ok(now.said.includes("Buy") && !now.said.includes("The small print"), `it reads: ${now.said}`)
+        t.ok(!told.failed, `told: ${told.said}`)
+      })
+    }
   ),
   left(
     "tools.task",

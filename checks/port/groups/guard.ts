@@ -2,6 +2,7 @@
 import { startChrome } from "../chrome.ts"
 import type { Asked, Browser, Page, Task } from "../driver.ts"
 import { type Behaviour, behaviour, html, left, type Served, sleep, type Test, Wrong } from "../harness.ts"
+import { meddler } from "../meddle.ts"
 import { acted } from "./input.ts"
 
 /** Something that happens later, when the test says so. */
@@ -835,12 +836,30 @@ export default [
     ],
     "The old library has a limit of its own for this. In the new one time is the program's, and `guard.pause-given-up` says what has to hold then."
   ),
-  left(
+  behaviour(
     "guard.pause-for-lost-reply",
-    "A person gets the browser only after Chrome has answered for an act that was given up",
+    "What an act that was given up had already sent to a slow browser lands before a person gets it, not while they have it",
     ["B2"],
     ["Suspension.test.ts:50", "Suspension.failure.test.ts:19"],
-    "It needs an answer of Chrome's held back between two protocol messages. What a person would notice is `guard.pause-mid-act`."
+    async (t) => {
+      const chrome = await startChrome(t.chrome)
+      t.after(chrome.close)
+      const between = await meddler(chrome.endpoint)
+      t.after(between.close)
+      await t.on(html(`<label>Memo <input id=memo></label><script>memo.focus()</script>`), async (page, browser) => {
+        between.commands.length = 0
+        between.decide = ({ method, what }) => what === "command" && method.startsWith("Input.") ? 1000 : undefined
+        const typing = page.type("late")
+        await t.until(() => between.commands.some((one) => one.startsWith("Input.")), "it types")
+        await typing.cancel()
+        const values = await browser.suspended(async () => {
+          const first = await valueOf(page)
+          await t.sleep(2000)
+          return [first, await valueOf(page)]
+        })
+        t.is(values[1], values[0], "what the field holds two seconds after the person got the browser, and at first")
+      }, { endpoint: between.endpoint })
+    }
   ),
 
   // Going somewhere, and giving up on it
@@ -1180,12 +1199,29 @@ export default [
     ["Admission.test.ts:67", "Admission.test.ts:96", "Admission.test.ts:149", "Admission.test.ts:302"],
     "Only the insides of the old library have this."
   ),
-  left(
+  behaviour(
     "guard.title-while-reading",
-    "The title can be read while Chrome owes the answer to a script",
+    "The title and the address can be read while Chrome owes the answer to a script",
     ["A4"],
     ["Admission.test.ts:864"],
-    "It needs an answer of Chrome's held back between two protocol messages."
+    async (t) => {
+      const chrome = await startChrome(t.chrome)
+      t.after(chrome.close)
+      const between = await meddler(chrome.endpoint)
+      t.after(between.close)
+      await t.on(html("Here", "Blank"), async (page, _, site) => {
+        const { done, go } = later()
+        between.decide = ({ params, what }) =>
+          what === "command" && JSON.stringify(params ?? {}).includes("held back") ? done : undefined
+        const script = page.evaluate(() => "held back")
+        await t.sleep(300)
+        const both = Promise.all([page.title(), page.url()])
+        const got = await Promise.race([both, t.sleep(3000).then(() => "nothing yet")])
+        go()
+        t.is(got, ["Blank", `${site.origin}/`])
+        t.is(await script, "held back", "the script")
+      }, { endpoint: between.endpoint })
+    }
   ),
 
   // Given up on the way

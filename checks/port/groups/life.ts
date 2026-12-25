@@ -1,6 +1,6 @@
 // @effect-diagnostics unknownInEffectCatch:off
 /** A browser's life: starting it, keeping one for days, what is left once a program has ended, and the made-up one for tests. */
-import { type ChildProcess, spawn } from "node:child_process"
+import { type ChildProcess, execFile, spawn } from "node:child_process"
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { type AddressInfo, connect, createServer, type Socket } from "node:net"
 import { tmpdir } from "node:os"
@@ -1021,12 +1021,37 @@ const fakes = [
 ]
 
 const listed = [
-  left(
+  behaviour(
     "life.sandbox",
-    "Chromium runs in its sandbox when asked, or says why it can't",
+    "Chromium starts in its sandbox, or doesn't start and says that this is why",
     ["A1"],
     ["Chromium.test.ts:32"],
-    "an option of the old library's; with the new one a program gives Chrome's own flags, and `life.cannot-start` has what it says when it fails"
+    async (t) => {
+      const folder = mkdtempSync(join(tmpdir(), "effect-browser-port-sandbox-"))
+      t.after(() => rmSync(folder, { recursive: true, force: true }))
+      const said = await new Promise<string>((done) =>
+        execFile(
+          t.chrome,
+          ["--headless", "--dump-dom", `--user-data-dir=${folder}`, "about:blank"],
+          { timeout: 20_000 },
+          (_, __, said) => done(said)
+        )
+      )
+      const isRefused = /sandbox/i.test(said)
+      const how = async (): Promise<unknown> => {
+        if (t.library === "old") return t.open({ old: { sandbox: true } }, async () => {})
+        process.env["CHROMIUM_PATH"] = t.chrome
+        const { Chromium } = await import("@effect-browser/chromium")
+        const { NodeServices } = await import("@effect/platform-node")
+        const { Page } = await import("effect-browser")
+        const Effect = await import("effect/Effect")
+        return Effect.runPromise(
+          Page.title.pipe(Effect.provide(Chromium.layer), Effect.provide(NodeServices.layer))
+        )
+      }
+      const told = await how().then(() => "it started", (error) => String(error?.message ?? error))
+      t.ok(isRefused ? /sandbox/i.test(told) : told === "it started", `sandbox refused: ${isRefused}, told: ${told}`)
+    }
   ),
   left("life.replace-by-time", "A browser is replaced after a time, though it works", ["A2"], [
     "Supervisor.model.test.ts:420"
@@ -1046,11 +1071,73 @@ const listed = [
     "TestPage.contract.test.ts:361",
     "TestPage.contract.test.ts:429"
   ], "the new library's made-up browser is never lost, and has no way to be"),
-  left("life.fake-fail", "A test can have the next act fail, or hold it", ["H1"], [
-    "TestPage.contract.test.ts:86",
-    "TestPage.contract.test.ts:302",
-    "TestPage.contract.test.ts:343"
-  ], "with the new library any act can be made to fail by Act.transform, which another group tests"),
+  behaviour(
+    "life.fake-fail",
+    "A test can have one act on its made-up page fail as if it may have been done, or hold it, and the next one works",
+    ["H1"],
+    ["TestPage.contract.test.ts:86", "TestPage.contract.test.ts:302", "TestPage.contract.test.ts:343"],
+    async (t) => {
+      const wanted = [true, true, "done"]
+      const what = "whether the failed one may have been done, whether the held one waits, and how it ends"
+      if (t.library === "old") {
+        return t.driver.open({ endpoint: await anyChrome(t) }, async ({ lib }) => {
+          const { BrowserError, Effect, Fiber, Snapshot, testing } = lib as any
+          const save = {
+            key: "save",
+            editable: false,
+            secret: false,
+            visible: true,
+            text: "Save",
+            state: { disabled: false },
+            subject: { role: "button", name: "Save", tag: "button", context: {} },
+            box: { x: 10, y: 10, width: 100, height: 30 }
+          }
+          const got = await Effect.runPromise(Effect.scoped(Effect.gen(function*(): any {
+            const test = yield* (testing.TestPage ?? testing).make({ url: page, elements: [save] })
+            const [{ ref }] = yield* Snapshot.find(test.page, { name: "Save" })
+            const reason = new BrowserError.Timeout({ millis: 10 })
+            yield* test.failNext(new BrowserError.BrowserError({ operation: "click", reason, dispatched: true }))
+            const failed = yield* Effect.flip(test.page.click(ref))
+            const hold = yield* test.holdNext()
+            const click = yield* Effect.forkChild(test.page.click(ref))
+            yield* hold.entered
+            const waits = click.pollUnsafe() === undefined
+            yield* hold.release
+            yield* Fiber.join(click)
+            return [failed.dispatched, waits, "done"]
+          })))
+          t.is(got, wanted, what)
+        })
+      }
+      const { Act, Locator, Page, PageError, TestBrowser }: any = await import("effect-browser")
+      const Deferred: any = await import("effect/Deferred")
+      const Effect: any = await import("effect/Effect")
+      const Fiber: any = await import("effect/Fiber")
+      const got = await Effect.runPromise(
+        Effect.gen(function*(): any {
+          yield* Page.goto(page)
+          const click = Page.click(Locator.role("button", { name: "Save" }))
+          const reason = new PageError.PageGone({ because: "crashed" })
+          const error = new PageError.PageError({ tried: "click", reason, reachedPage: true })
+          const failed = yield* Effect.flip(Act.transform(click, () => Effect.fail(error)))
+          const entered = yield* Deferred.make()
+          const release = yield* Deferred.make()
+          const held = Act.transform(click, (perform: any) =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(perform)
+            ))
+          const fiber = yield* Effect.forkChild(held)
+          yield* Deferred.await(entered)
+          const waits = fiber.pollUnsafe() === undefined
+          yield* Deferred.succeed(release, undefined)
+          yield* Fiber.join(fiber)
+          return [failed.reachedPage, waits, "done"]
+        }).pipe(Effect.provide(TestBrowser.layer({ [page]: html(buttons) })))
+      )
+      t.is(got, wanted, what)
+    }
+  ),
   left("life.fake-changes", "A test can give a page a history of changes and pictures", ["H1"], [
     "TestPage.contract.test.ts:232"
   ], "data of the old library's own shape"),

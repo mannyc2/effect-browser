@@ -275,5 +275,14 @@ export default [
       }
     ],
     fails: ["tabs.behind"]
+  },
+  {
+    name: "headers aren't sent",
+    edits: [{
+      file: "browser/src/internal/cdp/connection.ts",
+      from: "...(headers === undefined ? {} : { headers: { ...headers } }),",
+      to: ""
+    }],
+    fails: ["tabs.own-connector"]
   }
 ] satisfies ReadonlyArray<Break>

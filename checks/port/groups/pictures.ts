@@ -1082,12 +1082,23 @@ int gettimeofday(struct timeval *at, void *zone) {
       }, { viewport: size })
     }
   ),
-  left(
+  behaviour(
     "pictures.png",
-    "Pictures as PNG, or JPEGs of another quality",
+    "A picture can be had as PNG",
     ["D1"],
     ["Page.test.ts:770"],
-    "left out on purpose: DESIGN names other picture formats as a command of Chrome's own, through Page.send"
+    async (t) => {
+      await t.on(plain("#0f0"), async (page, browser) => {
+        const { Frame, Page } = browser.lib as any
+        const data: Uint8Array = t.library === "old"
+          ? (await browser.run<any>(Frame.read(page.raw, { format: "png", after: "input" }))).image.data
+          : Buffer.from(
+            (await browser.run<any>(Page.send("Page.captureScreenshot", { format: "png" }), page)).data,
+            "base64"
+          )
+        t.is([...data.subarray(1, 4)], [...Buffer.from("PNG")], "how the file begins")
+      }, { viewport: size })
+    }
   ),
   left(
     "pictures.reuse",
@@ -1117,12 +1128,31 @@ int gettimeofday(struct timeval *at, void *zone) {
     ["Capture.test.ts:1466"],
     "live pictures have no options in the new library"
   ),
-  left(
+  behaviour(
     "pictures.malformed",
-    "Live pictures whose bytes or times make no sense end the stream with an error",
+    "A live picture that makes no sense ends the stream with an error, and the browser still answers",
     ["D1"],
     ["Capture.test.ts:501", "Capture.picture.test.ts:173"],
-    "Chrome doesn't send such; only a made-up connection does"
+    async (t) => {
+      const { relay } = await troubled(t)
+      const site = await t.site({ "/": plain("#0f0", spinner) })
+      await t.open({ endpoint: relay.endpoint }, async (browser) => {
+        const { page } = browser
+        await page.goto(`${site.origin}/`)
+        relay.decide = ({ method, params, what }) =>
+          what === "event" && method === "Page.screencastFrame"
+            ? { change: { ...params, data: "no picture" } }
+            : undefined
+        const { task } = live(t, browser, page)
+        const how = await Promise.race([
+          task.then(() => "ended", () => "failed"),
+          t.sleep(8000).then(() => "goes on")
+        ])
+        relay.decide = () => undefined
+        const answer = await Promise.race([page.evaluate(() => 1 + 1), t.sleep(5000).then(() => "nothing")])
+        t.is([how, answer], ["failed", 2], "how the stream ends, and what the page then answers")
+      })
+    }
   ),
   left(
     "pictures.identity",

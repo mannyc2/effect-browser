@@ -544,12 +544,42 @@ export default [
       t.is(site.bodies.map((body) => body.includes("secret")), [], `what the server got, with ${asked} questions`)
     }
   ),
-  left(
+  behaviour(
     "requests.binary-bodies",
-    "A body that isn't text is refused, as the rule couldn't read it",
+    "A rule sees the bytes of a body that isn't text, or the request is refused",
     ["A6"],
     ["Requests.body.test.ts:28"],
-    "In the old library a rule gets text only, so it refuses these. In the new one a rule gets a request of Effect's, whose bytes it can read."
+    async (t) => {
+      const bytes = [255, 0, 254, 10]
+      const send = (page: Page) =>
+        page.evaluate(
+          (bytes: ReadonlyArray<number>) =>
+            fetch("/post", { method: "POST", body: new Uint8Array(bytes) }).then(() => "went", () => "failed"),
+          bytes
+        )
+      const pages = { "/": html("Here"), "/post": "Got it" }
+      if (t.library === "old") {
+        await under(t, pages, ["*/post"], async () => "pass", async (page, _, site) => {
+          t.is([await send(page), site.bodies.length], ["failed", 0])
+        })
+        return
+      }
+      await t.on(pages, async (page, browser, site) => {
+        const { Browser, Effect } = browser.lib as any
+        let read: ReadonlyArray<number> = []
+        const sending = Effect.promise(async () => {
+          await page.goto(`${site.origin}/`)
+          return send(page)
+        })
+        const rule = (request: any) =>
+          Effect.flatMap(request.arrayBuffer, (got: ArrayBuffer) => {
+            read = [...new Uint8Array(got)]
+            return Browser.pass
+          })
+        t.is(await browser.run(Browser.onRequest(sending, "*/post", rule), page), "went")
+        t.is([read, site.bodies.length], [bytes, 1], "what the rule read, and how many the server got")
+      })
+    }
   ),
   behaviour(
     "requests.rule-throws",
@@ -822,12 +852,24 @@ export default [
       })
     }
   ),
-  left(
+  behaviour(
     "requests.two-programs",
-    "Two programs on one Chrome, each in a browser context of its own, have rules of their own",
+    "A program's rules leave alone what another program on the same Chrome does in a browser context of its own",
     ["A6"],
-    ["Requests.scope.test.ts:67", "Requests.scope.test.ts:539"],
-    "The old tests make the contexts themselves. The new library has no word for a context: it works in the browser's usual one."
+    ["Requests.scope.test.ts:67", "Requests.scope.test.ts:539", "Requests.fulfill.test.ts:118"],
+    async (t) => {
+      const chrome = await startChrome(t.chrome)
+      t.after(chrome.close)
+      const { requests } = rules()
+      const site = await t.site({ "/": html("Here"), "/no/order": "Taken", "/no/its": html("Its") })
+      await t.open({ endpoint: chrome.endpoint, requests: requests! }, async ({ page }) => {
+        await page.goto(`${site.origin}/`)
+        t.is(await post(page, "/no/order"), "failed", "the program's own request")
+        const { browserContextId } = await tellChrome(chrome.endpoint, "Target.createBrowserContext")
+        await tellChrome(chrome.endpoint, "Target.createTarget", { url: `${site.origin}/no/its`, browserContextId })
+        await t.until(() => site.seen.includes("GET /no/its"), "the other program's page loads", 5000)
+      })
+    }
   ),
   left(
     "requests.one-failure-ends-all",
@@ -836,18 +878,35 @@ export default [
     ["Requests.scope.test.ts:231", "Requests.scope.test.ts:704", "Requests.scope.test.ts:389"],
     "Only the old library gives up a browser whose rule failed. In both the request itself is refused, which is `requests.rule-throws`."
   ),
-  left(
-    "requests.ownership",
-    "A request whose tab can't be told is refused",
-    ["A6"],
-    ["Requests.fulfill.test.ts:118", "Requests.retirement.test.ts:18"],
-    "The old library has to tell its own tabs' requests from those of other contexts. The new one's rules are for the whole browser."
-  ),
-  left(
+  behaviour(
     "requests.setup-in-time",
-    "Rules that Chrome never confirms fail in time",
+    "A program can give up on rules that Chrome never confirms, and end",
     ["A6"],
     ["Requests.fulfill.test.ts:41"],
-    "A limit of the old library's own. In the new one time is the program's."
+    async (t) => {
+      const chrome = await startChrome(t.chrome)
+      t.after(chrome.close)
+      const between = await meddler(chrome.endpoint)
+      t.after(between.close)
+      const mute = () => {
+        between.decide = ({ method, what }) => what === "command" && method === "Fetch.enable" ? "lose" : undefined
+      }
+      const how = (what: Promise<unknown>) =>
+        Promise.race([what.then(() => "went on", () => "failed"), t.sleep(12_000).then(() => "still waits")])
+      if (t.library === "old") {
+        mute()
+        const requests = { patterns: ["*/no/*"], timeout: "1 second", decide: () => undefined }
+        return t.is(await how(t.open({ endpoint: between.endpoint, old: { requests } }, async () => {})), "failed")
+      }
+      await t.open({ endpoint: between.endpoint }, async (browser) => {
+        const { Browser, Effect } = browser.lib as any
+        mute()
+        const program = Browser.onRequest(Effect.void, "*/no/*", Browser.block)
+        t.is(await how(browser.run(Effect.timeout(program, "1 second"), browser.page)), "failed")
+      }).catch((error) => {
+        // How it ends after that is point 32.
+        if (error?.name !== "Failure") throw error
+      })
+    }
   )
 ] satisfies ReadonlyArray<Behaviour>

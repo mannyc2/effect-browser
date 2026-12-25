@@ -770,12 +770,39 @@ export default [
     ["Change.test.ts:167", "Change.test.ts:448"],
     "a form only the old library has: the new one's stream has each value, so a program can take them itself"
   ),
-  left(
-    "changes.what-was-let-go",
-    "Where more changed than the record keeps, it says how much it let go and since when it is whole",
+  behaviour(
+    "changes.busy-reader",
+    "A program that takes its time over one change still hears of a notice that came and went meanwhile",
     ["E1"],
     ["Change.test.ts:93", "Change.test.ts:495"],
-    "the new library keeps no record: a reader follows a stream, and nothing is let go but what changed between two looks"
+    async (t) => {
+      await t.on(desk, async (page, browser) => {
+        const { Change, Effect, Page, Stream } = browser.lib as any
+        const heard: Array<string> = []
+        const take = async (changes: ReadonlyArray<any>) => {
+          if (changes.length === 0) return
+          heard.push(JSON.stringify(changes))
+          await sleep(2500)
+        }
+        const read = (last: any): any =>
+          Effect.flatMap(Change.read(page.raw, { unmask: true, since: last }), (now: any) =>
+            Effect.andThen(
+              Effect.promise(() => take(now.changes)),
+              Effect.andThen(Effect.sleep(100), Effect.suspend(() => read(now)))
+            ))
+        const reader = t.library === "old"
+          ? browser.run(Effect.flatMap(Change.read(page.raw, { unmask: true }), read))
+          : browser.run(Stream.runForEach(Page.changes, (change: any) => Effect.promise(() => take([change]))), page)
+        t.after(reader.cancel)
+        await sleep(500)
+        await say(page, "First")
+        await t.until(() => heard.some((one) => one.includes("First")), "it hears of the first")
+        await say(page, "Refused")
+        await sleep(700)
+        await page.evaluate(() => document.querySelector("#alerts")!.lastElementChild!.remove())
+        await t.until(() => heard.some((one) => one.includes("Refused")), "it hears of the second", 8000)
+      }, { viewport: size })
+    }
   ),
   left(
     "changes.idle",
