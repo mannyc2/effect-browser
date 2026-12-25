@@ -618,6 +618,25 @@ const checks: Record<string, Check> = {
       )
     }
   )),
+  "every window that a click opens": Effect.gen(function*() {
+    yield* Page.goto("https://a.example")
+    const opened = yield* Browser.opened.pipe(
+      Stream.take(3),
+      Stream.runDrain,
+      Effect.forkChild({ startImmediately: true })
+    )
+    yield* Page.click(Locator.text("Open"))
+    yield* Fiber.join(opened).pipe(Effect.timeout("10 seconds"))
+    return is((yield* Browser.pages).length, 4)
+  }).pipe(pages({
+    "a.example/": html(
+      "",
+      `<button onclick="for (const name of ['b', 'c', 'd']) window.open('/' + name, name)">Open</button>`
+    ),
+    "a.example/b": html("B", ""),
+    "a.example/c": html("C", ""),
+    "a.example/d": html("D", "")
+  })),
   "an act that closes its window": Effect.gen(function*() {
     const inWindow = (act: Effect.Effect<unknown, PageError.PageError, Page.Page>) =>
       act.pipe(

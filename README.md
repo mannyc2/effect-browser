@@ -249,7 +249,8 @@ const mine = search("effect").pipe( // in a new tab of a Chrome that runs alread
   Effect.provide(Browser.layerUrl("http://127.0.0.1:9222")),
   Effect.provide(FetchHttpClient.layer)
 )
-const contained = search("effect").pipe( // with flags of your own: in most containers Chromium needs `--no-sandbox`
+// With flags of your own. Most containers need `--no-sandbox`, and `--user-data-dir=profile` keeps cookies for the next time.
+const flagged = search("effect").pipe(
   Effect.provide(Chromium.layerCommand(ChildProcess.make("/usr/bin/chromium", ["--headless", "--no-sandbox"]))),
   Effect.provide(NodeServices.layer)
 )

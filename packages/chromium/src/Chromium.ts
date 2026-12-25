@@ -31,15 +31,22 @@ const isOwn = /*#__PURE__*/ Schema.is(ChromiumError)
 const inWords = (error: { readonly message: string }): ChromiumError =>
   isOwn(error) ? error : new ChromiumError({ message: error.message })
 
+/**
+ * What each Chromium is given, whoever wrote its command. Without the last three, an installed Chrome fetches half a megabyte
+ * for itself at each start, and opens only the first of the windows that a click asks for.
+ */
 const flags = [
   "--no-first-run",
   "--no-default-browser-check",
   "--disable-background-timer-throttling",
   "--disable-backgrounding-occluded-windows",
   "--disable-renderer-backgrounding",
-  "--password-store=basic",
-  "--use-mock-keychain"
+  "--disable-background-networking",
+  "--disable-component-update",
+  "--disable-popup-blocking"
 ]
+/** Not for a profile that a person's own Chrome made: it couldn't read its cookies without the keychain. */
+const noKeychain = ["--password-store=basic", "--use-mock-keychain"]
 const usual = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -63,15 +70,16 @@ const found = /*#__PURE__*/ Effect.gen(function*() {
 }).pipe(/*#__PURE__*/ Effect.mapError(inWords))
 
 /** The command `layer` starts, to add to: it finds Chromium by `CHROMIUM_PATH`, or where it is usually installed. */
-export const headless: Effect.Effect<ChildProcess.Command, ChromiumError, FileSystem.FileSystem> = /*#__PURE__*/ Effect
-  .map(found, (path) =>
-    ChildProcess.make(path, [
-      "--headless",
-      "--window-size=1280,800",
-      "--hide-scrollbars",
-      "--mute-audio",
-      ...flags
-    ]))
+export const headless: Effect.Effect<ChildProcess.StandardCommand, ChromiumError, FileSystem.FileSystem> =
+  /*#__PURE__*/ Effect
+    .map(found, (path) =>
+      ChildProcess.make(path, [
+        "--headless",
+        "--window-size=1280,800",
+        "--hide-scrollbars",
+        "--mute-audio",
+        ...noKeychain
+      ]))
 
 const listening = /^DevTools listening on (ws:.+)$/
 /** The address that a Chromium writes once it listens. The rest of what it writes says why, if it never does. */
@@ -100,14 +108,38 @@ const addressOf = Effect.fnUntraced(function*(chromium: ChildProcessSpawner.Chil
 /** Without this, Chrome covers a page with a warning once a leaked password is typed there, and the page gets no click. */
 const preferences =
   `{"credentials_enable_service":false,"profile":{"password_manager_enabled":false,"password_manager_leak_detection":false}}`
-/** An empty profile, gone with the scope. */
+/** An empty profile, gone with the scope. Chromium's temporary files go there too, as it leaves them behind. */
 const newProfile = /*#__PURE__*/ Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
-  const path = yield* fs.makeTempDirectoryScoped({ prefix: "effect-browser-" })
+  const path = yield* Effect.acquireRelease(
+    fs.makeTempDirectory({ prefix: "effect-browser-" }),
+    (path) =>
+      fs.remove(path, { recursive: true, force: true }).pipe(
+        Effect.retry({ times: 9 }), // as something may still be written there
+        Effect.ignore({ log: "Warn", message: "A folder of Chromium's couldn't be removed." })
+      )
+  )
   yield* fs.makeDirectory(`${path}/Default`)
   yield* fs.writeFileString(`${path}/Default/Preferences`, preferences)
   return path
 })
+
+/**
+ * Asks Chromium to close, and waits until it has. A signal ends its helpers too, and they write down what pages stored only
+ * now and then.
+ */
+const closed = Effect.fnUntraced(
+  function*(address: string, chromium: ChildProcessSpawner.ChildProcessHandle) {
+    const socket = yield* Socket.makeWebSocket(address)
+    yield* socket.reader
+    const writer = yield* socket.writer
+    yield* writer.write(`{"id":1,"method":"Browser.close"}`)
+    yield* chromium.exitCode
+  },
+  Effect.scoped,
+  Effect.interruptible,
+  Effect.timeout("10 seconds")
+)
 
 /** The provider itself, for `Browser.layer`: a socket to the Chromium that a command starts. */
 export const socket = (command: ChildProcess.Command): Browser.Provider<ChromiumError, Needs> =>
@@ -118,24 +150,34 @@ export const socket = (command: ChildProcess.Command): Browser.Provider<Chromium
       }
       const has = (flag: string) =>
         Array.some(command.args, (arg) => !Redacted.isRedacted(arg) && String.startsWith(arg, `--${flag}`))
-      const profile = has("user-data-dir") ? [] : [`--user-data-dir=${yield* newProfile}`]
+      const own = yield* newProfile
+      const keeps = has("user-data-dir")
+      const profile = keeps ? [] : [`--user-data-dir=${own}`, ...noKeychain]
       const port = has("remote-debugging-port") ? [] : ["--remote-debugging-port=0"]
+      const { env, extendEnv = env === undefined } = command.options
       const chromium = yield* ChildProcess.make(
         command.command,
-        [...command.args, ...port, ...profile, "about:blank"],
+        [...command.args, ...flags, ...port, ...profile, "about:blank"],
         {
           ...command.options,
+          env: { MAC_CHROMIUM_TMPDIR: own, TMPDIR: own, ...env },
+          extendEnv,
           stdin: "ignore",
           stdout: "ignore",
           stderr: "pipe",
           forceKillAfter: "2 seconds"
         }
       )
-      return Layer.provide(Socket.layerWebSocket(yield* addressOf(chromium)), Socket.layerWebSocketConstructorGlobal)
+      const address = yield* addressOf(chromium)
+      if (keeps) yield* Effect.addFinalizer(() => Effect.ignore(closed(address, chromium)))
+      return Socket.layerWebSocket(address)
     }).pipe(Effect.mapError(inWords))
-  )
+  ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
 
-/** The one your own command starts, such as another executable, more flags or a profile to keep. */
+/**
+ * The one your own command starts, such as another executable, more flags or a profile to keep. With a `--user-data-dir`,
+ * everything that pages stored is there the next time.
+ */
 export const layerCommand = (
   command: ChildProcess.Command
 ): Layer.Layer<Browser.Browser | Page.Page, ChromiumError, Needs> =>
@@ -151,5 +193,7 @@ export const layer: Layer.Layer<Browser.Browser | Page.Page, ChromiumError, Need
 )
 /** The same, in a window you can see. */
 export const layerWindow: Layer.Layer<Browser.Browser | Page.Page, ChromiumError, Needs> = /*#__PURE__*/ Layer.fresh(
-  /*#__PURE__*/ Layer.unwrap(/*#__PURE__*/ Effect.map(found, (path) => layerCommand(ChildProcess.make(path, flags))))
+  /*#__PURE__*/ Layer.unwrap(
+    /*#__PURE__*/ Effect.map(found, (path) => layerCommand(ChildProcess.make(path, noKeychain)))
+  )
 )

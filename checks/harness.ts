@@ -5,8 +5,14 @@ import { Cause, Effect, Exit, Layer, Schema } from "effect"
 import { Browser, Page } from "effect-browser"
 import { Base64 } from "effect/encoding"
 import { HttpServerResponse } from "effect/http"
-import { availableParallelism } from "node:os"
+import { mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { availableParallelism, tmpdir } from "node:os"
+import { join } from "node:path"
 import { web } from "./web.ts"
+
+/** Where these checks and their browsers write what they need for a while. In the end, nothing may be left there. */
+const temporary = mkdtempSync(join(tmpdir(), "effect-browser-checks-"))
+process.env["TMPDIR"] = process.env["MAC_CHROMIUM_TMPDIR"] = temporary
 
 export const is = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b) ? undefined : `got ${JSON.stringify(a)}, wanted ${JSON.stringify(b)}`
@@ -80,6 +86,9 @@ export const runAll = async (
         })
       ), { concurrency: at })
   )
+  const left = readdirSync(temporary)
+  rmSync(temporary, { recursive: true, force: true })
+  if (left.length > 0) console.log(`FAIL left behind: ${left.join(", ")}`)
   console.log(`${results.filter(Boolean).length} of ${results.length}`)
-  if (results.includes(false)) process.exitCode = 1
+  if (results.includes(false) || left.length > 0) process.exitCode = 1
 }
