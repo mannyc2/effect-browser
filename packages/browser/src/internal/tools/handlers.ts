@@ -6,6 +6,7 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
+import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
@@ -15,10 +16,11 @@ import { format } from "../../Outline.ts"
 import { Patience } from "../../Page.ts"
 import type { PageError } from "../../PageError.ts"
 import { withoutSecrets } from "../page/addresses.ts"
+import { isGone } from "../page/closed.ts"
 import type { Point, Ref } from "../page/outlineTypes.ts"
 import { Browser, type Id, Page, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import { next } from "../page/streams.ts"
-import { quoted } from "../page/text.ts"
+import { cut, limited, quoted } from "../page/text.ts"
 import { unlessSet } from "../page/unlessSet.ts"
 import { difference, linesOf } from "./difference.ts"
 import { following } from "./following.ts"
@@ -43,23 +45,34 @@ const boxed = ({ answer, kind, message }: Extract<PageEvent, { readonly _tag: "D
   return `A box asked ${asked}, and ${kind === "prompt" ? "it was answered" : "the answer was OK"}.`
 }
 
+/** A line, or what is around the words found in it: one line may be a whole file, as of JSON. */
+const around = (line: string, at: number): string =>
+  line.length <= 1000 ? line : cut(at < 500 ? line : `…${String.slice(line, at - 500)}`, 1000)
+
+/** Hears of each for as long as the scope is open. */
+const hearing = <A, E>(all: Stream.Stream<A, E>, hear: (one: A) => void) =>
+  all.pipe(
+    Stream.runForEach((one) => Effect.sync(() => hear(one))),
+    Effect.ignore,
+    Effect.forkScoped({ startImmediately: true })
+  )
+
 /** The tools on the browser at hand, and the page that follows the model from tab to tab. */
 export const make = /*#__PURE__*/ Effect.gen(function*() {
   const browser = yield* Browser
+  const scope = yield* Effect.scope
   const tab = yield* SubscriptionRef.make(yield* Page)
   const page = following(tab)
   const calls = yield* Semaphore.make(1)
   /** Fails after a while, as a script of the page may never end. */
-  const outline = Effect.timeoutOrElse(next(page.outlines), {
-    duration: "10 seconds",
-    orElse: () => Effect.fail(`The page doesn't answer. ${elsewhere}`)
-  })
-  /** Ends once a script of the page lets nothing else run, however slow the page may be until then. */
-  const hangs = Effect.ignore(page.send("Runtime.evaluate", { expression: "0" })).pipe(
-    Effect.timeoutOption("10 seconds"),
-    Effect.delay("5 seconds"),
-    Effect.repeat({ until: Option.isNone })
-  )
+  const answered = <A>(effect: Effect.Effect<A, PageError>) =>
+    Effect.timeoutOrElse(effect, {
+      duration: "10 seconds",
+      orElse: () => Effect.fail(`The page doesn't answer. ${elsewhere}`)
+    })
+  const outline = answered(next(page.outlines))
+  /** Ends once the page runs a script of ours. */
+  const answers = Effect.ignore(page.send("Runtime.evaluate", { expression: "0" }))
   /** Pixels of the page for each pixel of the picture that the model saw last. */
   let zoom = 1
   const larger = ({ x, y }: Point): Point => ({ x: x * zoom, y: y * zoom })
@@ -73,14 +86,15 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       return { page, number }
     }))
 
-  /** Where the tab of the moment has been closed, goes on in the one that opened it, or in the first. */
+  /** Where the tab of the moment has gone, goes on in the one that opened it, in the first, or in a new one. */
   const keepOpen = Effect.gen(function*() {
     const open = yield* browser.pages
     const now = yield* SubscriptionRef.get(tab)
     const byId = (id: Id | undefined) => Array.findFirst(open, (page) => page.id === id)
     if (Option.isSome(byId(now.id))) return
     const other = Option.orElse(byId(now.opener), () => Array.head(open))
-    yield* SubscriptionRef.set(tab, Option.getOrElse(other, () => now))
+    const to = Option.isSome(other) ? other.value : yield* Scope.provide(browser.newPage, scope)
+    yield* SubscriptionRef.set(tab, to)
   })
   const call = (effect: Effect.Effect<string, PageError | string, Page>) =>
     calls.withPermit(Effect.andThen(keepOpen, effect)).pipe(
@@ -97,69 +111,87 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
         ? yield* Effect.option(Effect.timeout(outline, "2 seconds"))
         : Option.some(yield* outline)
       const opened: Array<Tab> = []
-      yield* browser.opened.pipe(
-        Stream.filter(({ opener }) => opener === from.id),
-        Stream.runForEach((page) => Effect.sync(() => opened.push(page))),
-        Effect.forkScoped({ startImmediately: true })
-      )
+      yield* hearing(browser.opened, (page) => {
+        if (page.opener === from.id) opened.push(page)
+      })
       const boxes: Array<string> = []
-      yield* page.events.pipe(
-        Stream.runForEach((event) =>
-          Effect.sync(() => {
-            if (event._tag === "DialogAnswered") boxes.push(boxed(event))
-          })
-        ),
-        Effect.ignore,
-        Effect.forkScoped({ startImmediately: true })
-      )
+      yield* hearing(page.events, (event) => {
+        if (event._tag === "DialogAnswered") boxes.push(boxed(event))
+      })
+      let asks = false
+      yield* hearing(page.on("Page.javascriptDialogOpening"), () => {
+        asks = true
+      })
+      yield* hearing(page.on("Page.javascriptDialogClosed"), () => {
+        asks = false
+      })
       const done = yield* Deferred.make<void>()
+      /** Where the act led, and what shows there. A window that it opened may close itself by then. */
+      const arrived = Effect.gen(function*() {
+        const open = yield* browser.pages
+        const other = Array.findFirst(opened, ({ id }) => Array.some(open, (page) => page.id === id))
+        yield* Option.isSome(other) ? SubscriptionRef.set(tab, other.value) : keepOpen
+        if (page.id !== from.id || opened.length > 0) yield* page.settled
+        return { after: yield* outline, other }
+      }).pipe(Effect.retry({ times: 10, while: (error) => !Predicate.isString(error) && isGone(error) }))
       const became = Effect.gen(function*() {
         const all = Effect.tap(doing, Deferred.succeed(done, undefined))
         const changes = Option.isSome(before) ? yield* during(all) : yield* Effect.as(all, [])
-        const [other] = opened
-        yield* other === undefined ? keepOpen : SubscriptionRef.set(tab, other)
+        const { after, other } = yield* arrived
         if (page.id !== from.id) {
-          yield* page.settled
           const number = Array.findFirst(yield* numbered, (tab) => tab.page.id === page.id).pipe(
             Option.match({ onNone: () => "another tab", onSome: ({ number }) => `tab ${number}` })
           )
-          const did = other === undefined
+          const did = Option.isNone(other)
             ? `This closed the tab. You are in ${number} now.`
             : `This opened ${number}, where you are now.`
-          return [did, format(yield* outline)]
+          return [did, format(after)]
         }
         const brief = Array.map(
           Array.filter(changes, ({ kind }) => kind === "came and went"),
-          ({ after = "" }) => `Shown for a moment: ${quoted(after)}`
+          ({ after = "" }) => `Shown for a moment: ${quoted(cut(after, 200))}`
         )
-        const after = yield* outline
         return [
           Option.match(before, { onNone: () => format(after), onSome: (before) => difference(before, after) }),
-          ...brief
+          ...brief,
+          opened.length > 0 ? "This opened a tab that has closed itself." : ""
         ]
       })
+      /** Ends once a script of the page lets nothing else run, however slow the page may be until then. */
+      const hangs = answers.pipe(
+        Effect.timeoutOption("10 seconds"),
+        Effect.delay("5 seconds"),
+        // While a box is open the page says nothing, and a person may be asked what to answer.
+        Effect.repeat({ until: (answered) => Option.isNone(answered) && !asks })
+      )
       const stuck = Effect.gen(function*() {
         yield* hangs
         // An act on such a page takes a while to be given up.
-        if (Option.isSome(yield* Effect.timeoutOption(Deferred.await(done), "15 seconds"))) {
-          return [`This was done, but the page doesn't answer since. ${elsewhere}`]
+        if (Option.isNone(yield* Effect.timeoutOption(Deferred.await(done), "15 seconds"))) {
+          return yield* Effect.fail(`The page doesn't answer, so this may not have been done. ${elsewhere}`)
         }
-        return yield* Effect.fail(`The page doesn't answer, so this may not have been done. ${elsewhere}`)
+        // A page on its way elsewhere says nothing either, until the next one is there.
+        if (Option.isSome(yield* Effect.timeoutOption(answers, "3 seconds"))) yield* hangs
+        return [`This was done, but the page doesn't answer since. ${elsewhere}`]
       })
       const lines = yield* Effect.raceFirst(became, stuck)
       return Array.join(Array.filter([...boxes, ...lines], String.isNonEmpty), "\n") || "Nothing changed on the page."
     })))
 
   const handlers = toolkit.of({
-    look: () => call(Effect.map(outline, (outline) => format(outline))),
+    look: ({ from = 0 }) =>
+      call(Effect.map(outline, (outline) => {
+        const whole = format(outline, { maxLength: Infinity })
+        return limited(String.slice(whole, from), 20_000) || "That was all."
+      })),
     screenshot: ({ part }, { modelOutput }) =>
       call(Effect.gen(function*() {
         const shown = part === undefined || Predicate.isString(part)
           ? part
           : { ...larger(part), width: part.width * zoom, height: part.height * zoom }
-        const whole = yield* page.screenshot(shown, 1)
+        const whole = yield* answered(page.screenshot(shown, 1))
         const scale = Math.min(1, (yield* ScreenshotSize) / Math.max(whole.box.width, whole.box.height))
-        const { data, mediaType } = scale < 1 ? yield* page.screenshot(shown, scale) : whole
+        const { data, mediaType } = scale < 1 ? yield* answered(page.screenshot(shown, scale)) : whole
         if (part === undefined) zoom = 1 / scale
         yield* modelOutput([Prompt.filePart({ mediaType, data })])
         return part === undefined ? "The tab as it is now." : "That part of the tab."
@@ -167,16 +199,19 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     find: ({ text }) =>
       call(Effect.map(outline, (outline) => {
         const wanted = String.toLowerCase(text)
-        const lines = Array.filter(
-          Array.drop(linesOf(outline), 1),
-          (line) => String.includes(String.toLowerCase(line), wanted)
-        )
-        return Array.join(Array.take(lines, 50), "\n") || `Nothing on the page says ${quoted(text)}.`
+        const found = Array.flatMap(Array.drop(linesOf(outline), 1), (line) =>
+          Option.match(String.indexOf(String.toLowerCase(line), wanted), {
+            onNone: () => [],
+            onSome: (at) => [around(line, at)]
+          }))
+        return limited(Array.join(found, "\n"), 8000) || `Nothing on the page says ${quoted(text)}.`
       })),
     wait: ({ seconds, until }) =>
       call(Effect.gen(function*() {
         const before = yield* outline
-        const quiet = until === "still" ? page.still : Effect.andThen(next(page.changes), page.settled)
+        // Those of `page` would wait for the next tab.
+        const { changes } = yield* SubscriptionRef.get(tab)
+        const quiet = until === "still" ? page.still : Effect.andThen(next(changes), page.settled)
         const ended = yield* Effect.timeoutOption(quiet, seconds * 1000)
         const changed = difference(before, yield* outline)
         if (Option.isSome(ended)) return changed || "It is still, and nothing changed in words."
@@ -188,10 +223,8 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
           const here = id === page.id ? ", where you are" : ""
           return next(outlines).pipe(
             Effect.map(({ title, url }) => `${number}. ${title || "Untitled"} (${withoutSecrets(url)})${here}`),
-            Effect.timeoutOrElse({
-              duration: "3 seconds",
-              orElse: () => Effect.succeed(`${number}. A tab that doesn't answer${here}`)
-            })
+            Effect.timeout("3 seconds"),
+            Effect.orElseSucceed(() => `${number}. A tab that doesn't answer${here}`)
           )
         }, { concurrency: 4 })
         return Array.join(lines, "\n")
@@ -215,7 +248,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     fill: ({ field, text }) => act(page.perform({ _tag: "Fill", on: at(field), text })),
     type: ({ text }) => act(page.perform({ _tag: "Type", text })),
     press: ({ keys }) => act(page.perform({ _tag: "Press", keys })),
-    select: ({ field, option }) => act(page.perform({ _tag: "Select", on: at(field), options: [option] })),
+    select: ({ field, options }) => act(page.perform({ _tag: "Select", on: at(field), options })),
     scroll: ({ by, over }) =>
       act(page.perform({ _tag: "Scroll", by: { x: 0, y: by }, over: over === undefined ? over : at(over) }))
   })

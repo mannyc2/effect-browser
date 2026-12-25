@@ -7,10 +7,10 @@ import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
 import * as Act from "./Act.ts"
 import { withoutSecrets } from "./internal/page/addresses.ts"
-import { between } from "./internal/page/changes.ts"
+import { between, isOfState } from "./internal/page/changes.ts"
 import { Change } from "./internal/page/changeTypes.ts"
 import { unlessClosed } from "./internal/page/closed.ts"
-import type { Element, Outline, Ref } from "./internal/page/outlineTypes.ts"
+import type { Element, Outline } from "./internal/page/outlineTypes.ts"
 import { Page } from "./internal/page/pageTypes.ts"
 import { next } from "./internal/page/streams.ts"
 import { cut, quoted } from "./internal/page/text.ts"
@@ -37,14 +37,19 @@ const folded = (first: Change, last: Change): Change => {
   })
 }
 /**
- * One change for each element: how it was at first, and how it is at last. A value that ended as it began is left out. An
- * element that came and went is kept.
+ * One change for each element: how it was at first, and how it is at last. A change of its state, such as whether it is
+ * open, is one of its own. A value that ended as it began is left out. An element that came and went is kept.
  */
 export const net = (changes: Iterable<Change>): ReadonlyArray<Change> => {
-  const all = new Map<Ref, Change>()
+  const all = new Map<string, Change>()
   for (const change of changes) {
-    const first = all.get(change.element.ref)
-    all.set(change.element.ref, first === undefined ? change : folded(first, change))
+    const { element: { ref }, kind } = change
+    const state = `${ref} state`
+    // What has gone has no state any more.
+    if (kind === "went") all.delete(state)
+    const which = isOfState(change) ? state : ref
+    const first = all.get(which)
+    all.set(which, first === undefined ? change : folded(first, change))
   }
   return Array.filter(all.values(), ({ after, before, kind }) => kind !== "changed" || before !== after)
 }
@@ -70,9 +75,10 @@ export const during: <A, E, R>(
     Effect.forkChild
   )
   yield* Deferred.await(started)
-  yield* effect
+  // A program may go on after a failure, and shouldn't read the page for this any more.
+  yield* Effect.onError(effect, () => Fiber.interrupt(watching))
   yield* page.settled.pipe(
-    Effect.andThen(Fiber.interrupt(watching)),
+    Effect.ensuring(Fiber.interrupt(watching)),
     Effect.andThen(next(page.outlines)),
     Effect.flatMap(look),
     unlessClosed

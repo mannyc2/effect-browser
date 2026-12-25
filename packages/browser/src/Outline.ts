@@ -5,6 +5,7 @@ import * as String from "effect/String"
 import * as Locators from "effect/ui/testing/Locator"
 import { withoutSecrets } from "./internal/page/addresses.ts"
 import type { Node, Outline, Text } from "./internal/page/outlineTypes.ts"
+import { limited } from "./internal/page/text.ts"
 import { lines } from "./internal/page/words.ts"
 
 export { Box, Element, Point, Ref } from "./internal/page/outlineTypes.ts"
@@ -19,10 +20,7 @@ export const format = (outline: Outline, options?: { readonly maxLength?: number
     [`${outline.title || "Untitled"} (${withoutSecrets(outline.url)})`, ...lines(outline.root)],
     "\n"
   )
-  const maxLength = options?.maxLength ?? 20_000
-  return text.length > maxLength
-    ? `${String.slice(text, 0, maxLength)}\n… cut here, ${text.length - maxLength} characters more`
-    : text
+  return limited(text, options?.maxLength ?? 20_000)
 }
 
 /** The text the page shows, a line for each block, with table cells apart by tabs. */

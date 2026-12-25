@@ -3,6 +3,7 @@ import * as Array from "effect/Array"
 import * as String from "effect/String"
 import { format } from "../../Outline.ts"
 import type { Outline } from "../page/outlineTypes.ts"
+import { limited } from "../page/text.ts"
 
 /** Every line of a page, its title first. */
 export const linesOf = (outline: Outline): ReadonlyArray<string> =>
@@ -20,7 +21,7 @@ const unknown = (lines: ReadonlyArray<string>, known: ReadonlyArray<string>): Re
 }
 const refIn = (line: string) => /^\[e\d+ /.exec(line)?.[0]
 
-/** The lines that went and that came, or the whole of a new page. */
+/** The lines that came and that went, or the whole of a new page. What is there now comes first, as it may be cut. */
 export const difference = (before: Outline, after: Outline): string => {
   if (before.root.ref !== after.root.ref) return format(after)
   const old = linesOf(before)
@@ -32,8 +33,8 @@ export const difference = (before: Outline, after: Outline): string => {
     return ref === undefined || !refs.has(ref)
   })
   const lines = [
-    ...Array.map(went, (line) => `- ${line}`),
-    ...Array.map(unknown(now, old), (line) => `+ ${line}`)
+    ...Array.map(unknown(now, old), (line) => `+ ${line}`),
+    ...Array.map(went, (line) => `- ${line}`)
   ]
-  return lines.length > now.length ? format(after) : String.takeLeft(Array.join(lines, "\n"), 8000)
+  return lines.length > now.length ? format(after) : limited(Array.join(lines, "\n"), 8000)
 }
