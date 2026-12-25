@@ -10,9 +10,9 @@ import type * as Scope from "effect/Scope"
 import { type Failure, SessionEnded } from "./failures.ts"
 import * as Frames from "./frames.ts"
 import { together } from "./options.ts"
-import { answered, letGo, newTarget, questions } from "./questions.ts"
+import { answered, letGo, newTarget } from "./questions.ts"
 import { type Asked, IsTold, type Sendable, type SessionService } from "./session.ts"
-import { keyOf, type Sessions } from "./sessions.ts"
+import type { Sessions } from "./sessions.ts"
 import { State } from "./state.ts"
 import { trusted } from "./trusted.ts"
 
@@ -38,7 +38,7 @@ const during = <A>(all: Map<string, Set<A>>, method: string, one: A) =>
 
 /** `scope` is that of the connection. */
 export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): SessionService => {
-  const { askedFor, calls, decide, drop, hearing, isGone, next, pass, post, states } = sessions
+  const { askedFor, asking, calls, close, decide, drop, isGone, next, offer, pass, post, states } = sessions
   const { on } = state
   const id = state.id === "" ? undefined : state.id
   const target = state.told?.targetInfo
@@ -67,7 +67,7 @@ export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): 
       asked.isAnswered = true
       const done = (answer: Exit.Exit<unknown, Failure>) => {
         asked.isAnswered = Exit.isSuccess(answer)
-        if (asked.isAnswered) states.get(asked.on)?.open.delete(asked)
+        if (asked.isAnswered) close(asked)
         // Whoever gave it may have another. If that one is gone meanwhile, the next is asked.
         if (asked.holders[0] !== holder || holder === undefined) next(asked)
         resume(answer)
@@ -133,27 +133,25 @@ export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): 
       if (state.over !== undefined) follower.end(state.over)
     }),
     hold: Effect.fnUntraced(function*(method, holder) {
-      const open = () => Array.flatMap(hearing(state, questions[method]), ({ open }) => [...open])
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          for (const asked of open()) pass(asked, holder)
+          for (const asked of state.open) pass(asked, (one) => one.holder === holder)
         })
       )
       yield* during(state.holders, method, holder)
       if (state.over !== undefined) return holder.end(state.over)
-      for (const asked of open()) {
-        if (asked.question.method === method) asked.holders.push(holder)
-      }
+      for (const asked of state.open) if (asked.question.method === method) offer(asked, state, [holder])
       if (method !== newTarget.method) return
       // The targets that run already are new to this holder too, unless one may turn out to be the session of an `attach`.
       for (const { isOwn, over, told } of state.children) {
         if (isOwn || over !== undefined || told === undefined || state.undecided.has(told)) continue
         if (askedFor(state, newTarget, told) !== undefined) continue
-        const key = keyOf(newTarget, told)
-        holder.ask({ on: state.id, key, question: newTarget, params: told, holders: [holder], isAnswered: false })
+        const asked = asking(newTarget, told)
+        asked.told.set(state, told)
+        offer(asked, state, [holder])
       }
     }),
-    pass: (asked, holder) => Effect.sync(() => pass(asked, holder)),
+    pass: (asked, holder) => Effect.sync(() => pass(asked, (one) => one.holder === holder)),
     child: (id) => {
       const child = states.get(id)
       return child && speaking(sessions, child, scope)

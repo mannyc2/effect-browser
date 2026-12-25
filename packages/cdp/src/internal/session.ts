@@ -6,6 +6,7 @@ import { constFalse, constUndefined } from "effect/Function"
 import type * as Scope from "effect/Scope"
 import type { Failure, SessionEnded } from "./failures.ts"
 import type { Question } from "./questions.ts"
+import type { State } from "./state.ts"
 
 /** What of a command its sending depends on. */
 export interface Sendable {
@@ -23,18 +24,24 @@ export interface Follower {
 
 /** A question of Chrome's that hasn't got its answer yet. */
 export interface Asked {
-  /** The id of the session that it came on, and what tells it from others there. */
-  readonly on: string
-  readonly key: string
   readonly question: Question
-  readonly params: unknown
+  /** What tells it from others of its kind. */
+  readonly key: string
+  /** The sessions that it came on, with what Chrome said there. It is over once there are none. */
+  readonly told: Map<State, unknown>
   /** Who may still answer it, first the one who is asked now. Once nobody is left, it gets the usual answer. */
-  readonly holders: Array<Holder>
+  holders: ReadonlyArray<{ readonly holder: Holder; readonly on: State }>
   /** An answer is on its way, which Chrome may still refuse. */
   isAnswered: boolean
+  /** Chrome has been asked for something else, so that it is known once all sessions have been told. */
+  isTold: boolean
+  /** How many of the usual answers Chrome has refused. */
+  refused: number
+  /** Interrupts who is asked now. */
+  stop: () => void
 }
 export interface Holder {
-  readonly ask: (asked: Asked) => void
+  readonly ask: (params: unknown, asked: Asked) => void
   readonly end: (why: SessionEnded) => void
 }
 

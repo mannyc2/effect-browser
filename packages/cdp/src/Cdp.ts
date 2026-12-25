@@ -37,7 +37,7 @@ import { type Event, keptOn, type Question } from "./internal/definitions.ts"
 import { type Failure, lost, SessionEnded } from "./internal/failures.ts"
 import { socketPipe } from "./internal/pipe.ts"
 import { newTarget } from "./internal/questions.ts"
-import { type Asked, type Follower, type Holder, IsTold, Session, type SessionService } from "./internal/session.ts"
+import { type Follower, type Holder, IsTold, Session, type SessionService } from "./internal/session.ts"
 import { trusted } from "./internal/trusted.ts"
 
 export { type Command, command, type Event, event, keptOn, type Question } from "./internal/definitions.ts"
@@ -192,7 +192,7 @@ const running = Effect.fnUntraced(function*<R>() {
   const fibers = yield* FiberSet.make()
   const run = yield* FiberSet.runtime(fibers)<R>()
   return {
-    run: (effect: Effect.Effect<unknown, unknown, R>) => void run(Effect.scoped(logged(effect))),
+    run: (effect: Effect.Effect<unknown, unknown, R>) => run(Effect.scoped(logged(effect))),
     stop: FiberSet.clear(fibers)
   }
 })
@@ -224,7 +224,7 @@ export const hold = <Method extends string, A>(
     const { hold } = yield* Session
     const queue = yield* queueOf<A>(Queue.unbounded())
     yield* hold(question.method, {
-      ask: ({ params }) => Queue.offerUnsafe(queue, trusted<A>(params)),
+      ask: (params) => Queue.offerUnsafe(queue, trusted<A>(params)),
       end: (why) => Queue.failCauseUnsafe(queue, Cause.fail(why))
     })
     return queue
@@ -242,7 +242,7 @@ export const answer = <Method extends string, A, Handled extends Any>(
   question: Question<Method, A>,
   handler: (params: A) => Handled
 ): Effect.Effect<void, never, Effect.Services<Handled> | Session | Scope.Scope> =>
-  each(question.method, ({ params }) => calling(handler, trusted<A>(params)))
+  each(question.method, (params) => calling(handler, trusted<A>(params)))
 
 /** Any effect, named as a whole, so that the branches of a handler may need and fail with different things. */
 type Any = Effect.Effect<unknown, unknown, unknown>
@@ -254,14 +254,16 @@ const calling = <A, Handled extends Any>(handler: (params: A) => Handled, params
 /** Runs the handler in the moment that Chrome's question is read, so what it subscribes to first misses nothing after that. */
 const each = Effect.fnUntraced(function*<R>(
   method: string,
-  handler: (asked: Asked, pass: Effect.Effect<void>) => Effect.Effect<unknown, unknown, R>
+  handler: (params: unknown, pass: Effect.Effect<void>) => Effect.Effect<unknown, unknown, R>
 ) {
   const session = yield* Session
   const { run, stop } = yield* running<R>()
   const holder: Holder = {
-    ask: (asked) => {
+    ask: (params, asked) => {
       const pass = session.pass(asked, holder)
-      run(Effect.ensuring(handler(asked, pass), pass))
+      let fiber: Fiber.Fiber<unknown> | undefined
+      asked.stop = () => fiber?.interruptUnsafe()
+      fiber = run(Effect.ensuring(handler(params, pass), pass))
     },
     end: constVoid
   }
@@ -314,8 +316,8 @@ const below = <R>(
     yield* Effect.addFinalizer(() => tell(Effect.andThen(told, Scope.close(attaching, Exit.void))))
     /** What has to be done for the targets that are there already. */
     let first: Array<Effect.Effect<unknown>> | undefined = []
-    yield* each(newTarget.method, (asked, letGo) => {
-      const { sessionId, targetInfo } = trusted<Protocol.Target.AttachedToTargetEvent>(asked.params)
+    yield* each(newTarget.method, (params, letGo) => {
+      const { sessionId, targetInfo } = trusted<Protocol.Target.AttachedToTargetEvent>(params)
       // Its forks have a turn to hear what it said last, before the scope closes.
       const lives = Effect.andThen(letGo, Effect.onError(ended, () => Effect.yieldNow))
       return Effect.flatMap(Session, ({ child }) => {

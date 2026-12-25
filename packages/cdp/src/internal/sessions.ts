@@ -3,9 +3,10 @@ import type { Protocol } from "devtools-protocol"
 import * as Array from "effect/Array"
 import * as Deferred from "effect/Deferred"
 import * as Exit from "effect/Exit"
+import { constVoid } from "effect/Function"
 import { CommandRefused, type Failure, SessionEnded } from "./failures.ts"
 import * as Frames from "./frames.ts"
-import { letGo, newTarget, type Question, questions } from "./questions.ts"
+import { letGo, newTarget, overs, type Question, questions } from "./questions.ts"
 import type { Asked, Holder } from "./session.ts"
 import { State, type Told } from "./state.ts"
 import { trusted } from "./trusted.ts"
@@ -41,7 +42,7 @@ export const makeSessions = (send: (message: string) => void) => {
   const isGone = (state: State): boolean =>
     states.get(state.id) !== state || (state.over !== undefined && state.over.because !== "crashed")
 
-  /** The sessions that hear of a question: of one without an id, each that its target has, this one first. */
+  /** The sessions that Chrome tells of a question: of one without an id, each that the target has, this one first. */
   const hearing = (state: State, question: Question | undefined): ReadonlyArray<State> => {
     const target = state.told?.targetInfo.targetId
     if (question === undefined || question.id !== undefined || target === undefined) return [state]
@@ -58,37 +59,81 @@ export const makeSessions = (send: (message: string) => void) => {
     }
     return undefined
   }
+  const asking = (question: Question, params: unknown): Asked => ({
+    question,
+    key: keyOf(question, params),
+    told: new Map(),
+    holders: [],
+    isAnswered: false,
+    isTold: false,
+    refused: 0,
+    stop: constVoid
+  })
+  /** Chrome doesn't wait for an answer to it any more. */
+  const close = (asked: Asked) => {
+    for (const { open } of asked.told.keys()) open.delete(asked)
+    asked.told.clear()
+  }
   /** Asks whoever comes next for an answer to a question, or gives the usual one if nobody is left. */
   const next = (asked: Asked) => {
-    const state = states.get(asked.on)
-    if (state === undefined || isGone(state) || asked.isAnswered || !state.open.has(asked)) return
-    const [holder] = asked.holders
-    if (holder !== undefined) return holder.ask(asked)
-    const { method, params, sessionId } = asked.question.usual(asked.params)
+    const { holders: [first], question, told } = asked
+    const [here] = Array.filter(told, ([state]) => !isGone(state))
+    if (here === undefined || asked.isAnswered) return
+    if (first !== undefined) return first.holder.ask(told.get(first.on), asked)
+    const [state, said] = here
+    const mayHear = (other: State) =>
+      !told.has(other) && other.over === undefined && (other.holders.get(question.method)?.size ?? 0) > 0
+    if (!asked.isTold && Array.some(hearing(state, question), mayHear)) {
+      asked.isTold = true
+      // Whoever holds it on another session comes first. Chrome has told that one too before it answers this, or refuses to.
+      const done = () => asked.holders.length === 0 && next(asked)
+      return calls.set(post(root, "Browser.getVersion"), { state: root, method: "Browser.getVersion", done })
+    }
+    const usual = question.usual[asked.refused]
+    if (usual === undefined) return close(asked)
+    const { method, params, sessionId } = usual(said)
     const whose = sessionId === undefined ? state : states.get(sessionId)
-    if (whose === undefined || isGone(whose) || (method === letGo && !whose.isHeld)) return state.open.delete(asked)
+    if (whose === undefined || isGone(whose) || (method === letGo && !whose.isHeld)) return close(asked)
     asked.isAnswered = true
-    calls.set(post(whose, method, params), { state: whose, method, done: () => state.open.delete(asked) })
+    const done = (answer: Exit.Exit<unknown, Failure>) => {
+      if (Exit.isSuccess(answer)) return close(asked)
+      asked.isAnswered = false
+      if (states.get(whose.id) === whose) asked.refused++
+      next(asked)
+    }
+    calls.set(post(whose, method, params), { state: whose, method, done })
   }
-  /** A holder gives no answer to a question. */
-  const pass = (asked: Asked, holder: Holder) => {
-    const at = asked.holders.indexOf(holder)
-    if (at !== -1) asked.holders.splice(at, 1)
-    if (at === 0) next(asked)
+  /** Those who hold a kind of question on a session may answer this one too, each as it was told there. */
+  const offer = (asked: Asked, on: State, holders: Iterable<Holder>) => {
+    const isAsked = asked.holders.length > 0
+    asked.holders = [...asked.holders, ...Array.map(Array.fromIterable(holders), (holder) => ({ holder, on }))]
+    if (!isAsked) next(asked)
   }
+  /** Some of those who hold a question give no answer to it. */
+  const pass = (asked: Asked, isDone: (one: Asked["holders"][number]) => boolean) => {
+    const [first] = asked.holders
+    asked.holders = Array.filter(asked.holders, (one) => !isDone(one))
+    if (asked.holders[0] !== first) next(asked)
+  }
+  const openWith = (states: ReadonlyArray<State>, key: string) =>
+    Array.filter(Array.flatMap(states, ({ open }) => [...open]), (asked) => asked.key === key)
   const put = (state: State, question: Question, params: unknown) => {
     const key = keyOf(question, params)
-    const [, ...others] = hearing(state, question)
-    // Chrome tells every session of a target of it. One has told of it already, and Chrome hasn't its answer yet.
-    if (Array.some(others, ({ open }) => Array.some([...open], (asked) => asked.key === key))) return
-    if (!question.repeats) { for (const asked of state.open) if (asked.key === key) state.open.delete(asked) }
-    const holders = Array.flatMap(
-      [state, ...others],
-      ({ holders, over }) => over === undefined ? Array.reverse(holders.get(question.method) ?? []) : []
-    )
-    const asked: Asked = { on: state.id, key, question, params, holders, isAnswered: false }
+    if (!question.repeats) Array.forEach(openWith([state], key), close)
+    // Chrome tells every session of the target, each in its own words: a pause has other breakpoints and objects on each.
+    const [known] = openWith(Array.drop(hearing(state, question), 1), key)
+    const asked = known ?? asking(question, params)
+    asked.told.set(state, params)
     state.open.add(asked)
-    next(asked)
+    const holders = state.over === undefined ? Array.reverse(state.holders.get(question.method) ?? []) : []
+    if (known === undefined || holders.length > 0) offer(asked, state, holders)
+  }
+  /** Somebody else has answered it, or the page has gone on by itself. A handler of it would answer the next one. */
+  const forget = (state: State, question: Question, params: unknown) => {
+    for (const asked of openWith(hearing(state, question), keyOf(question, params))) {
+      close(asked)
+      if (!asked.isAnswered) asked.stop()
+    }
   }
 
   /** Ends a session and those inside it. Everybody who waits for something on them hears why. */
@@ -112,6 +157,11 @@ export const makeSessions = (send: (message: string) => void) => {
     end(state, why)
     states.delete(state.id)
     state.parent?.children.delete(state)
+    // The other sessions of its target still have to answer what both were told.
+    for (const asked of state.open) {
+      asked.told.delete(state)
+      pass(asked, ({ on }) => on === state)
+    }
   }
 
   const tellOf = (parent: State, told: Told, decided = Deferred.makeUnsafe<void>()) => {
@@ -177,10 +227,12 @@ export const makeSessions = (send: (message: string) => void) => {
     if (state.over === undefined) {
       for (const follower of state.followers.get(method) ?? []) follower.tell(params, method)
     }
+    const over = overs[method]
+    if (over !== undefined) forget(state, over, params)
     const question = questions[method]
     if (news[method] !== undefined) news[method](state, trusted(params))
     else if (question !== undefined) put(state, question, params)
   }
 
-  return { root, states, calls, post, isGone, hearing, askedFor, next, pass, end, drop, decide, hear }
+  return { root, states, calls, post, isGone, asking, askedFor, close, next, offer, pass, end, drop, decide, hear }
 }

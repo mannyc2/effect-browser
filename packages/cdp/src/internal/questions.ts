@@ -17,8 +17,10 @@ export interface Question {
   /** Several at a time may have the same id, and each wants an answer. */
   readonly repeats: boolean
   readonly answers: ReadonlyArray<string>
-  /** The answer that lets the page go on as if nobody had asked. */
-  readonly usual: (params: unknown) => Reply
+  /** The event that says that it needs no answer any more, whoever gave one. */
+  readonly over: string | undefined
+  /** The answer that lets the page go on as if nobody had asked, and what is left where Chrome refuses that. */
+  readonly usual: ReadonlyArray<(params: unknown) => Reply>
 }
 
 const question = <A>(
@@ -26,8 +28,19 @@ const question = <A>(
   id: (keyof A & string) | undefined,
   answers: ReadonlyArray<string>,
   usual: (params: A) => Reply,
-  repeats = false
-): Question => ({ method, id, repeats, answers, usual: (params) => usual(trusted<A>(params)) })
+  { over, repeats = false, orElse }: {
+    readonly over?: string
+    readonly repeats?: boolean
+    readonly orElse?: (params: A) => Reply
+  } = {}
+): Question => ({
+  method,
+  id,
+  repeats,
+  answers,
+  over,
+  usual: Array.map(orElse === undefined ? [usual] : [usual, orElse], (reply) => (params) => reply(trusted<A>(params)))
+})
 
 export const letGo = "Runtime.runIfWaitingForDebugger"
 /** The question that every new target asks: may it run its first line? */
@@ -43,7 +56,9 @@ const all = [
     "Fetch.requestPaused",
     "requestId",
     ["Fetch.continueRequest", "Fetch.continueResponse", "Fetch.failRequest", "Fetch.fulfillRequest"],
-    ({ requestId }) => ({ method: "Fetch.continueRequest", params: { requestId } })
+    ({ requestId }) => ({ method: "Fetch.continueRequest", params: { requestId } }),
+    // A request can't go on once its body was taken as a stream.
+    { orElse: ({ requestId }) => ({ method: "Fetch.failRequest", params: { requestId, errorReason: "Failed" } }) }
   ),
   // "Default" would ask the person in front of a Chrome with windows, who may not be there.
   question<Protocol.Fetch.AuthRequiredEvent>(
@@ -62,7 +77,8 @@ const all = [
     ({ type }) => ({
       method: "Page.handleJavaScriptDialog",
       params: { accept: type === "alert" || type === "beforeunload" }
-    })
+    }),
+    { over: "Page.javascriptDialogClosed" }
   ),
   // This id is that of the screencast, which is two or three frames ahead.
   question<Protocol.Page.ScreencastFrameEvent>(
@@ -70,7 +86,7 @@ const all = [
     "sessionId",
     ["Page.screencastFrameAck"],
     ({ sessionId }) => ({ method: "Page.screencastFrameAck", params: { sessionId } }),
-    true
+    { repeats: true }
   ),
   question<Protocol.Debugger.PausedEvent>(
     "Debugger.paused",
@@ -83,13 +99,15 @@ const all = [
       "Debugger.continueToLocation",
       "Debugger.restartFrame"
     ],
-    () => ({ method: "Debugger.resume", params: {} })
+    () => ({ method: "Debugger.resume", params: {} }),
+    { over: "Debugger.resumed" }
   ),
   question<Protocol.FedCm.DialogShownEvent>(
     "FedCm.dialogShown",
     "dialogId",
     ["FedCm.selectAccount", "FedCm.clickDialogButton", "FedCm.dismissDialog"],
-    ({ dialogId }) => ({ method: "FedCm.dismissDialog", params: { dialogId } })
+    ({ dialogId }) => ({ method: "FedCm.dismissDialog", params: { dialogId } }),
+    { over: "FedCm.dialogClosed" }
   ),
   question<Protocol.DeviceAccess.DeviceRequestPromptedEvent>(
     "DeviceAccess.deviceRequestPrompted",
@@ -103,6 +121,13 @@ const all = [
 export const questions: Readonly<Record<string, Question>> = /*#__PURE__*/ Record.fromIterableBy(
   all,
   ({ method }) => method
+)
+/** By the event that says that it is over. */
+export const overs: Readonly<Record<string, Question>> = /*#__PURE__*/ Record.fromEntries(
+  /*#__PURE__*/ Array.flatMap(
+    all,
+    (question) => question.over === undefined ? [] : [[question.over, question] as const]
+  )
 )
 /** By a command that answers. */
 export const answered: Readonly<Record<string, Question>> = /*#__PURE__*/ Record.fromEntries(
