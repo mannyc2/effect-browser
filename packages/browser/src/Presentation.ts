@@ -23,7 +23,10 @@ export type Way = (from: Point, to: Box) => Stream.Stream<Point, never, Page>
 export const Path = /*#__PURE__*/ Context.Reference<Way>("effect-browser/Presentation/Path", {
   defaultValue: () => (_, { height, width, x, y }) => Stream.succeed({ x: x + width / 2, y: y + height / 2 })
 })
-/** How text is typed: each piece, at the time it is typed. A secret comes as bullets, one for each letter. */
+/**
+ * How text is typed: each piece, at the time it is typed, however long Chrome takes to answer. A text that comes whole is
+ * typed as fast as the page can take it. A secret comes as bullets, one for each letter.
+ */
 export const Typing = /*#__PURE__*/ Context.Reference<(text: string) => Stream.Stream<string>>(
   "effect-browser/Presentation/Typing",
   { defaultValue: () => Stream.succeed }

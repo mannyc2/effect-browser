@@ -30,6 +30,8 @@ interface State {
   /** A new document is on its way, or still coming in. */
   readonly loading: boolean
   readonly navigations: number
+  /** How many documents have begun here, without the places in one that a page went to. */
+  readonly documents: number
   readonly changed: number
 }
 
@@ -53,6 +55,11 @@ export interface Document {
   readonly at: (point: Point) => Effect.Effect<string | undefined, Failure>
   readonly focused: Effect.Effect<string | undefined, Failure>
   readonly settled: Effect.Effect<void, Failure>
+  /**
+   * Gives what says, each time that it is asked, whether the tab still shows the document that it shows now. Once the page
+   * has asked for another one, the answer waits for that.
+   */
+  readonly stays: Effect.Effect<Effect.Effect<boolean, Failure>>
   /**
    * Waits until the page has shown what an input did, and if that leads elsewhere, until the new document has begun. Says
    * what became of the input. One that closed the tab came.
@@ -80,6 +87,7 @@ export const follow: (
       leaving: false,
       loading: false,
       navigations: 0,
+      documents: 0,
       changed: 0
     })
     const underWay = new Map<string, number>()
@@ -120,7 +128,11 @@ export const follow: (
       Page.frameStoppedLoading,
       ({ frameId }) => updateFor(frameId, () => ({ leaving: false, loading: false }))
     )
-    yield* Cdp.listen(Page.frameNavigated, ({ frame }) => update(frame.id === targetId ? navigated : moved))
+    yield* Cdp.listen(
+      Page.frameNavigated,
+      ({ frame }) =>
+        update((now) => frame.id === targetId ? { ...navigated(now), documents: now.documents + 1 } : moved(now))
+    )
     yield* Cdp.listen(
       Page.navigatedWithinDocument,
       ({ frameId }) => updateFor(frameId, navigated)
@@ -185,6 +197,11 @@ export const follow: (
       ask,
       read,
       settled,
+      stays: Effect.map(SubscriptionRef.get(state), (before) =>
+        until((now) => {
+          if (now.documents !== before.documents) return false
+          return now.leaving && !before.leaving ? undefined : true
+        }).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }))),
       run: (expression) => evaluate({ expression }),
       seen: SubscriptionRef.changes(state).pipe(
         Stream.map(({ changed }) => changed),

@@ -10,11 +10,11 @@ import * as PubSub from "effect/PubSub"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { Patience } from "../../Page.ts"
-import type { Reason } from "../../PageError.ts"
+import { NotUsable, type Reason } from "../../PageError.ts"
 import type { Target } from "../page/actTypes.ts"
 import * as Changes from "../page/changes.ts"
 import { couldnt } from "../page/couldnt.ts"
-import { isLocator, isPoint, one } from "../page/find.ts"
+import { inWords, isLocator, isPoint, one } from "../page/find.ts"
 import { type Dialog, type Events as Told, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import * as Performing from "../page/performing.ts"
 import * as Tree from "../page/tree.ts"
@@ -70,6 +70,7 @@ export const make: (
       }
       if (isPoint(target)) {
         const ref = yield* document.at(target)
+        if (ref === undefined) return yield* new NotUsable({ target: inWords(target), because: "hidden" })
         return Tree.meant(yield* document.read, ref, { point: target })
       }
       // An element has to be there now. Only a locator can wait for one that is still to come.

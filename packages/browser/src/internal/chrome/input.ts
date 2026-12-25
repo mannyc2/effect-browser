@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
+import { Patience } from "../../Page.ts"
 import { NotFound, NotLoaded, type Reason } from "../../PageError.ts"
 import { Typing } from "../../Presentation.ts"
 import { Act } from "../page/actTypes.ts"
@@ -23,6 +24,29 @@ import type { Session } from "./session.ts"
 const isLoad = /*#__PURE__*/ Act.isAnyOf(["Goto", "Back", "Reload"])
 /** Acts that are nothing unless the page gets what is pressed. A field to fill gets the cursor without that. */
 const isPress = /*#__PURE__*/ Act.isAnyOf(["Click", "Drag", "Type", "Press"])
+const isWriting = /*#__PURE__*/ Act.isAnyOf(["Fill", "Type"])
+
+/** For how many letters at most keys are pressed. A longer text is put in a field at once, as each key takes the page time. */
+const mostKeys = 100
+const isKey = (letter: string) => /^[ -~]$/.test(letter)
+/**
+ * What a text is typed in: the letters of an American keyboard, one by one, and what lies between them. In a field a line
+ * break is no key, as Enter sends a form.
+ */
+const strokesOf = (text: string, isField: boolean): ReadonlyArray<string> => {
+  if (!isField) return Array.fromIterable(text)
+  const strokes = Array.filter(String.split(text, /(?<=[ -~])|(?=[ -~])/), String.isNonEmpty)
+  return strokes.length > mostKeys ? [text] : strokes
+}
+
+/** What a text is written to, and what is said where the page has taken that away after the first letter. */
+interface Paper {
+  readonly element: Element
+  readonly isField: boolean
+  readonly gone: "moving" | "replaced"
+  /** Fails once the tab shows another page. */
+  readonly isHere: Effect.Effect<void, Reason>
+}
 
 export const make = (
   session: Session,
@@ -30,7 +54,7 @@ export const make = (
   tell: Tell,
   page: () => Tab
 ): Doing["carryOut"] => {
-  const { drag, goTo, place, press, scroll } = Mouse.make(session, document, tell, page)
+  const { drag, goTo, hover, place, press, scroll } = Mouse.make(session, document, tell, page)
 
   // The keyboard
 
@@ -41,26 +65,59 @@ export const make = (
     yield* reached
     yield* hold(all, yield* Held)(Effect.void)
   })
-  const write = Effect.fnUntraced(function*(text: string, isSecret: boolean) {
-    const typing = yield* Typing
-    // The pieces of a secret come as bullets, so what is typed is counted off from the text itself.
-    const letters = Array.fromIterable(text)
-    yield* typing(isSecret ? String.repeat("•", letters.length) : text).pipe(
-      Stream.mapAccum(() => 0, (from, piece) => {
-        const to = from + Array.fromIterable(piece).length
-        return [to, [Array.join(letters.slice(from, to), "")]]
-      }),
-      Stream.runForEach((piece) =>
-        piece.length === 1 && piece !== "\n"
-          ? hold([piece], [])(Effect.void)
-          : session.input(Input.insertText({ text: piece }))
-      )
-    )
-  })
   const open = (text: string | Redacted.Redacted) => Redacted.isRedacted(text) ? Redacted.value(text) : text
+  const strikeKey = Keys.strike((event) => session.input(Input.dispatchKeyEvent(event)))
+  /** Types where the cursor is. The text goes to its field and those that this one passes the cursor to, or nowhere. */
+  const write = Effect.fnUntraced(
+    function*(written: string | Redacted.Redacted, { element, gone, isField, isHere }: Paper) {
+      const text = open(written)
+      const strike = (stroke: string) =>
+        isField && !isKey(stroke)
+          ? session.input(Input.insertText({ text: stroke }))
+          : strikeKey(stroke === "\n" ? "Enter" : stroke)
+      // Chrome keeps the order of what it is sent, so no letter waits for the answer to the one before.
+      const strikeAll = (strokes: ReadonlyArray<string>) =>
+        Effect.forEach(strokes, strike, { concurrency: mostKeys, discard: true })
+      /** Where a letter moves the cursor, the page has to have done so before the next. The first shows whether it does. */
+      const strikeWhole = Effect.fnUntraced(function*(strokes: ReadonlyArray<string>) {
+        let left = strokes
+        while (Array.isReadonlyArrayNonEmpty(left)) {
+          const [stroke, ...others] = left
+          yield* strike(stroke)
+          left = others
+          if (Array.isReadonlyArrayEmpty(left)) return
+          const goes = yield* document.ask("rest", Array.join(left, "").length)
+          yield* isHere
+          if (goes === "gone") return yield* Mouse.unusable(element, gone)
+          if (goes === "stays") return yield* strikeAll(left)
+        }
+      })
+      const typing = yield* Typing
+      // The pieces of a secret come as bullets, so what is typed is counted off from the text itself.
+      const letters = Array.fromIterable(text)
+      yield* typing(Redacted.isRedacted(written) ? String.repeat("•", letters.length) : text).pipe(
+        Stream.mapAccum(() => 0, (from, piece) => {
+          const to = from + Array.fromIterable(piece).length
+          return [to, [Array.join(letters.slice(from, to), "")]]
+        }),
+        Stream.tap(() => isHere),
+        // Pieces come at a pace of their own, which an answer that is still on its way doesn't hold up.
+        Stream.mapEffect((piece) => (piece === text ? strikeWhole : strikeAll)(strokesOf(piece, isField)), {
+          concurrency: mostKeys
+        }),
+        Stream.runDrain
+      )
+    }
+  )
+  const onThisPage = (element: Element) =>
+    Effect.map(
+      document.stays,
+      (stays) => Effect.flatMap(stays, (isSo) => isSo ? Effect.void : Effect.fail(Mouse.unusable(element, "replaced")))
+    )
   /** Where no field has the cursor, the page may still listen for the keys, as a game does. */
   const type = Effect.fnUntraced(
     function*(element: Element, text: string | Redacted.Redacted, reached: Effect.Effect<void, Reason>) {
+      const isHere = yield* onThisPage(element)
       const unfit = yield* document.ask("unfit", element.ref, "fill")
       const isField = unfit === undefined
       const presses = !isField && /[ \n]/.test(open(text))
@@ -68,26 +125,24 @@ export const make = (
         return yield* Mouse.unusable(element, unfit ?? "wrong kind")
       }
       yield* reached
-      if (isField) return yield* write(open(text), Redacted.isRedacted(text))
-      yield* Effect.forEach(open(text), (letter) => hold([letter === "\n" ? "Enter" : letter], [])(Effect.void), {
-        concurrency: 1,
-        discard: true
-      })
+      if (Redacted.isRedacted(text)) yield* document.ask("conceal")
+      yield* write(text, { element, isField, gone: "replaced", isHere })
     }
   )
   const fill = Effect.fnUntraced(
     function*(field: Mouse.Aimed, written: string | Redacted.Redacted, reached: Effect.Effect<void, Reason>) {
-      const isSecret = Redacted.isRedacted(written)
+      const { at, element } = field
       const text = open(written)
-      const { ref } = field.element
-      yield* goTo(field, "fill")
-      yield* press("left", 1, reached)
-      if (field.at !== undefined) {
-        yield* session.input(Input.dispatchKeyEvent({ type: "rawKeyDown", commands: ["selectAll"] }))
-      } else if ((yield* document.ask("focus", ref, isSecret)) === "value") {
-        return yield* document.ask("set", ref, text)
-      }
-      yield* text === "" ? document.ask("clear") : write(text, isSecret)
+      const isHere = yield* onThisPage(element)
+      yield* goTo(field, "fill", reached)
+      yield* press("left", 1)
+      const got = yield* document.ask("focus", element.ref, Redacted.isRedacted(written))
+      if (got === "gone" || got === "other" && at === undefined) return yield* Mouse.unusable(element, "moving")
+      if (got === "value") return yield* document.ask("set", element.ref, text)
+      // What is at a point may hold a field that our script can't reach, as a frame of another site does.
+      if (got === "other") yield* session.input(Input.dispatchKeyEvent({ type: "rawKeyDown", commands: ["selectAll"] }))
+      if (text === "") return yield* document.ask("clear")
+      yield* write(written, { element, isField: true, gone: "moving", isHere })
     }
   )
 
@@ -111,6 +166,8 @@ export const make = (
     function*(field: Mouse.Aimed, options: ReadonlyArray<string>, reached: Effect.Effect<void, Reason>) {
       yield* place(field, "select")
       yield* reached
+      // It may have gone while a guard took its time.
+      yield* Effect.provideService(place(field, "select"), Patience, 0)
       const labels = yield* document.ask("choose", field.element.ref, options)
       if (labels === undefined) return
       const target = `the option ${Array.join(Array.map(options, quoted), ", ")}`
@@ -126,10 +183,10 @@ export const make = (
       Reload: () => Effect.andThen(reached, document.begun(session.send(Page.reload()))),
       Click: ({ button, count, element }) =>
         Effect.flatMap(
-          goTo(aimed(element)),
-          (leaves) => press(button, count, reached, leaves ? aimed(element) : undefined)
+          goTo(aimed(element), "click", reached),
+          (leaves) => press(button, count, leaves ? aimed(element) : undefined)
         ),
-      Hover: ({ element }) => Effect.andThen(reached, goTo(aimed(element))),
+      Hover: ({ element }) => Effect.andThen(reached, hover(aimed(element))),
       Drag: ({ element, to }) => drag(aimed(element), { element: to, at: points.to }, reached),
       Fill: ({ element, text }) => fill(aimed(element), text, reached),
       Type: ({ element, text }) => type(element, text, reached),
@@ -139,7 +196,11 @@ export const make = (
     })
     if (isLoad(act)) return
     const arrival = yield* document.shown
-    if (!isPress(act) || act._tag === "Type" && open(act.text) === "") return
+    if (isWriting(act)) {
+      if (open(act.text) === "") return
+      if (arrival === "erased") return yield* Mouse.unusable(act.element, "replaced")
+    }
+    if (!isPress(act)) return
     if (arrival === "lost") return yield* Mouse.swallowed(act.element)
     if (arrival === "strayed") return yield* Mouse.unusable(act.element, "moving")
     if (arrival === "cut" && act._tag === "Click") return yield* Mouse.unusable(act.element, "replaced")
