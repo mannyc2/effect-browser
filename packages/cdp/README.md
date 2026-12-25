@@ -91,7 +91,7 @@ Chrome ignores `--remote-debugging-port` and the pipe unless `--user-data-dir` n
 ## Commands
 
 `Page.navigate`, `Runtime.evaluate`: each domain of the protocol is a module, and each command a function of its name. It takes
-the parameters that Chrome describes and gives Chrome's answer. What Chrome says about it is on hover, as well as whether it is
+the parameters that Chrome describes, or none where all of them are optional, and gives Chrome's answer. What Chrome says about it is on hover, as well as whether it is
 experimental or deprecated.
 
 A command fails with one of two errors:
@@ -115,6 +115,9 @@ export const visit = (url: string) =>
 **What you switch on is switched off.** `Network.enable()`, `Debugger.enable()`, `Page.startScreencast()` and others that begin
 something need a `Scope`. When it closes, Chrome is told to stop, unless another part of the program still has the same thing
 on: they are counted, for each session. So use them where you need them, under `Effect.scoped`, and don't think of the others.
+
+**What you set stays set** until you set it again or the session ends: the size of the window, a user agent, a slow network. To
+have it undone sooner, `Cdp.tell` the command that clears it in a finalizer.
 
 **A command that is newer than this package** needs its name and types, no more:
 
@@ -172,7 +175,7 @@ export const copyAddress = Effect.fnUntraced(function*(from: string, to: string)
   is `Cdp.subscribe(event, { newest: 1 })`.
 - The queue fails with `SessionEnded` when the session ends, after what came before that.
 
-Several events in one queue keep the order that Chrome sent them in. Each comes with its `method`, which tells them apart:
+Any number of events in one queue keep the order that Chrome sent them in. Each comes with its `method`, which tells them apart:
 
 ```ts
 import { Cdp, Network } from "@effect-browser/cdp"
@@ -285,6 +288,8 @@ export const watch = Cdp.forEachTarget((target) =>
 
 - **A new target waits before its first line** until the effect is done, and then goes on, also when the effect failed. So what
   goes on for long belongs in `Cdp.listen`, or in a fork.
+- `target` is Chrome's description, with its `targetId`, `type` and `url` as they were when Chrome told of it. The address isn't
+  kept up to date: subscribe to `Page.frameNavigated` for that.
 - Each target has its own `Session` and its own `Scope`. The scope closes when the target does, or crashes, and its finalizers
   get the `SessionEnded` that says which. A crashed tab that is loaded again is a new target.
 - **A target may end right after its last events.** `Cdp.listen` has run its handler on each by then. A fork that reads them from
@@ -331,9 +336,9 @@ export const steady = (browser: Layer.Layer<Cdp.Session, Cdp.SessionEnded>) =>
 ## Tests without Chrome
 
 `TestCdp.layer` is a Chrome that answers by a script. It gives a `Cdp.Session` for the program and `TestCdp` for the test:
-`TestCdp.sent` is what the program sent, each with its `method` and `params`, `TestCdp.emit` has Chrome tell something, and
-`TestCdp.lose` cuts the connection. It works under the `TestClock`. It opens and closes tabs without a script, `tab 1`, `tab 2`
-and so on. What a reply emits is told on the tab that asked; elsewhere, name the tab's session: `on tab 1`.
+`yield* TestCdp.sent` is what the program sent, each with its `method` and `params`, `yield* TestCdp.emit(event, params)` has
+Chrome tell something, and `yield* TestCdp.lose` cuts the connection. It works under the `TestClock`. It opens and closes tabs
+without a script, `tab 1`, `tab 2` and so on. What a reply emits is told on the tab that asked; elsewhere, name the tab's session: `on tab 1`.
 
 ```ts
 import { Cdp, Inspector, Page, Runtime, TestCdp } from "@effect-browser/cdp"
@@ -426,7 +431,9 @@ They are in [`examples`](examples), and run against a real Chrome in this packag
 - `Tracing.end` may take ten seconds while one of Chrome's processes is starting.
 - "Not attached to an active page" comes in the moment between two pages. Chrome has done nothing then, so this package sends
   the command again.
-- `Runtime.enable` tells of the contexts that are there already only the first time on a session.
+- `Runtime.enable` first tells of the contexts and the console messages that are there already, but only the first time on a
+  session. `Debugger.enable` tells of every script that is there.
+- A redirect is one more `Network.requestWillBeSent` with the same `requestId`, and `redirectResponse` in it.
 - Headless Chrome on some Linux systems needs a sandbox helper: if it ends at once with "No usable sandbox", see
   [Chrome's own words on it](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md).
 
