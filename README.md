@@ -145,7 +145,7 @@ const captcha = Act.pauseUntil(Page.waitFor(Locator.text(/Thank you/))) // the p
 
 ```ts
 import { BrowserTools } from "effect-browser"
-import { Chat, Decision, DecisionModel, McpProtocol, McpServer } from "effect/ai"
+import { Chat, Decision, DecisionModel, McpProtocol, McpServer, Prompt } from "effect/ai"
 const Hotel = Schema.Struct({ name: Schema.String, stars: Schema.Number })
 const hotel = Effect.gen(function*() { // needs a LanguageModel, and a Browser and Page to start from
   const chat = yield* Chat.empty
@@ -183,6 +183,34 @@ const mcp = Layer.launch(server.pipe( // for any MCP client: NodeRuntime.runMain
 from `effect/ai`, with the same layer. `Toolkit.merge` adds tools of your own. `Goto` takes a model to web addresses only, not
 to files of your computer.
 
+A [Yielded](https://github.com/yielded-dev/agent) agent takes the same toolkit and layer. This one also sees its tab before each
+of its turns:
+
+```ts
+import { Agent, AgentRuntime, InMemory } from "@yielded/agent"
+const scout = Agent.make("scout", {
+  input: Schema.String,
+  output: Hotel,
+  instructions: "Answer with the help of the browser.",
+  toolkit: BrowserTools.toolkit,
+  policy: { toolResultBounds: { maxBytes: 2_000_000 } } // by default, a picture over 50 KiB is left out
+})
+const sight = { // the run keeps none of these pictures, so its history stays small
+  load: () =>
+    Effect.map(
+      Page.screenshot,
+      ({ data, mediaType }) => Prompt.make([{ role: "user", content: [{ type: "file", mediaType, data }] }])
+    )
+}
+const scouted = AgentRuntime.run(scout, "Which hotel in Bergen has the best view?", { transientContext: sight }).pipe(
+  Effect.provide(BrowserTools.layer),
+  Effect.provide(InMemory.layer)
+)
+```
+
+In a window longer than 1,280 pixels, give it a `BrowserTools.ScreenshotSize` as long, so that a point is the same in these
+pictures and in those of its `Screenshot` tool.
+
 Secrets stay out of all words and JSON, so out of a model's sight and your logs: what a field for a password, a card or a code
 holds is `••••`, what is written there is `<redacted>`, and an address goes without its passwords and tokens. Your program has
 each address whole, and a screenshot shows what the page does.
@@ -216,8 +244,9 @@ row. Only acts are in a walk: give the replay the same `Browser.onDialog` and th
 ## Follow it, show it, keep it going
 
 ```ts
+import { HumanStrokes } from "@effect-browser/human-strokes"
 import { Change, Moment, Presentation } from "effect-browser"
-import { LanguageModel, Prompt } from "effect/ai"
+import { LanguageModel } from "effect/ai"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess } from "effect/process"
 // What changed in each minute, and a screenshot of how it ended, as a prompt that holds both.
@@ -231,6 +260,8 @@ const sizes = Page.screencast.pipe( // the page live: a slow reader skips to the
   Stream.runForEach((shot) => Console.log(shot.shownAt, shot.data.length))
 )
 const shown = search("effect").pipe(Presentation.perform) // with a pointer, typing and pauses like a person's
+// The same with ways that people took with a pointer, from a package of its own.
+const recorded = shown.pipe(Effect.provideService(Presentation.Path, Presentation.drawn(HumanStrokes.path)))
 
 // It ends when the browser is lost, or after 2 hours, and starts again on a new one: `forever` goes around `provide`.
 const forDays = <E>(show: Effect.Effect<never, E, Browser.Browser | Page.Page>) =>

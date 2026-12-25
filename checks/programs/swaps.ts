@@ -1,6 +1,7 @@
 /** How to change each part without a new option from the library. Not one of the 15 programs, but the same check typechecks it. */
 import { Browserbase } from "@effect-browser/browserbase"
 import { Chromium } from "@effect-browser/chromium"
+import { HumanStrokes } from "@effect-browser/human-strokes"
 import { Console, Effect, Layer, Schedule, Schema, Semaphore, Stream } from "effect"
 import {
   Act,
@@ -139,6 +140,8 @@ export const steadyTyping = Effect.provideService(
   Presentation.Typing,
   (text) => Stream.fromIterable(text).pipe(Stream.schedule(Schedule.spaced("60 millis")))
 )
+
+export const recordedStrokes = Effect.provideService(Presentation.Path, Presentation.drawn(HumanStrokes.path))
 
 // Reading and waiting
 

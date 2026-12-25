@@ -375,6 +375,11 @@ const inBrowser: ReadonlyArray<Break> = [
     ""
   ]
 ]
+const inStrokes: ReadonlyArray<Break> = [
+  ["a stroke leaves the window", "HumanStrokes.ts", "Math.max(size - 1, a, b) }", "Infinity }"],
+  ["a slow page makes a stroke late", "HumanStrokes.ts", "if (early < 0 && at !== end.at) return undefined", ""],
+  ["every way is the same stroke", "HumanStrokes.ts", "Array.drop(strokes, first), choices)", "strokes, 1)"]
+]
 
 interface Report {
   readonly testResults: ReadonlyArray<{
@@ -394,7 +399,8 @@ for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
 /** The breaks of each package, and where its tests are. */
 const breaks = [
   ...inCdp.map((it) => ({ it, source: "packages/cdp/src", tests: ["packages/cdp"] })),
-  ...inBrowser.map((it) => ({ it, source: "packages/browser/src", tests: ["packages/browser", "checks"] }))
+  ...inBrowser.map((it) => ({ it, source: "packages/browser/src", tests: ["packages/browser", "checks"] })),
+  ...inStrokes.map((it) => ({ it, source: "packages/human-strokes/src", tests: ["packages/human-strokes"] }))
 ]
 const one = async ({ it: [what, file, from, to], source, tests }: typeof breaks[number], i: number) => {
   const copy = join(root, `${i}`)
