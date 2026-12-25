@@ -36,7 +36,7 @@ import { call } from "../page/source.ts"
 import { quoted, titled } from "../page/text.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
-import { type Gate, makeTurns, owning } from "../page/turns.ts"
+import { type Gate, owning } from "../page/turns.ts"
 
 /** What the tabs of one test browser share. */
 export interface Shared {
@@ -84,7 +84,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
     const shown = yield* SubscriptionRef.make<Outline>(nothing)
     const scripts: Array<string> = []
     const visited: Array<string> = []
-    const turns = makeTurns(gate)
+    const turns = gate.page()
     const open = (url: string, html: string) => {
       const window = new shared.Window({ url })
       window.document.write(`${html}<style>[hidden]{display:none}</style>`)

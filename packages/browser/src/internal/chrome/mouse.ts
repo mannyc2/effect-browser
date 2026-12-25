@@ -33,6 +33,8 @@ export const unusable = ({ name, role }: Element, because: NotUsable["because"],
   new NotUsable({ target: titled(role, name), because, ...(by !== undefined && { by }) })
 /** Chrome keeps an input from the page while a window of its own is open, as one that asks for a password, and says nothing. */
 export const swallowed = (element: Element) => unusable(element, "covered", "a window of Chrome's own")
+/** Chrome answers once the page has dealt with an input. A page whose script goes on and on has got it all the same. */
+export const givenUp = Effect.timeoutOption("5 seconds")
 const isIn = ({ x, y }: Point, box: Box) =>
   x >= box.x && y >= box.y && x <= box.x + box.width && y <= box.y + box.height
 
@@ -52,7 +54,10 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
   const mouse = (type: MouseEvent["type"], more?: Partial<MouseEvent>) =>
     Effect.flatMap(
       Held,
-      (held) => session.send("Input.dispatchMouseEvent", { type, ...pointer, modifiers: Keys.modifiers(held), ...more })
+      (held) =>
+        givenUp(
+          session.send("Input.dispatchMouseEvent", { type, ...pointer, modifiers: Keys.modifiers(held), ...more })
+        )
     )
   const moveTo = (box: Box, more?: Partial<MouseEvent>) =>
     Effect.flatMap(Path, (way) =>

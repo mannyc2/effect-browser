@@ -33,7 +33,7 @@ export const make = (
   // The keyboard
 
   const hold = (keys: ReadonlyArray<string>, held: ReadonlyArray<string>) =>
-    Keys.hold((event) => session.send("Input.dispatchKeyEvent", event), keys, held)
+    Keys.hold((event) => Mouse.givenUp(session.send("Input.dispatchKeyEvent", event)), keys, held)
   const chord = Effect.fnUntraced(function*(keys: string, reached: Effect.Effect<void, Reason>) {
     const all = yield* Keys.chord(keys)
     yield* reached
@@ -51,7 +51,7 @@ export const make = (
       Stream.runForEach((piece) =>
         piece.length === 1 && piece !== "\n"
           ? hold([piece], [])(Effect.void)
-          : session.send("Input.insertText", { text: piece })
+          : Mouse.givenUp(session.send("Input.insertText", { text: piece }))
       )
     )
   })
