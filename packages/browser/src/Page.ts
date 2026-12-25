@@ -63,7 +63,8 @@ export const Patience = /*#__PURE__*/ Context.Reference<Duration.Input>("effect-
 })
 /**
  * Waits until the page has loaded, and then until nothing new has shown for half a second: 5 seconds at most, or one and a
- * half where text only changes in place, as a clock or a price does.
+ * half where text only changes in place, as a clock or a price does. It doesn't look at what the page marks as busy, but
+ * `Page.waitForGone(Locator.attr("aria-busy", "true"))` does.
  */
 export const settled: Effect.Effect<void, PageError, Page> = /*#__PURE__*/ onPage((page) => page.settled)
 /**
@@ -122,8 +123,9 @@ const waitUntil = Effect.fnUntraced(
 // Going places
 
 /**
- * Loads an address, and waits until it is ready. Where that is given up before the new page begins, as by `Effect.timeout`,
- * the tab stays on the page it shows.
+ * Loads an address, and waits until it is ready. It fails with `NotLoaded` where the site can't be reached or a rule blocks
+ * it. An error page that the site answers with does load. Where it is given up before the new page begins, as by
+ * `Effect.timeout`, the tab stays on the page it shows.
  */
 export const goto = /*#__PURE__*/ Effect.fn("effect-browser/Page/goto")((url: string) =>
   Effect.andThen(perform({ _tag: "Goto", to: url }), ready)
@@ -150,7 +152,10 @@ export const resize = /*#__PURE__*/ Effect.fn("effect-browser/Page/resize")(
 // Input. Each waits up to `Patience` for its target to be there and able to take it, and scrolls it into view. A locator
 // has to mean one element: if several match, nothing is done and the error lists them.
 
-/** Clicks. `count: 2` double-clicks. */
+/**
+ * Clicks. `count: 2` double-clicks. Where that leads to another page, this ends once that has begun: `Page.settled` waits until
+ * it is all there.
+ */
 export const click = /*#__PURE__*/ Effect.fn("effect-browser/Page/click")((
   on: Target,
   { button = "left", count = 1 }: {
@@ -170,11 +175,14 @@ export const drag = /*#__PURE__*/ Effect.fn("effect-browser/Page/drag")((from: T
 export const fill = /*#__PURE__*/ Effect.fn("effect-browser/Page/fill")(
   (field: Target, text: string | Redacted.Redacted) => perform({ _tag: "Fill", on: field, text })
 )
-/** Types the text where the cursor is. */
+/** Types the text where the cursor is, so click a field first. */
 export const type = /*#__PURE__*/ Effect.fn("effect-browser/Page/type")((text: string | Redacted.Redacted) =>
   perform({ _tag: "Type", text })
 )
-/** Presses a key or a chord, such as `"Enter"`, `"ArrowLeft"` or `"Control+A"`. */
+/**
+ * Presses a key or a chord, such as `"Enter"`, `"ArrowLeft"` or `"Control+A"`, where the cursor is, so click or fill that first.
+ * Where you repeat it, and a press leads to another page, the next one is for that page.
+ */
 export const press = /*#__PURE__*/ Effect.fn("effect-browser/Page/press")((keys: string) =>
   perform({ _tag: "Press", keys })
 )
@@ -223,9 +231,9 @@ export const check = /*#__PURE__*/ Effect.fn("effect-browser/Page/check")(functi
  * password reads `••••`, and so does what was typed as a `Redacted`. Of an iframe from another site only the place is known.
  */
 export const outline: Effect.Effect<Outline, PageError, Page> = /*#__PURE__*/ onPage((page) => next(page.outlines))
-/** The text the page shows. */
+/** The text the page shows, a line for each block. */
 export const text: Effect.Effect<string, PageError, Page> = /*#__PURE__*/ Effect.map(outline, textIn)
-/** The text one element shows, or what a field holds. Waits for it as input does. */
+/** The text one element shows, or what a field holds, all on one line. Waits for it as input does. */
 export const textOf = /*#__PURE__*/ Effect.fn("effect-browser/Page/textOf")(function*(target: Target) {
   const node = yield* located(target, "read")
   return tidy(HtmlLocator.value(node) ?? Locators.textOf(node))
@@ -274,7 +282,8 @@ export const title: Effect.Effect<string, PageError, Page> = /*#__PURE__*/ Effec
 )
 /**
  * What a read gives now, and again each time that changes: `Page.follow(Page.textOf(price))`. It reads again when the page
- * changes, and a slow reader skips to the newest.
+ * changes, and a slow reader skips to the newest. It never ends by itself: `Stream.filter` and `Stream.runHead` take what you
+ * wait for.
  */
 export const follow = <A, E, R>(read: Effect.Effect<A, E, R>): Stream.Stream<A, E | PageError, R | Page> =>
   following((page) => page.outlines).pipe(Stream.mapEffect(() => read), Stream.changes)
@@ -307,7 +316,10 @@ export const screenshotOf = /*#__PURE__*/ Effect.fn("effect-browser/Page/screens
  * keeps the rest for it.
  */
 export const screencast: Stream.Stream<Screenshot, PageError, Page> = /*#__PURE__*/ following((page) => page.screencast)
-/** What visibly changes from now on, element by element, with the act it followed. */
+/**
+ * What visibly changes from now on, element by element, with the act it followed. It tells of the whole page, out of view too,
+ * but not of a new title alone: `Page.follow(Page.title)` does.
+ */
 export const changes: Stream.Stream<Change, PageError, Page> = /*#__PURE__*/ following((page) => page.changes)
 /** Navigations, new tabs, dialogs, requests, acts and page errors from now on, on the clock that stamps screenshots. */
 export const events: Stream.Stream<PageEvent, never, Page> = /*#__PURE__*/ following((page) => page.events)

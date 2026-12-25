@@ -11,8 +11,8 @@ export { Box, Element, Point, Ref } from "./internal/page/outlineTypes.ts"
 export type { Node, Outline, Text } from "./internal/page/outlineTypes.ts"
 
 /**
- * The outline as a model reads it: a line for each control, heading and text, with a ref on each control. Cut at
- * `maxLength`, 20,000 characters unless given.
+ * The outline as a model reads it: a line for each control, heading and text, with a ref on each control. Where a link leads is
+ * left out: its `props.leadsTo` has that. Cut at `maxLength`, 20,000 characters unless given.
  */
 export const format = (outline: Outline, options?: { readonly maxLength?: number | undefined }): string => {
   const text = Array.join(

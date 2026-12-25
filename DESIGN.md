@@ -113,14 +113,11 @@ is a span.
 - **A secret shows nowhere in words:** not in outlines, acts, errors, logs or a test's list of acts. That holds for a `Redacted`,
   for what is written in a field for a password, a card or a code, and for the tokens in an address. A program still has every
   address whole; `Address` leaves the secrets out when it is encoded.
-- **What a guard let pass is what is done.** Right before the press, with the pointer there already, the page is read once more,
-  and the act fails if its page, name, place or link has changed. As that can take a while, only then is it made sure that
-  nothing has moved. A number in a row may move, as prices do, and a row may show buttons of its own under the pointer. That
-  guards against accidents, not against a page that means harm, which can do anything when it is clicked.
-- **What a guard let pass is what happens.** Before a press, the element, what is around it and where it leads are compared
-  with what the guards judged. A price beside it may have moved a little, and a row may show buttons of its own. All else is
-  judged once more, and an act whose target has changed again by then fails. A plain number that changes always counts, as it
-  may be what tells one row from the next.
+- **What a guard let pass is what happens.** Right before a press, with the pointer there already, the element, what is around it
+  and where it leads are compared with what the guards judged. As that can take a while, only then is it made sure that nothing
+  has moved. A price beside it may have moved a little, and a row may show buttons of its own. All else is judged once more, and
+  an act whose target has changed again by then fails. A plain number that changes always counts, as it may be what tells one row
+  from the next. That guards against accidents, not against a page that means harm, which can do anything when it is clicked.
 - **A guard hears of the control, whatever was named.** A click at a point, or on the words in a button, is judged as one on the
   button or link around it, or on the field of a label, with the address where that leads or sends its form.
 - **A walk stops rather than guesses.** An act is done again only to an element of the same role, name and surroundings, on the
@@ -133,11 +130,12 @@ is a span.
 
 ## Left out, because Effect or Chrome does it
 
-Timeouts, retries, key repeats and delays. Waiting for a condition of your own: `Page.follow` with `Stream.takeUntil`. A
-supervisor: `Browser.untilLost`, `Effect.timeoutOption`, `Effect.forever`. An agent loop and its limits: `Chat.streamText`. A
-policy language: a guard is an effect, so it can ask a rule, a person or a `DecisionModel`. Frame rates and buffers: `Stream`.
-Cookies, downloads, PDF, time zones, other picture formats: one command each, through `Page.send`. A binding for Yielded: its
-agents take the toolkit as it is, and its runs an effect for what a model sees before each turn.
+Timeouts, retries, key repeats and delays. Waiting for a condition of your own: `Page.follow` with `Stream.filter` and
+`Stream.runHead`. CSS selectors: `Page.evaluate`. A supervisor: `Browser.untilLost`, `Effect.timeoutOption`, `Effect.forever`.
+An agent loop and its limits: `Chat.streamText`. A policy language: a guard is an effect, so it can ask a rule, a person or a
+`DecisionModel`. Frame rates and buffers: `Stream`. Cookies, downloads, PDF, time zones, other picture formats: one command
+each, through `Page.send`. A binding for Yielded: its agents take the toolkit as it is, and its runs an effect for what a model
+sees before each turn.
 
 ## What it is worse at
 
@@ -145,7 +143,10 @@ agents take the toolkit as it is, and its runs an effect for what a model sees b
 - A program's type doesn't say how its acts are done, so a forgotten guard is no type error. A guard sees acts only:
   `Page.send` and `Page.evaluate` go past it.
 - A picture shows the window and nothing beyond it. To see all of a long page, a program makes the window as long, and the page
-  notices that.
+  notices that. Changes are told of the whole page, so a `Moment` may tell of one that its picture doesn't show.
+- What a page marks as `aria-busy` isn't looked at. `goto` ends early where nothing new shows while the content takes long.
+- The words of an outline don't say where a link leads, so a model finds out by a click. A new title alone is no change.
+- After a tool call that failed, the other calls that a model made with it are still done.
 - Chrome can't hold back what a shared worker sends that ran before the program connected, so rules fail there. If the
   connection breaks, Chrome lets go on what it held back. A rule can't see what is in a picked file, so to read that fails.
 - Of an iframe from another site only the place is known. It takes points, as a page drawn on a canvas does.

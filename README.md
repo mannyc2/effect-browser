@@ -36,24 +36,31 @@ version.** npm's `beta` under this name is the library before it, with another A
 
 ## Everything a page does
 
-Without parentheses it is an effect, or a stream where the list says so.
+Without parentheses it is an effect, or a stream where the list says so. In a tab, acts go in the order asked, and a read waits
+for those asked before it, also while a guard thinks. Pictures, `changes` and `events` don't wait.
 
-- **Go:** `goto(url)`, `back`, `reload`, `close`, `resize({ width: 1280, height: 720 })`.
+- **Go:** `goto(url)`, `back`, `reload`, `close`, `resize({ width: 1280, height: 720 })`. `goto` fails with `NotLoaded` where the
+  site can't be reached or a rule blocks it. An error page that a site answers with does load.
 - **Act:** `click(target)`, `click(target, { button: "right", count: 2 })`, `hover(target)`, `drag(from, to)`,
-  `fill(field, text)` in place of what a field holds, `type(text)` where the cursor is, `press("Control+A")`,
-  `select(field, "Norway")`, `check(field)` and `check(field, false)` for a checkbox, `scroll({ y: 600 })`. A `text` can be
-  `Redacted`, and is so by itself in a field for a password, a card or a code.
+  `fill(field, text)` in place of what a field holds, `select(field, "Norway")`, `check(field)` and `check(field, false)` for a
+  checkbox, `scroll({ y: 600 })`. `type(text)` and `press("Control+A")` go to what has the cursor, so `click` or `fill` that
+  first. Take care where you repeat a key: once a press leads to another page, the next one is for that page.
+  A `text` can be `Redacted`, and is so by itself in a field for a password, a card or a code.
   `Page.click(row).pipe(Page.holding("Shift"))` keeps a key down. What the page moves or draws anew meanwhile is found again. A
   press that would get to something else in its place never reaches the page.
-- **Read:** `text`, `textOf(target)`, `title`, `url`, `outline`; `find(locator)` gives every match now, and none is `[]`;
-  `evaluate(schema, run, ...args)` runs a function in the page.
+- **Read:** `text` with its lines, `textOf(target)` on one line, `title`, `url`, `outline`; `find(locator)` gives every match
+  now, and none is `[]`; `evaluate(schema, run, ...args)` runs a function in the page. The words of an outline leave out where
+  links lead: `props.leadsTo` of an element has it.
 - **Wait:** `waitFor(locator)` gives the first element to show, `waitForGone(locator)` ends when none is left.
-  After `goto` a page is `settled` already. `still` waits for the picture of a canvas to stop moving.
+  After `goto` a page is `settled` already. After a click that leads elsewhere it isn't, so a read may find only its first part:
+  wait for what you need there, or until it is `settled`. That doesn't look at what a page marks as busy, but
+  `waitForGone(Locator.attr("aria-busy", "true"))` does. `still` waits for the picture of a canvas to stop moving.
 - **See:** `screenshot` and `screenshotOf(target)` give `{ data, mediaType, box, shownAt }`, where `data` is the JPEG's bytes.
   An element is brought into view first, and `box` says which part of the window you see. For all of a long page, `resize` the
   window first.
-- **Follow,** as streams: `follow(read)` gives what any read gives, now and each time that changes. `screencast` gives
-  screenshots, `changes` what changed, and `events` navigations, requests, errors and acts, until the tab is gone.
+- **Follow,** as streams that go on until the tab is gone: `follow(read)` gives what any read gives, now and each time that
+  changes. `screencast` gives screenshots, `changes` what changed, out of view too, but not a new title alone, and `events`
+  navigations, requests, errors and acts.
 - **Another tab,** as a layer: `layer` is a new one, `layerOpenedBy(effect)` the one that a click opens, `layerId(id)` one
   that is open.
 - **Chrome's own protocol:** `send(command, params)` gives Chrome's typed answer, `on(event)` is a stream.
@@ -64,6 +71,8 @@ A **target** is a `Locator` that only one element matches, an element that `find
 elements. **A string is the whole name, label or text.** For a part of it, use a RegExp: `label(/email/i)`. Two functions
 narrow any of them down: `Locator.role("listitem").pipe(Locator.showing("Lisbon"))` to what shows a text, since only controls,
 headings, rows and cells have theirs as a name, and `button.pipe(Locator.inside(row))` to what is inside something else.
+There are no CSS selectors: `Locator.attr("id", "total")` finds by `id`, `name`, `href` and the like, and `evaluate` gets at the
+rest.
 
 ```ts
 const Rows = Schema.Array(Schema.Struct({ city: Schema.String, degrees: Schema.FiniteFromString }))
@@ -100,9 +109,9 @@ const receipt = Page.text.pipe(
 )
 
 const prices = Page.follow(Page.textOf(Locator.testId("price"))).pipe(Stream.runForEach((price) => Console.log(price)))
-const three = Page.follow(Page.find(Locator.role("listitem"))).pipe( // wait until something of your own is so
-  Stream.takeUntil((items) => items.length >= 3),
-  Stream.runDrain
+const three = Page.follow(Page.find(Locator.role("listitem"))).pipe( // it never ends, so take what you wait for
+  Stream.filter((items) => items.length >= 3),
+  Stream.runHead // an `Option`
 )
 const cookies = Page.send("Storage.getCookies").pipe(Effect.map(({ cookies }) => cookies.map((cookie) => cookie.name)))
 ```
@@ -119,7 +128,8 @@ const visit = search("effect").pipe(
   Browser.onDialog((dialog) => Effect.succeed(dialog.message.startsWith("Leave"))),
   // Requests whose whole address matches: answer them, `Browser.block` them, or let them go with `Browser.pass`. One that has
   // no answer when the program ends is blocked. Before some requests to another site, a browser asks that site with an
-  // `OPTIONS`, and a rule is asked about that too. A body with a picked file in it can't be read, as Chrome doesn't tell that.
+  // `OPTIONS`, and a rule is asked about that too. A page may read an answer for another site without more, as if that allowed
+  // it. A body with a picked file in it can't be read, as Chrome doesn't tell that.
   Browser.onRequest("*://tracker.example/*", Browser.block),
   Browser.onRequest({ resourceType: "Image" }, Browser.block), // or "Font", "Media", "Script", "Stylesheet"
   // Stay on one site, wherever a link or a script leads. A guard on `goto` alone wouldn't do that.
@@ -135,8 +145,10 @@ const visit = search("effect").pipe(
   // Every open tab, and each new one before its scripts run.
   Browser.onPage(Page.addInitScript((theme) => localStorage.setItem("theme", theme), "dark")),
   // Every act, before it happens. `perform` does it, and `false` or a failure refuses it. An act is data: its `_tag` is
-  // `Click`, `Press`, `Fill` and so on, and `element` has the `role` and `name` of what it is done to, and where a link leads or a form goes.
-  // If that has changed right before the press, by the pointer or while a guard took its time, the act fails with `NotUsable`.
+  // `Click`, `Press`, `Fill` and so on, and `element` has the `role` and `name` of what it is done to, and where a link leads
+  // or a form goes. If that changes before the act gets to it, the guards are asked once more, and if it changes again, the act
+  // fails with `NotUsable`. What comes first in the pipe sees an act first: this log has what the guard then refuses, and a
+  // `Presentation.perform` after both would pause only for what they let pass.
   Act.transform((perform, act) => Effect.andThen(Effect.log(Act.format(act)), perform)),
   Act.guard((act) => Effect.succeed(act._tag !== "Click" || act.element.name !== "Buy"))
 )
@@ -183,7 +195,8 @@ const mcp = Layer.launch(server.pipe( // for any MCP client: NodeRuntime.runMain
 `BrowserTools.toolkit` is all of `Look`, `Find`, `Screenshot`, `Wait`, `Tabs`, which only read, and `Goto`, `Back`, `SwitchTab`,
 `Click`, `Hover`, `Drag`, `Fill`, `Type`, `Press`, `Select`, `Scroll`. For some of them use `Toolkit.make(BrowserTools.Look, …)`
 from `effect/ai`, with the same layer. `Toolkit.merge` adds tools of your own. `Goto` takes a model to web addresses only, not
-to files of your computer.
+to files of your computer. Calls that a model makes together are done one after the other, also after one that failed: a form
+may be sent without the field that couldn't be filled.
 
 A [Yielded](https://github.com/yielded-dev/agent) agent takes the same toolkit and layer. This one also sees its tab before each
 of its turns:
@@ -247,11 +260,12 @@ row. Only acts are in a walk: give the replay the same `Browser.onDialog` and th
 
 ```ts
 import { HumanStrokes } from "@effect-browser/human-strokes"
+import { Config } from "effect"
 import { Change, Moment, Presentation } from "effect-browser"
 import { LanguageModel } from "effect/ai"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess } from "effect/process"
-// What changed in each minute, and a screenshot of how it ended, as a prompt that holds both.
+// What changed on the page in each minute, and a screenshot of the window at its end, as a prompt that holds both.
 const alerts = Moment.every("1 minute").pipe(
   Stream.map((moment) => Prompt.setSystem(Moment.toPrompt(moment), "Does anything here look wrong?")),
   Stream.mapEffect((prompt) => LanguageModel.generateText({ prompt })),
@@ -279,11 +293,13 @@ const together = Effect.gen(function*() {
   yield* sizes.pipe(Browser.untilLost, Effect.provide(browsers.get), Effect.forever, Effect.forkScoped)
   return yield* alerts.pipe(Browser.untilLost, Effect.provide(browsers.get), Effect.forever)
 })
-// In a new tab of a Chrome that runs already with --remote-debugging-port=9222, or at a service's https:// or wss://.
+// In a new tab of a Chrome that runs already with --remote-debugging-port=9222. A ws:// or wss:// address does as well.
 const mine = search("effect").pipe(
   Effect.provide(Browser.layerUrl("http://127.0.0.1:9222")),
   Effect.provide(FetchHttpClient.layer)
 )
+// The same at a service, whose https:// or wss:// address has your key in it. Read like this, that shows in no log.
+const hosted = Layer.unwrap(Effect.map(Config.Redacted("BROWSER_URL"), Browser.layerUrl))
 // With flags of your own. Most containers need `--no-sandbox`, and `--user-data-dir=profile` keeps cookies for the next time.
 const flagged = search("effect").pipe(
   Effect.provide(Chromium.layerCommand(ChildProcess.make("/usr/bin/chromium", ["--headless", "--no-sandbox"]))),
@@ -293,8 +309,8 @@ const flagged = search("effect").pipe(
 
 ## Test it without a browser
 
-This one needs `happy-dom` installed. Links and forms lead on, fields hold what is typed, and a page's own scripts don't run.
-An act that it can't do as Chrome does, such as to paste, fails and says so.
+This one needs `happy-dom` installed. Links lead on, forms are sent by a button or by Enter, fields hold what is typed, and a
+page's own scripts don't run. An act that it can't do as Chrome does, such as to paste, fails and says so.
 
 ```ts
 import { assert, it } from "@effect/vitest"
@@ -307,7 +323,7 @@ it.effect("searches", () =>
       `fill "Search" with "effect"`,
       `press Enter`
     ])
-  }).pipe(Effect.provide(TestBrowser.layer({ // the HTML at each address
+  }).pipe(Effect.provide(TestBrowser.layer({ // the HTML at each address, given without a query and found with any
     "https://news.example": `<form action="/results"><label>Search <input name="q"></label></form>`,
     "https://news.example/results": `<h1>3 results</h1>`
   }))))

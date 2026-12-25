@@ -280,11 +280,12 @@ const logged = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 // Targets
 
 /**
- * Runs an effect on each target below the session at hand, however deep: on the browser's session every tab, popup, frame of
- * another site and worker, and on a tab's those that belong to it. Each target has its own `Session` and `Scope`, which last as
- * long as it does. This is done once the effect is done on those that are there already. A new one waits to run its first line
- * until the effect is done or has failed, so what the effect switches on misses nothing; what is to go on longer belongs in
- * `listen`, or in a fork. With `types`, such as `["page"]` for the tabs, the others go on at once.
+ * Runs an effect on each target below the session at hand, however deep, but not on that session itself: on the browser's
+ * session every tab, popup, frame of another site and worker, and on a tab's the frames and workers in it. Each target has its
+ * own `Session` and `Scope`, which last as long as it does. This is done once the effect is done on those that are there
+ * already. A new one waits to run its first line until the effect is done or has failed, so what the effect switches on misses
+ * nothing; what is to go on longer belongs in `listen`, or in a fork. With `types`, such as `["page"]` for the tabs, the others
+ * go on at once.
  *
  * A popup that its opener can't reach answers only once it goes on. A command that gives something lets it go for that, unless
  * it is only told, as `Cdp.tell(Page.addScriptToEvaluateOnNewDocument({ source }))`.
