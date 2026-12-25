@@ -35,7 +35,7 @@ export interface Options {
   readonly info: Protocol.Target.TargetInfo
   readonly gate: Gate
   readonly last: Document.Last
-  /** The tabs that the program opened or did something in. A person or another program may be at the others. */
+  /** The tabs that the program opened or acted in. A person or another program may be at the others. */
   readonly own: Set<string>
   readonly answer: Events.Answer
 }
@@ -87,7 +87,6 @@ export const make: (
       return Tree.meant(outline, ref, { ref })
     })
 
-    const acting = Effect.andThen(Effect.sync(() => own.add(targetId)), running)
     const reading = <A, E extends Reason>(tried: string, effect: Effect.Effect<A, E>) =>
       running.pipe(Effect.andThen(turns.acted), Effect.andThen(effect), Effect.mapError(couldnt(tried)))
     const page: Tab = {
@@ -99,7 +98,7 @@ export const make: (
         tell,
         turns,
         page: () => page,
-        ready: acting,
+        ready: Effect.andThen(Effect.sync(() => own.add(targetId)), running),
         url: Effect.map(document.run("location.href"), trusted<string>),
         urlToLeave: document.address,
         carryOut: Input.make(session, document, tell, () => page),
@@ -112,7 +111,7 @@ export const make: (
       ),
       settled: reading("wait until the page has settled", document.settled),
       still: reading("wait until the picture is still", pictures.still),
-      evaluate: (expression) => Effect.andThen(acting, reading("run a function in the page", document.run(expression))),
+      evaluate: (expression) => reading("run a function in the page", document.run(expression)),
       screenshot: (part, scale) => Effect.mapError(pictures.screenshot(part, scale), couldnt("take a screenshot")),
       screencast: Stream.mapError(pictures.screencast, couldnt("follow the picture")),
       changes: Stream.mapError(Changes.follow(document.seen, () => lastAct), couldnt("follow the changes")),

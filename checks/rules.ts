@@ -1,5 +1,5 @@
 /** Request rules, wherever a request comes from, and what stands around them. */
-import { Deferred, Effect, Layer, Logger, Schedule, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Logger, Schedule, Schema, Stream } from "effect"
 import { Browser, Locator, Page } from "effect-browser"
 import { HttpClient, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http"
 import { another, type Check, html, is, pages, runAll } from "./harness.ts"
@@ -235,6 +235,24 @@ const checks: Record<string, Check> = {
       "three.example/"
     ]])
   }),
+  "what answered each hop of a redirect": Effect.gen(function*() {
+    const answers = yield* Page.events.pipe(
+      Stream.filter((event) => event._tag === "Responded"),
+      Stream.map(({ status }) => status),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild({ startImmediately: true })
+    )
+    yield* Page.goto("https://one.example/")
+    return is(yield* Fiber.join(answers).pipe(Effect.timeout("10 seconds")), [302, 200])
+  }).pipe(pages({
+    "one.example/": HttpServerResponse.redirect("https://two.example/", { status: 302 }),
+    "two.example/": html("Two", "here")
+  })),
+  "a site without its slash": Effect.gen(function*() {
+    yield* Page.goto("https://start.example")
+    return is(yield* Page.title, "Matched")
+  }).pipe(Browser.onRequest("https://start.example", html("Matched", "")), pages({})),
   "a blocked hop stays on the page": Effect.gen(function*() {
     yield* Page.goto("https://start.example/")
     yield* Page.click(Locator.text("Go"))
@@ -379,6 +397,27 @@ const checks: Record<string, Check> = {
     ]
     return is([usual, yes, text], [[false, null, null], [true, "", null], [false, "Ada", null]])
   }).pipe(pages({ "start.example/": html("Start", "x") })),
+  "OK to a prompt with a text in it": Effect.gen(function*() {
+    yield* Page.goto("https://start.example/")
+    const ask = Page.evaluate(Schema.Any, () => prompt("How many?", "1"))
+    return is([yield* ask.pipe(sayYes), yield* ask], ["1", null])
+  }).pipe(pages({ "start.example/": html("Start", "x") })),
+  "the answer to a box that is gone": Effect.gen(function*() {
+    yield* Page.goto("https://start.example/")
+    const both = yield* Page.evaluate(Schema.Any, () => [confirm("first"), confirm("second")]).pipe(
+      Effect.forkChild({ startImmediately: true })
+    )
+    yield* Effect.sleep("300 millis")
+    yield* Page.send("Page.handleJavaScriptDialog", { accept: false })
+    return is(yield* Fiber.join(both), [false, false])
+  }).pipe(
+    Browser.onDialog(({ message }) =>
+      message === "first"
+        ? Effect.delay(Effect.succeed(true), "800 millis")
+        : Effect.delay(Effect.succeed(false), "1 second")
+    ),
+    pages({ "start.example/": html("Start", "x") })
+  ),
   "leaving a page that asks": Effect.gen(function*() {
     yield* Page.goto("https://start.example/")
     yield* Page.fill(Locator.label("Name"), "x")

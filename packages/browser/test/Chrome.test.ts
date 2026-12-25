@@ -346,6 +346,15 @@ it.effect("a tab that goes before it is set up keeps nobody waiting", () =>
     assert.deepStrictEqual((yield* Fiber.join(reading)).reason, new PageGone({ because: "closed" }))
   }).pipe(Effect.scoped, Effect.provide(TestCdp.layer(chrome))))
 
+it.effect("a tab that its setup closes keeps nobody waiting who opened it", () =>
+  Effect.gen(function*() {
+    const browser = yield* Chrome.make
+    yield* browser.onPage(({ close }) => Effect.ignore(close))
+    const { id } = yield* browser.newPage
+    yield* quiet
+    assert.deepStrictEqual([id, yield* browser.pages], ["tab", []])
+  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer(chrome))))
+
 it.effect("a tab that is closed already can be closed, and one that crashed is no longer open", () => {
   let isOpen = true
   const refused = new Cdp.CommandRefused({ method: "", code: -32000, why: "No target with given id found" })

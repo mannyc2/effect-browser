@@ -38,10 +38,15 @@ export const withoutSecrets = (address: string): string => {
   return withhold(own, /([?&#;]|%(?:3f|26|23))/i, /^((.*?)%3d)(.*)$/is)
 }
 
-/** An address, which a program has whole. Encoded, as for a file or a model, it goes without what is secret in it. */
-export const Address: Schema.Codec<string> = /*#__PURE__*/ Schema.String.pipe(
-  /*#__PURE__*/ Schema.decodeTo(
-    Schema.String,
-    /*#__PURE__*/ SchemaTransformation.transform({ decode: identity<string>, encode: withoutSecrets })
+/** A text that a program has whole. Encoded, as for a file or a model, it goes without what is secret in it. */
+const leavingOut = (encode: (text: string) => string): Schema.Codec<string> =>
+  Schema.String.pipe(
+    Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: identity<string>, encode }))
   )
+export const Address = /*#__PURE__*/ leavingOut(withoutSecrets)
+/** What a page says, with addresses among the words. */
+export const Words = /*#__PURE__*/ leavingOut((words) =>
+  words.replaceAll(/[a-z][a-z\d+.-]{1,15}:\/\/[^\s"'<>]+/gi, (address) => withoutSecrets(address))
 )
+/** What a dialog got. Nothing says whether a text is a secret, such as a password. */
+export const Given = /*#__PURE__*/ leavingOut((given) => /^(true|false)$/.test(given) ? given : "<redacted>")

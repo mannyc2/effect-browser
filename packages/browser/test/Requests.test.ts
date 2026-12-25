@@ -9,6 +9,7 @@ import type * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
+import * as Stream from "effect/Stream"
 import * as Requests from "../src/internal/chrome/requests.ts"
 import { block, pass } from "../src/internal/page/requests.ts"
 import { trusted } from "../src/internal/page/trusted.ts"
@@ -107,6 +108,36 @@ it.effect("what Chrome's own extensions load is no page's request, unless a page
     yield* quiet
     assert.deepStrictEqual(yield* answered, ["1 Fetch.continueRequest", "2 Fetch.failRequest"])
   }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([having()]))))
+
+it.effect("the address of a site means its first page, though the slash is left out", () =>
+  Effect.gen(function*() {
+    const add = yield* Requests.make
+    yield* add("https://a.example", () => Effect.succeed(block))
+    const { patterns } = trusted<Protocol.Fetch.EnableRequest>((yield* TestCdp.sent).at(-1)?.params)
+    assert.deepStrictEqual(patterns?.at(-1), { urlPattern: "https://a.example/" })
+    yield* TestCdp.emit(Fetch.requestPaused, paused("1", "https://a.example/"))
+    yield* quiet
+    assert.deepStrictEqual(yield* answered, ["1 Fetch.failRequest"])
+  }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([having()]))))
+
+it.effect("an answer that never ends is read no longer than the browser is there", () => {
+  let isOver = false
+  const over = Effect.sync(() => {
+    isOver = true
+  })
+  const endless = HttpServerResponse.stream(Stream.fromEffect(Effect.never).pipe(Stream.ensuring(over)))
+  return Effect.gen(function*() {
+    yield* Effect.gen(function*() {
+      const add = yield* Requests.make
+      yield* add("*", () => Effect.succeed(endless))
+      yield* TestCdp.emit(Fetch.requestPaused, paused("1"))
+      yield* quiet
+      assert.isFalse(isOver)
+    }).pipe(Effect.scoped, Effect.provide(TestCdp.layer([having()])))
+    yield* quiet
+    assert.isTrue(isOver)
+  })
+})
 
 it.effect("a request whose answer Chrome doesn't take is blocked, and the log says so", () => {
   const log: Array<string> = []

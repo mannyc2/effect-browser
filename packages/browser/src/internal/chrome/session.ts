@@ -57,8 +57,10 @@ export const here = /*#__PURE__*/ Effect.map(Cdp.Session, (session) => ({
   on: <A>(event: Cdp.Event<string, A>): Stream.Stream<A, Failure> => streaming(Cdp.subscribe(event), session),
   /** The events of a tab by name, for a program. What Chrome waits on there is the program's to answer while it follows it. */
   told: <K extends keyof Events>(event: K): Stream.Stream<Events[K][0], Failure> => {
-    const named = Cdp.event<K, Events[K][0]>(event)
-    const queue = asks.test(event) ? Cdp.hold({ ...named, isQuestion: true }) : Cdp.subscribe(named)
+    const one = Cdp.event<K, Events[K][0]>(event)
+    const queue = asks.test(event)
+      ? Cdp.hold<K, Events[K][0]>({ ...one, isQuestion: true })
+      : Cdp.subscribe<Events[K][0]>(one)
     return streaming(queue, session)
   },
   ended: Effect.mapError(session.ended, asFailure)

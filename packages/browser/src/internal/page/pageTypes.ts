@@ -10,7 +10,7 @@ import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type { BrowserLost, PageError } from "../../PageError.ts"
 import { Act, type Request } from "./actTypes.ts"
-import { Address } from "./addresses.ts"
+import { Address, Given, Words } from "./addresses.ts"
 import type { Change } from "./changeTypes.ts"
 import { Box, type Outline, Point, type Ref } from "./outlineTypes.ts"
 
@@ -40,7 +40,8 @@ export const PageEvent = /*#__PURE__*/ Schema.TaggedUnion({
   /** This page opened a tab, to go on in with `Page.layerId`. */
   OpenedTab: { ...on, tab: Id },
   Closed: { ...on, because: /*#__PURE__*/ Schema.Literals(["closed", "crashed"]) },
-  DialogAnswered: { ...on, kind: Schema.String, message: Schema.String, answer: Schema.String },
+  /** `answer` is "true", "false", or the text that a prompt got. */
+  DialogAnswered: { ...on, kind: Schema.String, message: Schema.String, answer: Given },
   Requested: { ...on, request: Schema.String, method: Schema.String, url: Address, kind: Schema.String },
   Responded: { ...on, request: Schema.String, status: Schema.Int },
   RequestFailed: { ...on, request: Schema.String, why: Schema.String },
@@ -54,7 +55,7 @@ export const PageEvent = /*#__PURE__*/ Schema.TaggedUnion({
   },
   PointerMoved: { ...on, to: Point },
   /** The page's own script threw, or logged an error. */
-  ScriptFailed: { ...on, message: Schema.String }
+  ScriptFailed: { ...on, message: Words }
 })
 export type PageEvent = typeof PageEvent.Type
 
@@ -104,7 +105,8 @@ export interface Tab {
 export class Page extends /*#__PURE__*/ Context.Service<Page, Tab>()("effect-browser/Page/Page") {}
 
 /**
- * Which requests: by address, where `*` stands for any text, or in Chrome's own terms, such as `{ resourceType: "Image" }`.
+ * Which requests: by address, where `*` stands for any text, or in Chrome's own terms, such as `{ resourceType: "Image" }`. The
+ * address is written as `new URL(…).href` has it, without a `#` and what follows: `https://a.example/caf%C3%A9`.
  */
 export type RequestPattern = string | Pick<Protocol.Fetch.RequestPattern, "urlPattern" | "resourceType">
 

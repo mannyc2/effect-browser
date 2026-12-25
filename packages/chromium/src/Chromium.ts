@@ -1,6 +1,9 @@
 /**
  * Starts a Chromium on this machine for as long as the program runs. Each time one of these layers is provided, it starts
  * another. To share one, provide it once around all that use it.
+ *
+ * In a container, have an init collect the processes that have ended, as with `docker run --init`. Without one, each Chromium
+ * takes three seconds longer to end.
  */
 import * as Cdp from "@effect-browser/cdp/Cdp"
 import * as Browser from "effect-browser/Browser"
@@ -85,18 +88,20 @@ export const headless: Effect.Effect<ChildProcess.StandardCommand, ChromiumError
 
 type Started = Effect.Success<ReturnType<typeof Cdp.socketPipe>>
 /** The connection to a Chromium once it answers, and once it listens on a port too if that was asked for. */
-const answering = Effect.fnUntraced(function*({ chrome, socket }: Started, hasPort: boolean) {
+const answering = Effect.fnUntraced(function*({ chrome, socket }: Started, hasPort: boolean, keeps: boolean) {
   const listens = yield* Deferred.make<void>()
+  /** The last hundred lines that it wrote. */
   const log: Array<string> = []
+  const ended = `Chromium ended while it started.${keeps ? " Its profile may be open in another Chrome." : ""}`
   const never = (what: string) =>
     Effect.failSync(() => new ChromiumError({ message: Array.join([what, ...log], "\n") }))
-  const writing = yield* chrome.stderr.pipe( // to its end, as a full pipe would block Chromium
+  const writing = yield* chrome.all.pipe( // to its end, as a full pipe would block Chromium
     Stream.decodeText(),
     Stream.splitLines,
     Stream.runForEach((line): Effect.Effect<unknown> =>
       String.startsWith(line, "DevTools listening on ")
         ? Deferred.succeed(listens, undefined)
-        : Effect.sync(() => log.push(line))
+        : Effect.sync(() => log.push(line) > 100 && log.shift())
     ),
     Effect.ignore,
     Effect.forkScoped
@@ -106,7 +111,7 @@ const answering = Effect.fnUntraced(function*({ chrome, socket }: Started, hasPo
   yield* writer.write(`{"id":0,"method":"Browser.getVersion"}`)
   yield* reader.pull.pipe(
     Effect.andThen(hasPort ? Deferred.await(listens) : Effect.void),
-    Effect.catch(() => Effect.andThen(Fiber.await(writing), never("Chromium ended while it started."))),
+    Effect.catch(() => Effect.andThen(Fiber.await(writing), never(ended))),
     Effect.timeoutOrElse({
       duration: "30 seconds",
       orElse: () => never("Chromium didn't start within 30 seconds.")
@@ -186,13 +191,13 @@ export const socket = (command: ChildProcess.Command): Browser.Provider<Chromium
           env: { MAC_CHROMIUM_TMPDIR: own, ...(isShort(own) ? { TMPDIR: own } : {}), ...env },
           extendEnv,
           stdin: "ignore",
-          stdout: "ignore",
+          stdout: "pipe", // where it says that it left everything to another Chrome with the same profile
           stderr: "pipe",
           forceKillAfter: "2 seconds"
         })
       )
       yield* removing(own, started)
-      const connection = yield* answering(started, has("remote-debugging-port"))
+      const connection = yield* answering(started, has("remote-debugging-port"), keeps)
       if (keeps) yield* Effect.addFinalizer(() => closed(connection, started))
       return Socket.make({ reader: Effect.succeed(connection.reader), writer: Effect.succeed(connection.writer) })
     }).pipe(Effect.mapError(inWords))
@@ -200,7 +205,11 @@ export const socket = (command: ChildProcess.Command): Browser.Provider<Chromium
 
 /**
  * The one your own command starts, such as another executable, more flags or a profile to keep. With a `--user-data-dir`,
- * everything that pages stored is there the next time.
+ * what pages stored is there the next time, but for cookies without an end date. Two Chromiums can't have the same one open.
+ *
+ * `headless` has `--password-store=basic` and `--use-mock-keychain`. A command of your own on the same profile needs both too,
+ * as Chrome can't read the cookies that it wrote without them. In such a profile an installed Chrome may cover the page with
+ * a warning once a leaked password is typed there.
  */
 export const layerCommand = (
   command: ChildProcess.Command
