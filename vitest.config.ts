@@ -19,6 +19,7 @@ export default defineConfig({
       "packages/*/{examples,test}/**/*.test.ts",
       "checks/programs/*.test.ts",
       "checks/trial.generated/*.test.ts",
+      "packages/cdp/checks/trial.generated/*.test.ts",
       "release/test/*.test.ts"
     ]
   }
