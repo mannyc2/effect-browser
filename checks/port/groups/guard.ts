@@ -949,8 +949,11 @@ export default [
           if (isLate) await late.done
           response.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" }).end(body)
         }
+        // Chrome would keep a page without these in memory, and go back to it without asking the site.
+        const asksAnew =
+          `<script>addEventListener("unload", () => {}); navigator.locks.request("one", () => new Promise(() => {}))</script>`
         await t.on({
-          "/": slowly(watching("Before", "Before")),
+          "/": slowly(watching(`Before${asksAnew}`, "Before")),
           "/here": slowly(watching(`<label>Memo <input></label>`))
         }, async (page, _, site) => {
           await page.goto(`${site.origin}/here`)
@@ -1401,9 +1404,8 @@ export default [
           }
           const done: Array<string> = []
           for (const [name, act] of Object.entries(senseless)) await act().then(() => done.push(name), () => {})
-          t.is(done, [], "what is said to be done")
           await t.sleep(200)
-          t.is(await logOf(page), [], "what the page noticed")
+          t.is([done, await logOf(page)], [[], []], "what is said to be done, and what the page noticed")
           await page.click("Corner")
           t.ok((await logOf(page)).includes("click/corner"), "the next click arrives")
         }
