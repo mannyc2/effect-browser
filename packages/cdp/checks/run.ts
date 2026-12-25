@@ -135,12 +135,16 @@ const checks: Record<string, Effect.Effect<string | undefined, unknown, Cdp.Sess
     const { here } = yield* Web
     const said = yield* Queue.unbounded<string>()
     yield* followTabs((what) => Queue.offer(said, what))
-    const { targetId } = yield* Target.createTarget({ url: here })
+    const { targetId } = yield* Target.createTarget({ url: "about:blank" })
+    // It answers once it is set up. On its way before that, Chrome may leave out what it was asked to tell.
+    yield* Cdp.onTarget(targetId, Effect.andThen(evaluate("0"), Page.navigate({ url: here })))
     const heard: Array<string> = []
     const until = Effect.fnUntraced(function*(length: number) {
       while (heard.length < length) {
         const what = yield* Queue.take(said)
-        if (what.startsWith(targetId)) heard.push(what.slice(targetId.length + 1).replace(here, ""))
+        if (what.startsWith(targetId) && !what.endsWith("about:blank")) {
+          heard.push(what.slice(targetId.length + 1).replace(here, ""))
+        }
       }
     })
     yield* until(2)

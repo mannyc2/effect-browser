@@ -288,7 +288,10 @@ export const watch = Cdp.forEachTarget((target) =>
 - **A target may end right after its last events.** `Cdp.listen` has run its handler on each by then. A fork that reads them from
   a queue has one more turn, and is interrupted where it waits for something else. If it has to finish, fork it in a scope
   outside, together with its `Cdp.subscribe`: it ends by itself, as the queue does.
-- To open a tab that is set up before it loads, use `Target.createTarget({ url })` on the browser's session.
+- **To open a tab that this sets up**, create it with `about:blank`, ask it anything, such as
+  `Runtime.evaluate({ expression: "0" })` under `Cdp.onTarget(targetId, …)`, and then have it go to the page. It answers once it
+  is set up. One that goes sooner, or that is created with the address of the page, loads all the same, but Chrome sometimes
+  leaves out its first `Page.frameNavigated`.
 - When `forEachTarget` returns, the targets that were there already are set up.
 - `{ types: ["page"] }` as a second argument is for tabs only. The others go on at once.
 - A popup that its opener can't reach answers nothing until it goes on. Commands without an answer, such as `Network.enable`,
