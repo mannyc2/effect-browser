@@ -217,6 +217,24 @@ it.effect("says at once that an element is gone", () =>
     assert.match(pictured.message, /^Couldn't picture it: nothing matches e\d+\.$/)
   }).pipe(Effect.provide(news)))
 
+it.effect("takes no picture of a part that is nowhere", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://news.example")
+    const box = { x: 1, y: 2, width: 3, height: 4 }
+    const wrong = [{ width: -3 }, { height: 0 }, { width: Infinity }, { y: -Infinity }, { x: NaN }]
+    const said = yield* Effect.forEach(
+      wrong,
+      (part) => Effect.map(Effect.flip(Page.screenshotOf({ ...box, ...part })), ({ message }) => message),
+      { concurrency: 1 }
+    )
+    const places = ["1, 2", "1, 2", "1, 2", "1, -Infinity", "NaN, 2"]
+    assert.deepStrictEqual(
+      said,
+      Array.map(places, (place) => `Couldn't take a screenshot: the part at ${place} is hidden.`)
+    )
+    assert.deepStrictEqual((yield* Page.screenshotOf(box)).box, box)
+  }).pipe(Effect.provide(news)))
+
 it.effect("follows a part of the page, each time it changes", () =>
   Effect.gen(function*() {
     yield* Page.goto("https://form.example")

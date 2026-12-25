@@ -32,6 +32,7 @@ version.** npm's `beta` under this name is the library before it, with another A
   package that isn't built yet.
 - **You pipe a program through how it's done:** `program.pipe(Browser.onDialog(…))`, `program.pipe(Act.guard(…))`.
 - **Time is yours.** Input waits up to 10 seconds for its target, and `Page.waitFor` for ever. Bound them with `Effect.timeout`.
+  A `goto` given up before the new page begins leaves the tab on the old one, with what was filled in.
 
 ## Everything a page does
 

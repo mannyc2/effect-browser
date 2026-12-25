@@ -1,6 +1,6 @@
 /** What our script in a page can do, and what it gives: plain data, as it crosses from the page to here. */
 import type { Box } from "../page/outlineTypes.ts"
-import type { Mirrored } from "../page/tree.ts"
+import type { Glimpse, Mirrored } from "../page/tree.ts"
 
 /** What an element is asked to be able to do. `type` is to have the cursor while a space or a line break is typed. */
 export type Ability = "show" | "click" | "drag" | "fill" | "select" | "type"
@@ -33,6 +33,10 @@ export interface Seen {
   readonly title: string
   readonly root: Mirrored | undefined
   readonly last: number
+  /** The number of this reading in the document. */
+  readonly reading: number
+  /** What came in the last seconds and is gone. */
+  readonly glimpses: ReadonlyArray<Glimpse<Mirrored, string>>
 }
 
 /** The script in a document. Elements that it names itself are numbered from `last` on. */
