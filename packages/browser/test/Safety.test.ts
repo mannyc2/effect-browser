@@ -125,51 +125,104 @@ describe("an act that a guard lets pass", () => {
   const site = TestBrowser.layer({
     "https://shop.example":
       `<button id="pay">Pay €10</button><div id="tip" data-testid="tip">Tip €1</div><table><tr><td>Coin</td><td id="price" data-testid="price">64,123.50</td>
-      <td><button id="buy">Buy</button></td></tr></table><ul><li><b id="who">Ada</b> <button id="delete">Delete</button></li></ul>`
+      <td><button id="buy">Buy</button></td></tr><tr><td id="invoice">Invoice 1041</td><td><button>Refund</button></td></tr></table>
+      <button id="empty">Empty</button><ul><li><b id="who">Ada</b> <button id="delete">Delete</button></li></ul>`
   })
-  /** Clicks, while the page changes under a guard. */
+  /** Clicks, while the page changes under a guard that lets everything pass, and gives what it judged. */
   const clicking = (target: Locator.Locator, change: () => void) =>
     Effect.gen(function*() {
       yield* Page.goto("https://shop.example")
-      yield* Page.click(target).pipe(Act.guard(() => Page.evaluate(Schema.Void, change)))
+      const judged: Array<string> = []
+      yield* Page.click(target).pipe(Act.guard((act) => {
+        if (act._tag === "Click") judged.push(`${act.element.name}, ${act.element.within}`)
+        return Page.evaluate(Schema.Void, change)
+      }))
+      return judged
     })
   it.effect("is not done to something else", () =>
     Effect.gen(function*() {
       const failures = yield* Effect.forEach(
         [
-          clicking(Locator.role("button", { name: /Pay/ }), () =>
-            document.querySelector("#pay")?.setAttribute("aria-label", "Pay €1000")),
-          clicking(Locator.testId("tip"), () =>
-            document.querySelector("#tip")?.replaceChildren("Tip €100")),
-          clicking(Locator.text("Delete"), () => document.querySelector("#who")?.replaceChildren("Bob")),
-          clicking(Locator.text("Buy"), () => history.pushState(null, "", "/other"))
+          clicking(Locator.role("button", { name: /Pay/ }), () => {
+            const pay = document.querySelector("#pay")
+            pay?.setAttribute("aria-label", pay.getAttribute("aria-label") === "Pay €1000" ? "Pay €2000" : "Pay €1000")
+          }),
+          clicking(Locator.testId("tip"), () => document.querySelector("#tip")?.append("00")),
+          clicking(Locator.text("Delete"), () => {
+            const who = document.querySelector("#who")
+            who?.replaceChildren(who.textContent === "Bob" ? "Eve" : "Bob")
+          }),
+          clicking(Locator.role("button", { name: "Buy" }), () => history.pushState(null, "", `${location.href}other`))
         ],
         failing,
         { concurrency: 1 }
       )
       const at = "at https://shop.example/"
       assert.deepStrictEqual(failures, [
-        `Couldn't click "Pay €10": button "Pay €10" ${at} changed after a guard judged it, to button "Pay €1000" ${at}.`,
-        `Couldn't click "Tip €1": div "Tip €1" ${at} changed after a guard judged it, to div "Tip €100" ${at}.`,
-        `Couldn't click "Delete": button "Delete" in listitem "Ada Delete" ${at} changed after a guard judged it, to ` +
-        `button "Delete" in listitem "Bob Delete" ${at}.`,
-        `Couldn't click "Buy": button "Buy" in row "Coin 64,123.50 Buy" ${at} changed after a guard judged it, to ` +
-        `button "Buy" in row "Coin 64,123.50 Buy" ${at}other.`
+        `Couldn't click "Pay €1000": button "Pay €1000" ${at} changed after a guard judged it, to button "Pay €2000" ${at}.`,
+        `Couldn't click "Tip €100": div "Tip €100" ${at} changed after a guard judged it, to div "Tip €10000" ${at}.`,
+        `Couldn't click "Delete": button "Delete" in listitem "Bob Delete" ${at} changed after a guard judged it, to ` +
+        `button "Delete" in listitem "Eve Delete" ${at}.`,
+        `Couldn't click "Buy": button "Buy" in row "Coin 64,123.50 Buy" ${at}other changed after a guard judged it, to ` +
+        `button "Buy" in row "Coin 64,123.50 Buy" ${at}otherother.`
       ])
       assert.strictEqual(Array.filter(yield* TestBrowser.acts, String.startsWith("click")).length, 0)
+    }).pipe(Effect.provide(site)))
+
+  it.effect("is judged again as it is now, where it changed once", () =>
+    Effect.gen(function*() {
+      const [pay, invoice, longer, all, other] = yield* Effect.all([
+        clicking(Locator.role("button", { name: /Pay/ }), () =>
+          document.querySelector("#pay")?.setAttribute("aria-label", "Pay €1000")),
+        // As a list does that is drawn anew with one row less.
+        clicking(Locator.role("button", { name: "Refund" }), () =>
+          document.querySelector("#invoice")?.replaceChildren("Invoice 1042")),
+        clicking(Locator.role("button", { name: "Refund" }), () =>
+          document.querySelector("#invoice")?.replaceChildren("Invoice 10410")),
+        clicking(Locator.role("button", { name: /Empty/ }), () =>
+          document.querySelector("#empty")?.replaceChildren("Empty all")),
+        // The guard pauses each time, and another row says more.
+        clicking(Locator.role("button", { name: "Buy" }), () => {
+          const row = document.querySelector("tr")
+          const other = row?.cloneNode(true)
+          if (other instanceof HTMLElement && row?.querySelector("#price")) {
+            other.querySelector("#price")?.replaceWith("64,123.50 fee")
+            row.replaceWith(other)
+          }
+        }).pipe(Act.guard((act) =>
+          act._tag === "Click" ? Act.pauseUntil(Effect.void) : Effect.void
+        ))
+      ], { concurrency: 1 })
+      assert.deepStrictEqual(pay, ["Pay €10, ", "Pay €1000, "])
+      assert.deepStrictEqual(invoice, [
+        `Refund, row "Invoice 1041 Refund"`,
+        `Refund, row "Invoice 1042 Refund"`
+      ])
+      assert.strictEqual(longer.length, 2)
+      assert.deepStrictEqual(all, ["Empty, ", "Empty all, "])
+      assert.strictEqual(other.length, 2)
     }).pipe(Effect.provide(site)))
 
   it.effect("is done though a price beside it moves, its row shows a button, or the element is drawn anew", () =>
     Effect.gen(function*() {
       const price = () => document.querySelector("#price")?.replaceChildren("64,125.10")
-      yield* clicking(Locator.text("Buy"), price)
-      yield* clicking(Locator.testId("price"), price)
-      yield* clicking(Locator.text("Delete"), () => document.querySelector("li")?.prepend("Edit"))
-      yield* clicking(Locator.text("Buy"), () => {
-        const buy = document.querySelector("#buy")
-        buy?.replaceWith(buy.cloneNode(true))
-      })
-      assert.strictEqual(Array.filter(yield* TestBrowser.acts, (act) => act === `click "Buy"`).length, 2)
+      const judged = yield* Effect.all([
+        clicking(Locator.role("button", { name: "Buy" }), price),
+        clicking(Locator.testId("price"), price),
+        clicking(Locator.role("button", { name: "Buy" }), () => {
+          const row = document.querySelector("tr")
+          const drawn = row?.cloneNode(true)
+          if (drawn instanceof HTMLElement) drawn.querySelector("#price")?.replaceChildren("64,127.00")
+          if (drawn) row?.replaceWith(drawn)
+        }),
+        clicking(Locator.text("Delete"), () => document.querySelector("li")?.prepend("Edit")),
+        clicking(Locator.role("button", { name: "Buy" }), () => {
+          const buy = document.querySelector("#buy")
+          buy?.replaceWith(buy.cloneNode(true))
+        })
+      ], { concurrency: 1 })
+      assert.deepStrictEqual(Array.map(judged, Array.length), [1, 1, 1, 1, 1])
+      assert.strictEqual(Array.filter(yield* TestBrowser.acts, (act) => act === `click "Buy"`).length, 3)
     }).pipe(Effect.provide(site)))
 })
 
@@ -180,9 +233,13 @@ describe("a guard", () => {
         <button formaction="https://other.example/later"><b>Later</b></button><button type="reset">Clear</button>
         <button formmethod="dialog">Close</button><div role="button">Help</div><button type="button">Add</button>
         <label><i>Agree</i> <input type="checkbox"></label><label for="news"><i>News</i></label><input type="checkbox" id="news" checked></form>
+      <form action="/day"><input aria-label="Dated"><input type="date"></form>
+      <form action="/go"><input aria-label="Barred"><input type="checkbox" aria-label="Ticked">
+        <button disabled>Not yet</button><button>Go on</button></form>
       <form id="search" action="/find"><input aria-label="Search"></form><button form="search">Find</button>
       <form method="dialog"><input aria-label="Note"><button>Done</button></form><input aria-label="Alone">
-      <form><input aria-label="One"><input aria-label="Two"></form><a href="?page=2"><i>Next</i></a>`
+      <form><input aria-label="One"><input aria-label="Two"></form><a href="?page=2"><i>Next</i></a>
+      <form><button>Here</button></form><a href="/pay"><button type="button">Go</button></a>`
   })
   it.effect("hears of the control that the words are in, or of the field that they label", () =>
     Effect.gen(function*() {
@@ -208,11 +265,11 @@ describe("a guard", () => {
         if ("element" in act) heard[act.element.name] = act.element.leadsTo ?? "nowhere"
         return Act.refuse("no")
       })
-      yield* Page.goto("https://shop.example/cart")
-      for (const text of ["Pay", "Later", "Clear", "Close", "Help", "Add", "Find", "Done", "Next"]) {
+      yield* Page.goto("https://shop.example/cart#total")
+      for (const text of ["Pay", "Here", "Go", "Later", "Clear", "Close", "Help", "Add", "Find", "Done", "Next"]) {
         yield* Effect.flip(asking(Page.click(Locator.text(text))))
       }
-      for (const label of ["Card", "Search", "Note", "Alone", "One"]) {
+      for (const label of ["Card", "Search", "Note", "Alone", "One", "Dated", "Barred", "Ticked"]) {
         yield* Page.click(Locator.label(label))
         yield* Effect.flip(asking(Page.type("4")))
         assert.strictEqual(heard[label], "nowhere")
@@ -220,6 +277,8 @@ describe("a guard", () => {
       }
       assert.deepStrictEqual(heard, {
         Pay: "https://shop.example/pay",
+        Here: "https://shop.example/cart",
+        Go: "https://shop.example/pay",
         Later: "https://other.example/later",
         Clear: "nowhere",
         Close: "nowhere",
@@ -232,7 +291,11 @@ describe("a guard", () => {
         Search: "https://shop.example/find",
         Note: "nowhere",
         Alone: "nowhere",
-        One: "nowhere"
+        One: "nowhere",
+        // A date is no text, and where one is written the first button decides, though it is off.
+        Dated: "https://shop.example/day",
+        Barred: "nowhere",
+        Ticked: "https://shop.example/go"
       })
     }).pipe(Effect.provide(site)))
 })

@@ -1,5 +1,5 @@
 /** Runs the examples, and what only a real Chrome can show, in a Chrome for each: `bun checks/run.ts [part of a name]`. */
-import { Browser, Cdp, Input, Page, Runtime, Target, TestCdp } from "@effect-browser/cdp"
+import { Browser, Cdp, Fetch, Input, Page, Runtime, Target, TestCdp, Tracing } from "@effect-browser/cdp"
 import { NodeServices } from "@effect/platform-node"
 import { Cause, Duration, Effect, Exit, FileSystem, Layer, Queue } from "effect"
 import { withAnother } from "../examples/again.ts"
@@ -111,6 +111,8 @@ const checks: Record<string, Effect.Effect<string | undefined, unknown, Cdp.Sess
     return share > 0.3 && share < 0.7 ? undefined : `${share} of app.js`
   }).pipe(onTab),
   "a trace": Effect.gen(function*() {
+    // One that nobody ends does so by itself. Chrome makes no second at the same time.
+    yield* Effect.scoped(Tracing.start())
     const fs = yield* FileSystem.FileSystem
     const path = yield* temporary
     const tab = yield* Cdp.attach((yield* Target.createTarget({ url: "about:blank" })).targetId)
@@ -153,6 +155,38 @@ const checks: Record<string, Effect.Effect<string | undefined, unknown, Cdp.Sess
     yield* Target.closeTarget({ targetId })
     yield* until(6)
     return is(heard, ["is here", "went to /", "crashed", "is here", "went to /", "closed"])
+  }).pipe(Effect.scoped),
+  "a crashed tab whose requests somebody held is loaded again": Effect.gen(function*() {
+    const { here } = yield* Web
+    const { targetId } = yield* Target.createTarget({ url: "about:blank" })
+    const held = yield* Cdp.attach(targetId)
+    yield* Effect.gen(function*() {
+      yield* evaluate("0")
+      yield* Cdp.answer(Fetch.requestPaused, () => Effect.void)
+      yield* Fetch.enable()
+      yield* Page.navigate({ url: here })
+    }).pipe(Effect.provideService(Cdp.Session, held))
+    yield* Cdp.onTarget(targetId, Cdp.tell(Page.crash()))
+    const { because } = yield* Effect.flip(held.ended)
+    // On another session, while the first one still has them on.
+    return yield* Effect.gen(function*() {
+      yield* Page.enable()
+      const loads = yield* Cdp.subscribe(Page.loadEventFired)
+      yield* Cdp.tell(Page.navigate({ url: here }))
+      yield* Queue.take(loads)
+      return is([because, yield* evaluate("document.title")], ["crashed", "Home"])
+    }).pipe(Effect.scoped, (program) => Cdp.onTarget(targetId, program))
+  }).pipe(Effect.scoped),
+  "a dialog is for whoever answers it, not for all who look on": Effect.gen(function*() {
+    yield* Cdp.forEachTarget(() => Page.enable(), { types: ["page"] })
+    return yield* Effect.gen(function*() {
+      yield* Page.enable()
+      yield* Cdp.answer(
+        Page.javascriptDialogOpening,
+        () => Effect.delay(Page.handleJavaScriptDialog({ accept: true }), "100 millis")
+      )
+      return is([yield* evaluate(`confirm("?")`), yield* evaluate(`confirm("!")`)], [true, true])
+    }).pipe(Effect.scoped, onTab)
   }).pipe(Effect.scoped),
   "a new browser after a loss": Effect.gen(function*() {
     const { here } = yield* Web

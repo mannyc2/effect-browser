@@ -1,32 +1,59 @@
 /** Browsers and tabs that end, are shared, are replaced, or run already. */
 import { Chromium } from "@effect-browser/chromium"
 import { NodeServices } from "@effect/platform-node"
-import { Clock, Deferred, Effect, Exit, Fiber, FileSystem, Layer, Logger, Option, Random, Schema, Stream } from "effect"
-import { Browser, Locator, Page } from "effect-browser"
+import {
+  Clock,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Layer,
+  Logger,
+  Option,
+  Redacted,
+  Schema,
+  Scope,
+  Stream
+} from "effect"
+import { Browser, Locator, Page, type PageError } from "effect-browser"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess } from "effect/process"
+import { Socket } from "effect/socket"
 import { tmpdir } from "node:os"
-import { another as local, is, runAll } from "./harness.ts"
+import { join } from "node:path"
+import { inspect } from "node:util"
+import { another as local, attached, flagged, html, is, pages, runAll } from "./harness.ts"
 import { run as keepGoing } from "./programs/11-keep-going.ts"
 import { tenTabs } from "./programs/swaps.ts"
 import { station } from "./programs/t9-station.ts"
+import { heldBack, opened, senders, share } from "./servers.ts"
+import { address, service } from "./service.ts"
 import { web } from "./web.ts"
 
 const Any = Schema.Any
 const soon = (holds: () => boolean) =>
   Effect.sleep("50 millis").pipe(Effect.repeat({ until: () => holds() }), Effect.timeoutOption("40 seconds"))
 const crash = Browser.send("Browser.crash").pipe(Effect.ignore)
-/** The usual Chromium, with one more flag. */
-const flagged = (flag: string) =>
-  Chromium.headless.pipe(
-    Effect.map(({ args, command }) => Chromium.layerCommand(ChildProcess.make(command, [...args, flag]))),
-    Layer.unwrap
+/** A connection that takes nothing and gives nothing any more, once it is silent, and doesn't end either. */
+const silenced = (isSilent: () => boolean) =>
+  Layer.effect(
+    Socket.Socket,
+    Effect.map(Socket.Socket, ({ reader, writer }) => {
+      const unlessSilent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.suspend(() => isSilent() ? Effect.never : effect)
+      return Socket.make({
+        reader: Effect.map(reader, ({ pull, upgrade }) => ({
+          upgrade,
+          pull: Effect.flatMap(pull, (messages) => unlessSilent(Effect.succeed(messages)))
+        })),
+        writer: Effect.map(writer, ({ write, writeAll }) => ({
+          write: (chunk) => unlessSilent(write(chunk)),
+          writeAll: (chunks) => unlessSilent(writeAll(chunks))
+        }))
+      })
+    })
   )
-const attached = Effect.gen(function*() {
-  const port = yield* Random.nextIntBetween(20_000, 50_000)
-  const own = Browser.layerUrl(`http://127.0.0.1:${port}`).pipe(Layer.provide(FetchHttpClient.layer))
-  return { layer: flagged(`--remote-debugging-port=${port}`), own }
-})
 
 await runAll({
   "a killed browser says so": Effect.gen(function*() {
@@ -46,11 +73,104 @@ await runAll({
       true
     ])
   }),
+  "a page asked for when the browser goes": Effect.gen(function*() {
+    const asked = yield* Deferred.make<void>()
+    const going = yield* Page.goto("https://pay.example/once").pipe(
+      Browser.onRequest("https://pay.example/once", Effect.andThen(Deferred.succeed(asked, undefined), Effect.never)),
+      Effect.flip,
+      Effect.forkChild({ startImmediately: true })
+    )
+    yield* Deferred.await(asked)
+    yield* crash
+    const { reachedPage, reason } = yield* Fiber.join(going)
+    return is([reason._tag, reachedPage], ["BrowserLost", true])
+  }),
+  "a tab that goes isn't still": Effect.gen(function*() {
+    const other = yield* Layer.build(Page.layer)
+    return yield* Effect.gen(function*() {
+      yield* Page.goto("https://moves.example/")
+      const waiting = yield* Effect.forkChild(Effect.flip(Page.still), { startImmediately: true })
+      yield* Effect.sleep("300 millis")
+      yield* Page.close
+      const { reason } = yield* Fiber.join(waiting).pipe(Effect.timeout("20 seconds"))
+      return is(reason._tag === "PageGone" ? reason.because : reason._tag, "closed")
+    }).pipe(Effect.provideContext(other))
+  }).pipe(
+    Effect.scoped,
+    pages({
+      "moves.example/": html(
+        "Moves",
+        `<p id="p">0</p><script>const move = () => { p.textContent++; requestAnimationFrame(move) }; move()</script>`
+      )
+    })
+  ),
   "until it is lost": Effect.gen(function*() {
     const result = yield* Browser.untilLost(Effect.andThen(crash, Page.click(Locator.text("Home"))))
     const fine = yield* Browser.untilLost(Effect.succeed(3)).pipe(Effect.provide(local))
     const failed = yield* Browser.untilLost(Effect.fail("mine")).pipe(Effect.flip, Effect.provide(local))
     return is([(result as { _tag?: string })?._tag, fine, failed], ["BrowserLost", 3, "mine"])
+  }),
+  "what waits and what comes later, once its scope has closed": Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const services = yield* Layer.buildWithScope(local, scope)
+    type Use = Effect.Effect<unknown, PageError.PageError, Browser.Browser | Page.Page | Scope.Scope>
+    const reasons = (uses: ReadonlyArray<Use>) =>
+      Effect.forEach(uses, (use) => Effect.map(Effect.flip(use), ({ reason }) => reason._tag), {
+        concurrency: uses.length
+      }).pipe(Effect.scoped, Effect.provideContext(services))
+    const waits: ReadonlyArray<Use> = [
+      Page.waitFor(Locator.text("never there")),
+      Stream.runDrain(Page.screencast),
+      Stream.runDrain(Page.changes),
+      Layer.build(Page.layerOpenedBy(Effect.void))
+    ]
+    const waiting = yield* Effect.forkChild(reasons(waits), { startImmediately: true })
+    yield* Effect.sleep("500 millis")
+    yield* Scope.close(scope, Exit.void)
+    const all = yield* Effect.all([
+      Fiber.join(waiting),
+      reasons([...waits, Page.title, Page.still, Page.click(Locator.text("never there")), Layer.build(Page.layer)])
+    ], { concurrency: 1 }).pipe(Effect.timeout("5 seconds"))
+    return is(all.flat(), Array(12).fill("BrowserLost"))
+  }),
+  "events and new tabs end with the browser": Effect.gen(function*() {
+    const told = Effect.all([Stream.runCollect(Page.events), Stream.runCollect(Browser.opened)], { concurrency: 2 })
+    const before = yield* Effect.forkChild(told, { startImmediately: true })
+    yield* Page.goto("https://news.example")
+    yield* crash
+    const [events, opened] = yield* Fiber.join(before).pipe(Effect.timeout("30 seconds"))
+    const later = yield* told.pipe(Effect.timeout("5 seconds"))
+    return is([events.some(({ _tag }) => _tag === "Loaded"), opened, later], [true, [], [[], []]])
+  }),
+  "a connection that goes silent": Effect.gen(function*() {
+    let isSilent = false
+    const silent = Browser.layer.pipe(
+      Layer.provide(silenced(() => isSilent)),
+      Layer.provide(Layer.unwrap(Effect.map(Chromium.headless, Chromium.socket))),
+      Layer.provide(NodeServices.layer)
+    )
+    const isOpen = yield* Deferred.make<void>()
+    const inTab = Effect.andThen(Deferred.succeed(isOpen, undefined), Effect.never).pipe(Effect.provide(Page.layer))
+    const opening = Effect.gen(function*() {
+      yield* Deferred.await(isOpen)
+      isSilent = true
+      return yield* Page.title.pipe(Effect.provide(Page.layer))
+    })
+    // Not a child of this one, which would wait for it even after the timeout.
+    const program = yield* Effect.all([inTab, opening], { concurrency: 2 }).pipe(
+      Effect.provide(silent),
+      Effect.forkDetach({ startImmediately: true })
+    )
+    yield* Deferred.await(isOpen)
+    yield* Effect.sleep("200 millis")
+    // Three seconds for both tabs, three for the connection, and what a slow machine needs to end Chrome.
+    const ended = yield* Effect.timeoutOption(Fiber.interrupt(program), "15 seconds")
+    return Option.isSome(ended) ? undefined : "it hasn't ended after 15 seconds"
+  }),
+  "a tab closed twice": Effect.gen(function*() {
+    const twice = Effect.andThen(Page.close, Page.close)
+    const { reason } = yield* Effect.andThen(twice, Page.title).pipe(Effect.flip, Effect.provide(Page.layer))
+    return is([reason._tag, (yield* Browser.pages).length], ["PageGone", 1])
   }),
   "a crashed tab": Effect.gen(function*() {
     yield* Page.goto("https://news.example")
@@ -65,6 +185,7 @@ await runAll({
           yield* Effect.ignore(Page.send("Page.crash")).pipe(Effect.timeoutOption("2 seconds"))
           const error = yield* Fiber.join(waiting).pipe(Effect.timeout("30 seconds"))
           const later = yield* Effect.flip(Page.title)
+          if ((yield* Browser.pages).length !== 1) return yield* Effect.fail("it is still among the open ones")
           return [error.reason, later.reason]
         }).pipe(Effect.provideContext(other))
       )
@@ -209,6 +330,33 @@ await runAll({
       return is([before, inside, (yield* Browser.pages).length], [1, [["Hello", "Invoice"], 2], 1])
     }).pipe(web, Effect.provide(layer))
   }).pipe(Effect.provide(NodeServices.layer)),
+  "a rule reaches what was open before": Effect.gen(function*() {
+    const { layer, own } = yield* attached
+    const { seen, url } = yield* senders
+    return yield* Effect.gen(function*() {
+      yield* opened(url)
+      const go = Effect.provideService(Page.click(Locator.text("Go")), Page.Page, yield* Page.Page)
+      const from = yield* heldBack(7, go).pipe(Effect.provide(own))
+      const wrong = is([from, seen.filter((path) => path.includes("/from"))], [
+        ["beacon", "frame", "image", "other", "page", "service", "worker"],
+        []
+      ])
+      // Out of reach for Chrome, so a program with a rule doesn't begin, and one without goes on.
+      yield* share
+      const [error, title] = yield* Effect.all([
+        Page.title.pipe(Browser.onRequest("*", Browser.pass), Effect.flip),
+        Page.title
+      ], { concurrency: 1 }).pipe(Effect.provide(own))
+      return wrong ?? is([/the shared worker http:\S+\/shared\.js was there/.test(error.message), title], [true, ""])
+    }).pipe(Effect.provide(layer))
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  "a service that wants a path, a key and a password": Effect.gen(function*() {
+    const { layer, port } = yield* attached
+    return yield* Effect.gen(function*() {
+      const hosted = Browser.layerUrl(address(yield* service(port))).pipe(Layer.provide(FetchHttpClient.layer))
+      return is(yield* Page.evaluate(Any, () => 1 + 1).pipe(Effect.provide(hosted)), 2)
+    }).pipe(Effect.scoped, Effect.provide(layer))
+  }),
   "nothing runs there": Effect.gen(function*() {
     const error = yield* Page.title.pipe(
       Effect.provide(Browser.layerUrl("http://127.0.0.1:1")),
@@ -216,6 +364,27 @@ await runAll({
       Effect.flip
     )
     return error._tag === "BrowserLost" && /127\.0\.0\.1/.test(error.message) ? undefined : error.message
+  }),
+  "an address whose secrets nobody sees": Effect.gen(function*() {
+    const addresses = [
+      "http://ada:hunter2@127.0.0.1:1/hunter2?token=hunter2",
+      "ws://ada:hunter2@127.0.0.1:1/hunter2?token=hunter2",
+      "ws://127.0.0.1:hunter2",
+      "htp://127.0.0.1/hunter2",
+      "hunter2"
+    ]
+    const errors = yield* Effect.forEach(
+      addresses.flatMap((url) => [url, Redacted.make(url)]),
+      (url) =>
+        Page.title.pipe(Effect.provide(Browser.layerUrl(url)), Effect.provide(FetchHttpClient.layer), Effect.flip),
+      { concurrency: 1 }
+    )
+    const shown = errors.map((error) => `${error.message} ${JSON.stringify(error)} ${inspect(error, { depth: 9 })}`)
+    return is([
+      errors.map(({ _tag }) => _tag),
+      shown.filter((words) => words.includes("hunter2")),
+      errors.slice(0, 4).filter(({ message }) => message.includes("//127.0.0.1:1")).length
+    ], [Array(10).fill("BrowserLost"), [], 4])
   }),
   "no Chromium there": Effect.gen(function*() {
     const error = yield* Page.title.pipe(
@@ -230,6 +399,32 @@ await runAll({
     )
     return error._tag === "ChromiumError" && wrong._tag === "ChromiumError" ? undefined : `${error._tag} ${wrong._tag}`
   }),
+  "a program that is killed": Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const folder = yield* fs.makeTempDirectoryScoped()
+    const program = yield* ChildProcess.make(process.execPath, [join(import.meta.dirname, "killed.ts")], {
+      cwd: import.meta.dirname,
+      env: { TMPDIR: folder },
+      extendEnv: true
+    })
+    const said = yield* program.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runHead)
+    const chrome = Number(Option.getOrUndefined(said))
+    const profiles = Effect.map(fs.readDirectory(folder), (all) => all.filter((name) => name.startsWith("effect-")))
+    const isRunning = Effect.sync(() => {
+      try {
+        return process.kill(chrome, 0)
+      } catch {
+        return false
+      }
+    })
+    const left = Effect.all([isRunning, Effect.map(profiles, ({ length }) => length)], { concurrency: 1 })
+    const before = yield* left
+    yield* program.kill({ killSignal: "SIGKILL" })
+    // Something else looks after both, so this has to wait for it.
+    const isGone = ([runs, folders]: readonly [boolean, number]) => !runs && folders === 0
+    yield* left.pipe(Effect.delay("100 millis"), Effect.repeat({ until: isGone }), Effect.timeoutOption("20 seconds"))
+    return is([before, yield* left], [[true, 1], [false, 0]])
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   "a profile to keep": Effect.gen(function*() {
     const folder = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.makeTempDirectoryScoped())
     const inIt = <A, E, R>(program: Effect.Effect<A, E, R>) =>

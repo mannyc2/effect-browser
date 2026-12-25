@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Queue from "effect/Queue"
+import { quiet } from "./targets.ts"
 
 const chrome = TestCdp.layer([
   TestCdp.reply(Page.navigate, () => Effect.as(TestCdp.emit(Page.loadEventFired, { timestamp: 1 }), { frameId: "1" })),
@@ -49,3 +50,19 @@ it.live("a recording gives the program what Chrome gave it, and nothing else", (
       assert.strictEqual((yield* Effect.flip(Cdp.ended)).because, "lost")
     }))
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
+it.effect("a tab that a program opens is one of its targets, and each session with it has a name of its own", () =>
+  Effect.gen(function*() {
+    const seen: Array<string> = []
+    yield* Cdp.forEachTarget(({ targetId }) =>
+      Effect.andThen(
+        Effect.addFinalizer(() => Effect.sync(() => seen.push(`no ${targetId}`))),
+        Effect.sync(() => seen.push(targetId))
+      ), { types: ["page"] })
+    const { targetId } = yield* Target.createTarget({ url: "about:blank" })
+    const [one, other] = [yield* Cdp.attach(targetId), yield* Cdp.attach(targetId)]
+    assert.deepStrictEqual([one.id, other.id, seen], ["on tab 1", "on tab 1 (2)", ["tab 1"]])
+    yield* Target.closeTarget({ targetId })
+    assert.strictEqual((yield* Effect.flip(other.ended)).because, "closed")
+    yield* quiet
+    assert.deepStrictEqual(seen, ["tab 1", "no tab 1"])
+  }).pipe(Effect.scoped, Effect.provide(chrome)))

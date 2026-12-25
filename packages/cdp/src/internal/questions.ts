@@ -14,6 +14,8 @@ export interface Question {
   readonly method: string
   /** The parameter that names one question among several, in the event and in its answer. Without it there is one at a time. */
   readonly id: string | undefined
+  /** Several at a time may have the same id, and each wants an answer. */
+  readonly repeats: boolean
   readonly answers: ReadonlyArray<string>
   /** The answer that lets the page go on as if nobody had asked. */
   readonly usual: (params: unknown) => Reply
@@ -23,8 +25,9 @@ const question = <A>(
   method: string,
   id: (keyof A & string) | undefined,
   answers: ReadonlyArray<string>,
-  usual: (params: A) => Reply
-): Question => ({ method, id, answers, usual: (params) => usual(trusted<A>(params)) })
+  usual: (params: A) => Reply,
+  repeats = false
+): Question => ({ method, id, repeats, answers, usual: (params) => usual(trusted<A>(params)) })
 
 export const letGo = "Runtime.runIfWaitingForDebugger"
 /** The question that every new target asks: may it run its first line? */
@@ -61,11 +64,13 @@ const all = [
       params: { accept: type === "alert" || type === "beforeunload" }
     })
   ),
+  // This id is that of the screencast, which is two or three frames ahead.
   question<Protocol.Page.ScreencastFrameEvent>(
     "Page.screencastFrame",
     "sessionId",
     ["Page.screencastFrameAck"],
-    ({ sessionId }) => ({ method: "Page.screencastFrameAck", params: { sessionId } })
+    ({ sessionId }) => ({ method: "Page.screencastFrameAck", params: { sessionId } }),
+    true
   ),
   question<Protocol.Debugger.PausedEvent>(
     "Debugger.paused",

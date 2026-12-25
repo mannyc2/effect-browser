@@ -35,8 +35,8 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   [
     "held questions don't end with their session",
     "internal/sessions.ts",
-    "for (const holder of holders) holder.end(why)",
-    ""
+    "holder.end(why)",
+    "void holder"
   ],
   [
     "questions asked for too late never end",
@@ -61,6 +61,19 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "internal/connection.ts",
     "sessions.end(sessions.root, lost(Cause.squash(cause)))",
     "undefined"
+  ],
+  ["a silent connection holds up its own end", "internal/connection.ts", `"3 seconds"`, `"3 hours"`],
+  [
+    "nobody can give up a session that doesn't come",
+    "internal/speaking.ts",
+    "Effect.forkDetach(attached, { startImmediately: true })",
+    "Effect.tap(Effect.forkDetach(attached, { startImmediately: true }), Fiber.await)"
+  ],
+  [
+    "a tab that nobody waits for any more stays open",
+    "Cdp.ts",
+    "tell(Effect.flatMap(Fiber.join(opening)",
+    "tell(Effect.flatMap(Effect.andThen(Fiber.interrupt(opening), Fiber.join(opening))"
   ],
   ["a session that Chrome doesn't know goes on", "internal/sessions.ts", "error?.code === noSuchSession", "false"],
   [
@@ -183,6 +196,7 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "Fiber.awaitAll([])"
   ],
   ["one's own session is told of as a new target", "internal/sessions.ts", "state.isOwn = true", ""],
+  ["the targets there seem set up while an attach is under way", "Cdp.ts", "    yield* decided\n", ""],
   // 4. Exactly one answer
   [
     "a question that nobody answers stays open",
@@ -233,6 +247,31 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "for (const asked of [...open.values()]) pass(state, asked, holder)",
     ""
   ],
+  [
+    "a handler that throws ends the connection",
+    "Cdp.ts",
+    "  Effect.suspend(() => whole(handler(params)))",
+    "  whole(handler(params))"
+  ],
+  ["frames of a screencast hide each other", "internal/sessions.ts", "if (!question.repeats) {", "{"],
+  [
+    "a tab that crashed waits for ever when it is loaded again",
+    "internal/sessions.ts",
+    `(state.over !== undefined && state.over.because !== "crashed")`,
+    "state.over !== undefined"
+  ],
+  [
+    "a session that only looks on answers for all",
+    "internal/sessions.ts",
+    "      [state, ...others],\n",
+    "      [state],\n"
+  ],
+  [
+    "two sessions ask the same question twice",
+    "internal/sessions.ts",
+    "if (Array.some(others, ({ open }) => Array.some([...open], (asked) => asked.key === key))) return",
+    ""
+  ],
   // 5. Switched on, switched off
   ["what is on stays on", "internal/speaking.ts", "post(state, off.method, off.params)", "off.method"],
   [
@@ -252,7 +291,7 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   // 6. The whole protocol
   ["a command goes by another name", "domains/Page.ts", `"Page.navigate"`, `"Page.goto"`],
   // 7. Wherever there is a socket
-  ["the headers aren't sent", "Cdp.ts", "{ headers })", "{})"],
+  ["the headers aren't sent", "Cdp.ts", "plain(url), { headers })", "plain(url), {})"],
   ["Node isn't found", "internal/address.ts", `get("list"`, `get("version"`],
   ["a message over the pipe comes in one piece", "internal/pipe.ts", "[rest + first, ...others]", "[first, ...others]"],
   [
@@ -261,12 +300,20 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "Effect.mapError(pull,",
     "Effect.mapError(Effect.catchCause(pull, () => Effect.never),"
   ],
+  ["a key in an address is shown", "internal/address.ts", `"$1$2"`, `"$&"`],
   [
-    "a secret address is shown",
-    "Cdp.ts",
-    "if (!Redacted.isRedacted(url)) return connecting",
-    "if (url !== undefined) return connecting"
+    "a key isn't sent to where Chrome is asked for",
+    "internal/address.ts",
+    "url.pathname = `",
+    `url.search = ""\n        url.pathname = \``
   ],
+  [
+    "a key isn't sent to the WebSocket",
+    "internal/address.ts",
+    "if (!searchParams.has(name))",
+    "if (searchParams.has(name))"
+  ],
+  ["a user and a password aren't sent", "internal/address.ts", `(user !== ":"`, `(user === ":"`],
   // 8. Without a Chrome
   ["a script answers what it doesn't know", "TestCdp.ts", "telling.has(method)", "method === undefined"],
   ["what a reply tells comes on another session", "TestCdp.ts", "params, on = sessionId) =>", "params, on) =>"],

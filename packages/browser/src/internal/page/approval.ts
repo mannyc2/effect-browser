@@ -23,13 +23,15 @@ export const pinned = (request: Request, act: Act): Request => {
   return "on" in request ? { ...request, on: pin(request.on, on) } : request
 }
 
-const letters = (text: string): string => String.replace(text, /[^\p{L}]/gu, "")
-/** What of a name has to stay. A number in a row, an item or a cell moves by itself, as a price does, and so does a bare one. */
-const steady = (role: string, name: string): string => {
-  const words = letters(name)
-  const moves = /^(row|listitem|cell|gridcell)$/.test(role) || words === "" && !controls.has(role)
-  return moves ? words : name
-}
+/** What moves by itself, as a price does. A plain number isn't one, as it may tell a row from the next. */
+const amount = /\p{Sc}\s?\d[\d.,]*|\d[\d.,]*[.,]\d+|\d[\d.,]*(?=\s?[\p{Sc}%])/gu
+/** The amounts in a text, without regard to how a language writes them. */
+const amountsIn = (text: string): ReadonlyArray<number> =>
+  Array.map(
+    Array.fromIterable(String.matchAll(text, amount)),
+    ([found]) => globalThis.Number(String.replace(found, /\D/g, ""))
+  )
+const areNear = Array.makeEquivalence<number>((was, now) => Math.abs(was - now) <= Math.max(was, now) / 100)
 /** Whether one text is the other with something more at one place, but no number. */
 const isWithMore = (a: string, b: string): boolean => {
   const [less, more] = a.length < b.length ? [a, b] : [b, a]
@@ -39,18 +41,22 @@ const isWithMore = (a: string, b: string): boolean => {
   const between = String.slice(more, start, more.length - end.length)
   return less !== "" && String.endsWith(more, end) && !/\d/.test(between)
 }
-/** Whether a name is still the same. A row, a card or a link may show buttons of its own while the pointer is over it. */
-const isNamed = (role: string, was: string, now: string): boolean => {
-  const [before, after] = [steady(role, was), steady(role, now)]
-  return before === after || (!controls.has(role) || role === "link") && isWithMore(before, after)
+/** Whether a name still says the same, though a price in it moved. */
+const isNamed = (isOne: boolean) => (role: string, was: string, now: string): boolean => {
+  if (was === now) return true
+  if (controls.has(role) || !areNear(amountsIn(was), amountsIn(now))) return false
+  const [before, after] = [String.replace(was, amount, ""), String.replace(now, amount, "")]
+  // One and the same may show buttons of its own while the pointer is over it.
+  return before === after || isOne && /^(row|listitem|article)$/.test(role) && isWithMore(before, after)
 }
-const areAround = Array.makeEquivalence<string>((was, now) => isNamed(String.replace(was, / .*/s, ""), was, now))
+const partsOf = (within: string) => String.split(within, / in (?=[a-z]+(?: "| in |$))/)
 /** Whether a guard would judge both alike. */
-const areLike = Array.makeEquivalence<Element>((was, now) =>
-  was.role === now.role && was.leadsTo === now.leadsTo && was.isTicked === now.isTicked &&
-  isNamed(was.role, was.name, now.name) &&
-  areAround(String.split(was.within, " in "), String.split(now.within, " in "))
-)
+const areLike = Array.makeEquivalence<Element>((was, now) => {
+  const areNamed = isNamed(was.ref === now.ref)
+  const areAround = Array.makeEquivalence<string>((was, now) => areNamed(String.replace(was, / .*/s, ""), was, now))
+  return was.role === now.role && was.leadsTo === now.leadsTo && was.isTicked === now.isTicked &&
+    areNamed(was.role, was.name, now.name) && areAround(partsOf(was.within), partsOf(now.within))
+})
 /** An address without the place on the page, which changes as a page scrolls, unless that is a route of the page's own. */
 const pageOf = (url: string): string => String.replace(url, /#(?![/!]).*$/s, "")
 

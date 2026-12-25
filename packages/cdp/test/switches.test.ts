@@ -1,5 +1,5 @@
 /** Promise 5: what was switched on is switched off, once nobody needs it. */
-import { Cdp, Emulation, Fetch, Inspector, Network, Profiler, TestCdp } from "@effect-browser/cdp"
+import { Cdp, Emulation, Fetch, Inspector, Network, Profiler, TestCdp, Tracing } from "@effect-browser/cdp"
 import { assert, it } from "@effect/vitest"
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
@@ -62,10 +62,17 @@ it.effect("sizes grow to the largest", () =>
 it.effect("what begins with start ends with stop, and what has no end needs no scope", () =>
   Effect.gen(function*() {
     yield* Effect.scoped(Profiler.startPreciseCoverage())
+    // What these give at their end is lost if the program doesn't ask for it, but they do end.
+    yield* Effect.scoped(Profiler.start())
+    yield* Effect.scoped(Tracing.start())
     yield* Emulation.setTouchEmulationEnabled({ enabled: true })
     assert.deepStrictEqual(yield* lines, [
       "Profiler.startPreciseCoverage",
       "Profiler.stopPreciseCoverage",
+      "Profiler.start",
+      "Profiler.stop",
+      "Tracing.start",
+      "Tracing.end",
       "Emulation.setTouchEmulationEnabled"
     ])
   }).pipe(chrome))
@@ -76,7 +83,7 @@ it.effect("a session that is over is told nothing any more, and sessions don't s
       yield* part(Effect.provideService(Network.enable(), Cdp.Session, one)),
       yield* part(Effect.provideService(Network.enable(), Cdp.Session, two))
     ]
-    yield* TestCdp.emit(Inspector.targetCrashed, undefined, "on one")
+    yield* TestCdp.emit(Inspector.detached, { reason: "replaced_with_devtools" }, "on one")
     yield* heard
     yield* onOne.done
     yield* onTwo.done
@@ -87,3 +94,26 @@ it.effect("a session that is over is told nothing any more, and sessions don't s
       "Network.disable @ on two"
     ])
   }).pipe(Effect.scoped, chrome))
+it.effect("what is on in a tab that crashed is switched off, as Chrome keeps it on for when the tab is loaded again", () =>
+  Effect.gen(function*() {
+    const tab = yield* Cdp.attach("tab")
+    const network = yield* part(Effect.provideService(Network.enable(), Cdp.Session, tab))
+    yield* TestCdp.emit(Inspector.targetCrashed, undefined, "on tab")
+    yield* heard
+    yield* network.done
+    assert.strictEqual((yield* lines).at(-1), "Network.disable @ on tab")
+  }).pipe(Effect.scoped, chrome))
+it.effect("what Chrome refuses to switch on isn't asked for again with what others want", () =>
+  Effect.gen(function*() {
+    yield* Effect.flip(Fetch.enable({ patterns: [{ urlPattern: "bad" }] }))
+    yield* Fetch.enable({ patterns: [{ urlPattern: "*" }] })
+    assert.deepStrictEqual((yield* sent).at(-1), ["Fetch.enable", { patterns: [{ urlPattern: "*" }] }])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestCdp.layer([
+      TestCdp.reply(Fetch.enable, ({ patterns = [] }) =>
+        Array.some(patterns, ({ urlPattern }) => urlPattern === "bad")
+          ? Effect.fail(new Cdp.CommandRefused({ method: "", code: -32602, why: "Bad." }))
+          : Effect.void)
+    ]))
+  ))

@@ -37,11 +37,26 @@ const empty: Node = {
   children: []
 }
 
+/** Something that showed after the reading of a page that has this number, and was gone by a later one. */
+export interface Glimpse<out N = Node, out R = Ref> {
+  readonly came: number
+  /** What it was in, the innermost first. */
+  readonly within: ReadonlyArray<R>
+  readonly node: N
+}
+/** The number of the reading that gave an outline, and its glimpses. They are no part of what the page shows. */
+const readings = /*#__PURE__*/ new WeakMap<
+  Outline,
+  { readonly reading: number; readonly glimpses: ReadonlyArray<Glimpse> }
+>()
+/** What showed on a page between two readings, and is in neither. */
+export const glimpsed = (before: Outline, after: Outline): ReadonlyArray<Glimpse> => {
+  const from = readings.get(before)?.reading ?? Infinity
+  return Array.filter(readings.get(after)?.glimpses ?? [], ({ came }) => came >= from)
+}
+
 /** Adds what only the whole tree tells: every element's role and accessible name. */
-export const make = (
-  { root, title, url }: { readonly url: string; readonly title: string; readonly root: Mirrored | undefined }
-): Outline => {
-  if (root === undefined) return { url, title, root: empty }
+const named = (root: Mirrored): Node => {
   const known = new Map(Array.map(HtmlLocator.accessibleElements(root), (element) => [element.node, element]))
   const build = (node: Mirrored): Node => {
     const { name = "", role = "" } = known.get(node) ?? {}
@@ -53,7 +68,23 @@ export const make = (
       children: Array.map(node.children, (child) => child.tag === undefined ? child : build(child))
     }
   }
-  return { url, title, root: build(root) }
+  return build(root)
+}
+export const make = ({ glimpses = [], reading = 0, root, title, url }: {
+  readonly url: string
+  readonly title: string
+  readonly root: Mirrored | undefined
+  readonly reading?: number
+  readonly glimpses?: ReadonlyArray<Glimpse<Mirrored, string>>
+}): Outline => {
+  const outline = { url, title, root: root === undefined ? empty : named(root) }
+  const brief = Array.map(glimpses, ({ came, node, within }) => ({
+    came,
+    within: Array.map(within, (ref) => refOf(ref)),
+    node: named(node)
+  }))
+  readings.set(outline, { reading, glimpses: brief })
+  return outline
 }
 
 const isShare = Number.between({ minimum: 0, maximum: 1 })
@@ -106,10 +137,7 @@ const surroundings = new Set([
 ])
 /** Where a press on an element leads, or on the link or button that it is in. */
 const leadsTo = (path: Path): string | undefined =>
-  Array.findFirst(path, ({ props, tag }) => props.leadsTo !== undefined || /^(button|input|select)$/.test(tag)).pipe(
-    Option.map(({ props }) => props.leadsTo),
-    Option.getOrUndefined
-  )
+  Option.getOrUndefined(Array.findFirst(path, ({ props }) => Option.fromUndefinedOr(props.leadsTo)))
 
 /** What else is to be said of an element: another name or ref, the point where it is meant, or that Enter is pressed in it. */
 interface Naming {

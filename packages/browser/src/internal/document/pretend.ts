@@ -3,82 +3,116 @@
  * source, so it uses nothing from outside itself.
  */
 import type { World } from "./documentTypes.ts"
+import type { facts, Sending } from "./facts.ts"
+import type { keyboard, KeyEvent } from "./keyboard.ts"
+import type { parts } from "./parts.ts"
 
-/** Where the last input leads. */
-export interface Lead {
-  readonly url: string
-  readonly opensTab: boolean
-}
+/** Where the last input leads, with what a form posts there, or what Chrome would do with it and a test's browser can't. */
+export type Lead =
+  | { readonly url: string; readonly opensTab: boolean; readonly body?: string }
+  | { readonly cannot: string }
 export interface Pretend {
   readonly click: (ref: string, button: string, count: number) => void
   readonly hover: (ref: string) => void
   readonly drag: (from: string, to: string) => void
   readonly fill: (ref: string, text: string) => void
+  /** Writes a text into the field that has the cursor. */
   readonly type: (text: string) => void
-  readonly press: (key: string, isPlain: boolean) => void
+  readonly key: (event: KeyEvent) => void
   /** Where the last input leads, asked once. */
   readonly lead: () => Lead | undefined
 }
 
-export const pretend = (name: string, script: string): void => {
-  const { element }: World = Reflect.get(globalThis, script)
+export const pretend = (
+  name: string,
+  script: string,
+  makeParts: typeof parts,
+  makeFacts: typeof facts,
+  makeKeyboard: typeof keyboard
+): void => {
+  const world: World = Reflect.get(globalThis, script)
+  const { element } = world
+  const own = makeParts()
+  const { is, isInput } = own
+  const known = makeFacts(own)
+  const { addressFor, isOn, isSender, propsOf, told } = known
   let lead: Lead | undefined
-  const go = (url: string, target: string) => {
-    lead = { url, opensTab: target === "_blank" }
+  const cannot = (what: string) => {
+    lead = { cannot: what }
   }
+  const go = (url: string, target: string, body?: string) => {
+    lead = { url, opensTab: !/^(_self|_top|_parent)?$/i.test(target), ...(body !== undefined && { body }) }
+  }
+  const fire = (e: Element | undefined, type: string) => {
+    e?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
+  }
+  const { fill, key, point, type } = makeKeyboard(own, known, world, { cannot, fire })
+
   const box = { x: 0, y: 0, width: 1, height: 1, top: 0, left: 0, right: 1, bottom: 1, toJSON: () => "" }
   Element.prototype.getBoundingClientRect = () => box
   Object.defineProperty(HTMLElement.prototype, "isContentEditable", {
     get(this: HTMLElement) {
-      return this.closest("[contenteditable]") !== null
+      const nearest = this.closest("[contenteditable]")
+      return nearest !== null && nearest.getAttribute("contenteditable") !== "false"
     }
   })
 
-  const isForm = (target: EventTarget | null): target is HTMLFormElement =>
-    target !== null && "localName" in target && target.localName === "form"
-  const isElement = (target: EventTarget | null): target is HTMLElement => target !== null && "closest" in target
-  const isField = (e: Element): e is HTMLInputElement => "value" in e
+  /** What a form sends, in order: what its fields hold, but for those that are off or have no name, and the button's own. */
+  const sentBy = ({ by, form }: Sending): Array<[string, string]> => {
+    const all = [...document.querySelectorAll("button, input, select, textarea")]
+    return all.flatMap((e): Array<[string, string]> => {
+      if (!is(e, "button", "input", "select", "textarea") || e.form !== form || !isOn(e)) return []
+      const isButton = is(e, "button") || isInput(e, /^(button|submit|reset|image)$/)
+      const isOut = isButton ? e !== by : isInput(e, /^(checkbox|radio)$/) && !e.checked
+      if (isOut || e.closest("datalist")) return []
+      const name = e.getAttribute("name") ?? ""
+      // A picture sends where on it the press was.
+      if (isInput(e, /^image$/)) return ["x", "y"].map((side) => [name === "" ? side : `${name}.${side}`, "0"])
+      if (name === "") return []
+      const chosen: ReadonlyArray<Element & { readonly value: string }> = is(e, "select") ? [...e.selectedOptions] : [e]
+      const values = chosen.filter((option) => !option.closest("option[disabled], optgroup[disabled]"))
+      return values.map(({ value }) => [name, value.replace(/\r\n?|\n/g, "\r\n")])
+    })
+  }
+  const send = (sending: Sending) => {
+    const { by, form } = sending
+    const to = addressFor(sending)
+    if (to === undefined) return form.closest("dialog")?.close(by?.getAttribute("value") ?? undefined)
+    const sent = String(new URLSearchParams(sentBy(sending)))
+    const target = told(sending, "target")
+    const kind = told(sending, "enctype")
+    if (!/^post$/i.test(told(sending, "method"))) {
+      const [, base = "", fragment = ""] = /^([^?#]*)[^#]*(.*)$/s.exec(to) ?? []
+      go(`${base}?${sent}${fragment}`, target)
+    } else if (/^(multipart\/form-data|text\/plain)$/i.test(kind)) cannot(`send a form as ${kind}`)
+    else go(to, target, sent)
+  }
   addEventListener("click", (event) => {
-    const link = isElement(event.target) ? event.target.closest<HTMLAnchorElement>("a[href]") : null
-    if (event.defaultPrevented || !link) return
-    event.preventDefault()
-    go(link.href, link.target)
+    const e = event.target
+    if (event.defaultPrevented || !(e instanceof Element)) return
+    const link = e.closest("a[href], area[href]")
+    if (is(link, "a", "area")) {
+      event.preventDefault()
+      const { leadsTo = "" } = propsOf(link)
+      // A page's own scripts don't run here.
+      if (!/^javascript:/i.test(leadsTo)) go(leadsTo, link.getAttribute("target") ?? "")
+    } else if (isInput(e, /^image$/)) e.form?.requestSubmit(e)
   })
   addEventListener("submit", (event) => {
-    const form = event.target
-    if (event.defaultPrevented || !isForm(form)) return
+    const { target } = event
+    const submitter = "submitter" in event && event.submitter instanceof HTMLElement ? event.submitter : undefined
+    if (event.defaultPrevented || !(target instanceof HTMLFormElement)) return
     event.preventDefault()
-    const url = new URL(form.getAttribute("action") ?? "", location.href)
-    if (form.method !== "post") {
-      const fields = [...new FormData(form)].map((
-        [key, value]
-      ) => [key, typeof value === "string" ? value : value.name])
-      url.search = String(new URLSearchParams(fields))
-    }
-    go(url.href, form.target)
+    send({ form: target, ...(submitter && isSender(submitter) && { by: submitter }) })
   })
 
-  const fire = (e: Element | undefined, type: string) =>
-    e?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
-  const enter = (e: Element, text: string) => {
-    if (isElement(e)) e.focus()
-    if (isField(e)) e.value = text
-    else e.textContent = text
-    fire(e, "input")
-    fire(e, "change")
-  }
-  const type = (text: string) => {
-    const e = document.activeElement
-    if (e && e !== document.body) enter(e, `${isField(e) ? e.value : e.textContent}${text}`)
-  }
-  const own: Pretend = {
-    type,
+  const made: Pretend = {
     click: (ref, button, count) => {
       const e = element(ref)
-      if (!e || !isElement(e)) return
-      e.focus()
+      if (!e) return
+      point(e, count)
       for (let i = 0; i < count; i++) {
-        if (button === "left") e.click()
+        if (button === "left") fire(e, "click")
         else fire(e, button === "right" ? "contextmenu" : "auxclick")
       }
       if (count === 2) fire(e, "dblclick")
@@ -92,20 +126,15 @@ export const pretend = (name: string, script: string): void => {
     },
     fill: (ref, text) => {
       const e = element(ref)
-      if (e) enter(e, text)
+      if (e) fill(e, text)
     },
-    press: (key, isPlain) => {
-      const e = document.activeElement
-      if (!e?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))) return
-      if (key === "Enter" && isField(e) && e.localName === "input") e.form?.requestSubmit()
-      else if (/^(Enter|Space)$/.test(key) && /^(a|button|input)$/.test(e.localName) && isElement(e)) e.click()
-      else if (isPlain && key.length === 1) type(key)
-    },
+    type,
+    key,
     lead: () => {
       const last = lead
       lead = undefined
       return last
     }
   }
-  Reflect.set(globalThis, name, own)
+  Reflect.set(globalThis, name, made)
 }

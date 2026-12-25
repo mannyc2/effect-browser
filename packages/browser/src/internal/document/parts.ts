@@ -23,6 +23,9 @@ export const parts = () => {
   const isRoot = (node: Node): node is Document | ShadowRoot => "activeElement" in node
   const isEditable = (node: Node | null): boolean =>
     node !== null && "isContentEditable" in node && node.isContentEditable === true
+  const canFill = (e: Element): boolean =>
+    isEditable(e) || is(e, "textarea") ||
+    is(e, "input") && !isInput(e, /^(checkbox|radio|file|button|submit|reset|image|hidden)$/)
   const parentOf = (node: Node): Node | null =>
     (isElement(node) ? node.assignedSlot : null) ?? node.parentNode ??
       (isRoot(node) && "host" in node ? node.host : null)
@@ -31,6 +34,20 @@ export const parts = () => {
     return false
   }
   const textIn = (e: Element): string => "innerText" in e && typeof e.innerText === "string" ? e.innerText : ""
+
+  /** What a field has in common with one that a page puts in its place. An id is often a new one then. */
+  const knownBy = (e: Element): string => {
+    const labels = is(e, "input", "textarea") ? [...e.labels ?? []].map(({ textContent }) => textContent) : []
+    const names = ["type", "name", "placeholder", "aria-label"].map((name) => e.getAttribute(name))
+    return [e.localName, ...names, ...labels].join("\n")
+  }
+  /** Whether there are fields known by the same words in a tree, and if so, whether one of them holds anything. */
+  const fieldsLike = (known: string, root: Document | ShadowRoot): "none" | "empty" | "filled" => {
+    const all = [...root.querySelectorAll("input, textarea, [contenteditable]")]
+    const alike = all.filter((e) => canFill(e) && knownBy(e) === known)
+    if (alike.length === 0) return "none"
+    return alike.some((e) => (is(e, "input", "textarea") ? e.value : textIn(e).trim()) !== "") ? "filled" : "empty"
+  }
 
   const styleOf = (e: Element, part?: string) => (e.ownerDocument.defaultView ?? window).getComputedStyle(e, part)
   /** Of a control drawn by its label, such as a hidden checkbox, the label. */
@@ -61,12 +78,11 @@ export const parts = () => {
 
   const secrets = new WeakSet<Element>()
   const forSecrets = /(^|\s)(current-password|new-password|one-time-code|cc-(number|csc|exp(-month|-year)?))(\s|$)/i
+  /** Whether a style shows dots for its text. */
+  const isDotted = (e: Element) => !/^(none)?$/.test(styleOf(e).getPropertyValue("-webkit-text-security"))
   /** Whether it is a field for a password, a card or a code. Once it is it stays one, though a page may show what it holds. */
   const isSecret = (e: Element): boolean => {
-    const dots = styleOf(e).getPropertyValue("-webkit-text-security")
-    if (
-      isInput(e, /^password$/) || forSecrets.test(e.getAttribute("autocomplete") ?? "") || !/^(none)?$/.test(dots)
-    ) secrets.add(e)
+    if (isInput(e, /^password$/) || forSecrets.test(e.getAttribute("autocomplete") ?? "") || isDotted(e)) secrets.add(e)
     return secrets.has(e)
   }
 
@@ -78,9 +94,12 @@ export const parts = () => {
     isText,
     isRoot,
     isEditable,
+    canFill,
     parentOf,
     holds,
     textIn,
+    knownBy,
+    fieldsLike,
     styleOf,
     drawnBy,
     boxOf,
@@ -91,6 +110,7 @@ export const parts = () => {
       const [dx, dy, by] = inner?.documentElement ? offset(inner.documentElement) : [0, 0, 1]
       return [inner, (x - dx) / by, (y - dy) / by]
     },
+    isDotted,
     isSecret,
     /** The fields that held a secret once. */
     secrets,

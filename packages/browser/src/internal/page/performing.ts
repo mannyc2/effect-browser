@@ -1,7 +1,6 @@
 /** Does acts one at a time, each inside the guards around it, and tells what became of it. */
 import * as Array from "effect/Array"
-import * as Clock from "effect/Clock"
-import * as DateTime from "effect/DateTime"
+import type * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Predicate from "effect/Predicate"
@@ -21,7 +20,8 @@ import { inWords, isPoint } from "./find.ts"
 import * as Keys from "./keys.ts"
 import type { Element, Point } from "./outlineTypes.ts"
 import { type Id, PageEvent, type Tab } from "./pageTypes.ts"
-import { Held, Hooks, type Turns } from "./turns.ts"
+import * as Time from "./time.ts"
+import { type Doing as Alone, Held, Hooks, type Turns } from "./turns.ts"
 
 /** Tells an event of a page, on the page's clock. */
 export type Tell = (
@@ -41,6 +41,8 @@ export interface Doing {
   /** Waits until the tab can be acted on. */
   readonly ready: Effect.Effect<void>
   readonly url: Effect.Effect<string, Reason>
+  /** The same for an act that goes elsewhere, which a page that hangs must not keep from being done. */
+  readonly urlToLeave: Effect.Effect<string, Reason>
   /** The one element that is meant, once it is there, or the one that has the cursor, where Enter may be pressed. */
   readonly aim: (target: Target | "cursor" | "enter") => Effect.Effect<Element, Reason>
   /** Does an act. `reached` runs right before the page can first notice it, and fails if it mustn't be done any more. */
@@ -83,18 +85,21 @@ const tried = (request: Request): string => {
 }
 
 /** What a tab's `perform` does, in this kind of browser. */
-export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doing): Tab["perform"] => {
+export const make = ({ aim, carryOut, did, page, ready, tell, turns, url, urlToLeave }: Doing): Tab["perform"] => {
   /** The page it is done to, and the keys that are held there. */
-  const place = Effect.zipWith(url, Held, (url, held) => ({
-    url,
-    ...(Array.isReadonlyArrayNonEmpty(held) && { holding: held })
-  }))
+  const placeAt = (url: Doing["url"]) =>
+    Effect.zipWith(url, Held, (url, held) => ({
+      url,
+      ...(Array.isReadonlyArrayNonEmpty(held) && { holding: held })
+    }))
+  const place = placeAt(url)
+  const placeToLeave = placeAt(urlToLeave)
   /** Finds what an act is for, and gives the act on the page that has it. */
   const plan = (request: Request) =>
     Match.valueTags(request, {
-      Goto: ({ to }) => Effect.map(place, (place) => Act.cases.Goto.make({ ...place, to })),
-      Back: () => Effect.map(place, (place) => Act.cases.Back.make(place)),
-      Reload: () => Effect.map(place, (place) => Act.cases.Reload.make(place)),
+      Goto: ({ to }) => Effect.map(placeToLeave, (place) => Act.cases.Goto.make({ ...place, to })),
+      Back: () => Effect.map(placeToLeave, (place) => Act.cases.Back.make(place)),
+      Reload: () => Effect.map(placeToLeave, (place) => Act.cases.Reload.make(place)),
       Click: ({ button, count, on }) =>
         Effect.zipWith(aim(on), place, (element, place) => Act.cases.Click.make({ ...place, element, button, count })),
       Hover: ({ on }) =>
@@ -128,14 +133,14 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
           Act.cases.Select.make({ ...place, element, options }))
     })
 
-  const whole = Effect.fnUntraced(function*(request: Request) {
-    yield* ready
-    const startedAt = yield* DateTime.now
-    const act = yield* plan(request).pipe(
+  /** One try, on what was found before, if anything. What is no longer as the guards judged it is another act. */
+  const attempt = Effect.fnUntraced(function*(request: Request, alone: Alone, found?: Act) {
+    const act = yield* plan(found === undefined ? request : pinned(request, found)).pipe(
       Effect.mapError(couldnt(tried(request)))
     )
     let reachedPage = false
-    const reached = Effect.map(Clock.currentTimeMillis, (at) => {
+    let another: Act | undefined
+    const reached = Effect.map(Time.millis, (at) => {
       reachedPage = true
       did({ act, at })
     })
@@ -146,7 +151,10 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
         Effect.catchTag("NotFound", ({ target }) => new NotUsable({ target, because: "moving" })),
         Effect.filterOrFail(
           (now) => isSame(act, now),
-          (now) => new NotUsable({ target: placeOf(act), because: "changed", by: placeOf(now) })
+          (now) => {
+            another = now
+            return new NotUsable({ target: placeOf(act), because: "changed", by: placeOf(now) })
+          }
         )
       )
     const once = (now: Act) => carryOut(now, pointsOf(request), Effect.andThen(isStillSo(now), reached))
@@ -157,6 +165,7 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
       )
       yield* once(act).pipe(Effect.catchIf(isMoving, () => again))
     }).pipe(
+      alone,
       Effect.mapError((reason) => {
         if (isMiss(act, reason)) reachedPage = false
         return new PageError({ tried: format(act), reason, reachedPage })
@@ -170,9 +179,18 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
     const result = yield* Effect.result(guarded)
     // What shows from now on is this act's doing too.
     if (reachedPage) yield* reached
+    return { act, reachedPage, result, another: reachedPage || Result.isSuccess(result) ? undefined : another }
+  })
+  const whole = Effect.fnUntraced(function*(request: Request, alone: Alone) {
+    yield* ready
+    const startedAt = yield* Time.now
+    const first = yield* attempt(request, alone)
+    const { act, reachedPage, result } = first.another === undefined
+      ? first
+      : yield* attempt(request, alone, first.another)
     const failure = Result.isFailure(result) ? { error: result.failure.message } : {}
     yield* tell((on) => PageEvent.cases.Acted.make({ ...on, act, startedAt, reachedPage, ...failure }))
     return yield* Effect.fromResult(result)
   })
-  return (request) => turns.act(whole(request))
+  return (request) => turns.act((alone) => whole(request, alone))
 }

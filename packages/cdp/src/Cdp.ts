@@ -12,6 +12,7 @@ import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Base64 from "effect/encoding/Base64"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FiberSet from "effect/FiberSet"
 import { cast, constVoid } from "effect/Function"
@@ -25,24 +26,24 @@ import * as Record from "effect/Record"
 import * as Redacted from "effect/Redacted"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
-import * as String from "effect/String"
 import * as IO from "./domains/IO.ts"
 import * as Target from "./domains/Target.ts"
-import { webSocketAt } from "./internal/address.ts"
+import { parsed, unreached, webSocketAt } from "./internal/address.ts"
 import { connect } from "./internal/connection.ts"
 import { type Event, keptOn, type Question } from "./internal/definitions.ts"
-import { type Failure, innermost, lost, SessionEnded } from "./internal/failures.ts"
+import { type Failure, lost, SessionEnded } from "./internal/failures.ts"
 import { socketPipe } from "./internal/pipe.ts"
 import { newTarget } from "./internal/questions.ts"
 import { type Asked, type Follower, type Holder, IsTold, Session, type SessionService } from "./internal/session.ts"
 import { trusted } from "./internal/trusted.ts"
 
-export { type Command, command, type Event, event, keptOn, type Question, question } from "./internal/definitions.ts"
+export { type Command, command, type Event, event, keptOn, type Question } from "./internal/definitions.ts"
 export { CommandRefused, type Failure, SessionEnded } from "./internal/failures.ts"
-export { Session } from "./internal/session.ts"
+export { socketPipe } from "./internal/pipe.ts"
+export { Session, type SessionService } from "./internal/session.ts"
 
 /** Speaks to Chrome over the `Socket` at hand, whatever that is. The session is the one at the socket's other end. */
 export const layer: Layer.Layer<Session, SessionEnded, Socket.Socket> = /*#__PURE__*/ Layer.fresh(
@@ -63,20 +64,22 @@ export const layerWebSocket = (
   options?: { readonly headers?: Headers }
 ): Layer.Layer<Session, SessionEnded, Socket.WebSocketConstructor> => {
   const headers = options?.headers && Record.map(options.headers, plain)
-  const connecting = Layer.provide(layer, Socket.layerWebSocket(plain(url), { headers }))
-  if (!Redacted.isRedacted(url)) return connecting
-  // A platform's error may have the address in it.
-  return Layer.catchTag(
-    connecting,
-    "SessionEnded",
-    ({ cause }) =>
-      Layer.effect(Session, Effect.fail(lost(String.replaceAll(innermost(cause), plain(url), "<redacted>"))))
+  return Layer.unwrap(
+    Effect.map(
+      parsed(plain(url), "ws"),
+      (at) =>
+        Layer.provide(layer, Socket.layerWebSocket(plain(url), { headers })).pipe(
+          // A platform may also throw where it doesn't like an address.
+          Layer.catchCause((cause) => Layer.effect(Session, Effect.fail(unreached(at)(Cause.squash(cause)))))
+        )
+    )
   )
 }
 
 /**
  * Speaks to what listens at an HTTP address, such as `http://localhost:9222`: a Chrome that was started with
- * `--remote-debugging-port=9222`, or a Node program with `--inspect`, at `http://localhost:9229`.
+ * `--remote-debugging-port=9222`, or a Node program with `--inspect`, at `http://localhost:9229`. A hosted browser's may have
+ * a path, a key as in `?token=…`, or a user and a password.
  */
 export const layerHttp = (
   address: Address,
@@ -84,8 +87,8 @@ export const layerHttp = (
 ): Layer.Layer<Session, SessionEnded, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
   Layer.unwrap(
     Effect.map(
-      Effect.mapError(webSocketAt(plain(address), Record.map(options?.headers ?? {}, plain)), lost),
-      (url) => layerWebSocket(url, options)
+      webSocketAt(plain(address), Record.map(options?.headers ?? {}, plain)),
+      ({ headers, url }) => layerWebSocket(url, Record.isEmptyRecord(headers) ? {} : { headers })
     )
   )
 
@@ -96,7 +99,10 @@ export const layerHttp = (
 export const layerPipe = (
   command: ChildProcess.StandardCommand
 ): Layer.Layer<Session, SessionEnded, ChildProcessSpawner.ChildProcessSpawner> =>
-  Layer.provide(layer, Layer.effect(Socket.Socket, Effect.mapError(socketPipe(command), lost)))
+  Layer.provide(
+    layer,
+    Layer.effect(Socket.Socket, socketPipe(command).pipe(Effect.map(({ socket }) => socket), Effect.mapError(lost)))
+  )
 
 /** Fails once the session is over, with why. It never succeeds. */
 export const ended: Effect.Effect<never, SessionEnded, Session> = /*#__PURE__*/ Effect.flatMap(
@@ -105,9 +111,11 @@ export const ended: Effect.Effect<never, SessionEnded, Session> = /*#__PURE__*/ 
 )
 
 /**
- * Sends commands without waiting for them, in the order they are written. For what a finalizer has to say: Chrome may take its
- * time to answer, or not answer at all while a page is on its way. A session of `onTarget` or `attach` that is done with goes
- * once Chrome has answered them. What goes wrong is logged.
+ * Sends a command without waiting for it. For what a finalizer has to say: Chrome may take its time to answer, or not answer at
+ * all while a page is on its way. A session that is done with goes once Chrome has answered. What goes wrong is logged.
+ *
+ * Of an effect with several commands, each still waits for the one before, and the end of the connection cuts it short. So tell
+ * each by itself where nothing may be left out.
  */
 export const tell = <A, E, R>(commands: Effect.Effect<A, E, R>): Effect.Effect<void, never, R | Session> =>
   Effect.flatMap(
@@ -176,7 +184,7 @@ export const listen = <A, Handled extends Any>(
 ): Effect.Effect<void, never, Effect.Services<Handled> | Session | Scope.Scope> =>
   Effect.flatMap(
     running<Effect.Services<Handled>>(),
-    ({ run }) => follow<A>(event, { tell: (params) => run(whole(handler(params))), end: constVoid })
+    ({ run }) => follow<A>(event, { tell: (params) => run(calling(handler, params)), end: constVoid })
   )
 
 /** Begins effects from a plain function, at once and each in a fiber and a scope of its own, until the scope closes. */
@@ -234,11 +242,14 @@ export const answer = <Method extends string, A, Handled extends Any>(
   question: Question<Method, A>,
   handler: (params: A) => Handled
 ): Effect.Effect<void, never, Effect.Services<Handled> | Session | Scope.Scope> =>
-  each(question.method, ({ params }) => whole(handler(trusted<A>(params))))
+  each(question.method, ({ params }) => calling(handler, trusted<A>(params)))
 
 /** Any effect, named as a whole, so that the branches of a handler may need and fail with different things. */
 type Any = Effect.Effect<unknown, unknown, unknown>
 const whole: <E extends Any>(effect: E) => Effect.Effect<unknown, unknown, Effect.Services<E>> = cast
+/** Calls a handler inside of its effect, so that what it throws is a failure of that and of nobody else. */
+const calling = <A, Handled extends Any>(handler: (params: A) => Handled, params: A) =>
+  Effect.suspend(() => whole(handler(params)))
 
 /** Runs the handler in the moment that Chrome's question is read, so what it subscribes to first misses nothing after that. */
 const each = Effect.fnUntraced(function*<R>(
@@ -284,7 +295,7 @@ export const forEachTarget = <Setup extends Any>(
 ): Effect.Effect<void, Failure, Effect.Services<Setup> | Session | Scope.Scope> => {
   const { types } = options ?? {}
   return below({
-    setup: (target) => types?.includes(target.type) === false ? Effect.void : whole(setup(target)),
+    setup: (target) => types?.includes(target.type) === false ? Effect.void : calling(setup, target),
     // The browser's session tells of every tab, so there is none below another.
     isDeep: types === undefined || Array.some(types, (type) => type !== "page")
   }, {})
@@ -297,6 +308,10 @@ const below = <R>(
   which: { readonly filter?: Protocol.Target.TargetFilter }
 ): Effect.Effect<void, Failure, R | Session | Scope.Scope> =>
   Effect.gen(function*() {
+    const { decided, tell, told } = yield* Session
+    const attaching = yield* Scope.make()
+    // This goes last, as Chrome ends the sessions with it, and forgets what was told on them and isn't done yet.
+    yield* Effect.addFinalizer(() => tell(Effect.andThen(told, Scope.close(attaching, Exit.void))))
     /** What has to be done for the targets that are there already. */
     let first: Array<Effect.Effect<unknown>> | undefined = []
     yield* each(newTarget.method, (asked, letGo) => {
@@ -325,8 +340,11 @@ const below = <R>(
         }).pipe(Effect.provideService(Session, session))
       })
     })
-    yield* autoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true, ...which })
-    // By now Chrome has told of those.
+    yield* autoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true, ...which }).pipe(
+      Scope.provide(attaching)
+    )
+    // By now Chrome has told of those. One that an `attach` has asked for too is told of only once that has its answer.
+    yield* decided
     const there = first
     first = undefined
     yield* Effect.all(there, { concurrency: 1, discard: true })
@@ -363,9 +381,15 @@ export const layerTab: Layer.Layer<Session, Failure, Session> = /*#__PURE__*/ La
   /*#__PURE__*/ Layer.effect(
     Session,
     /*#__PURE__*/ Effect.acquireRelease(
-      /*#__PURE__*/ Target.createTarget({ url: "about:blank" }),
-      ({ targetId }) => tell(Target.closeTarget({ targetId }))
-    ).pipe(/*#__PURE__*/ Effect.flatMap(({ targetId }) => attach(targetId)))
+      // Whoever waits can give up, however long Chrome takes. The tab that comes after that is closed.
+      /*#__PURE__*/ Effect.forkDetach(/*#__PURE__*/ Target.createTarget({ url: "about:blank" }), {
+        startImmediately: true
+      }),
+      (opening) => tell(Effect.flatMap(Fiber.join(opening), ({ targetId }) => Target.closeTarget({ targetId })))
+    ).pipe(
+      /*#__PURE__*/ Effect.flatMap(Fiber.join),
+      /*#__PURE__*/ Effect.flatMap(({ targetId }) => attach(targetId))
+    )
   )
 )
 

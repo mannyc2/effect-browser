@@ -3,20 +3,22 @@ import * as Cdp from "@effect-browser/cdp/Cdp"
 import * as Emulation from "@effect-browser/cdp/Emulation"
 import * as Targets from "@effect-browser/cdp/Target"
 import type { Protocol } from "devtools-protocol"
-import * as DateTime from "effect/DateTime"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as PubSub from "effect/PubSub"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import type * as Take from "effect/Take"
 import { Patience } from "../../Page.ts"
-import type { Reason } from "../../PageError.ts"
+import { NotUsable, type Reason } from "../../PageError.ts"
 import type { Target } from "../page/actTypes.ts"
 import * as Changes from "../page/changes.ts"
 import { couldnt } from "../page/couldnt.ts"
-import { isLocator, isPoint, one } from "../page/find.ts"
+import { inWords, isLocator, isPoint, one } from "../page/find.ts"
 import { type Dialog, type Events as Told, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import * as Performing from "../page/performing.ts"
+import * as Time from "../page/time.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
 import type { Gate } from "../page/turns.ts"
@@ -40,6 +42,8 @@ export interface Open {
   /** What sets the tab up has done so. */
   readonly start: Effect.Effect<void>
   readonly tell: Performing.Tell
+  /** Nothing more is told of the tab. */
+  readonly end: Effect.Effect<unknown>
 }
 
 /** On the session of the tab. */
@@ -48,15 +52,16 @@ export const make: (
 ) => Effect.Effect<Open, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
   function*({ answer, browser, gate, info, last }) {
     const session = yield* here
+    const gone = Effect.flip(session.ended)
     const { openerId, targetId } = info
     const id = Id.make(targetId)
-    const events = yield* PubSub.unbounded<PageEvent>()
+    const events = yield* PubSub.unbounded<Take.Take<PageEvent>>()
     const tell: Performing.Tell = (event) =>
-      Effect.flatMap(DateTime.now, (at) => PubSub.publish(events, event({ at, page: id })))
-    yield* Events.follow(targetId, tell, answer)
+      Effect.flatMap(Time.now, (at) => PubSub.publish(events, [event({ at, page: id })]))
+    yield* Events.follow(targetId, tell, (dialog) => document.asking(answer(dialog)))
     // A tab that another one covers draws nothing and hardly takes input, unless it seems to be in front.
     yield* Cdp.tell(Emulation.setFocusEmulationEnabled({ enabled: true }))
-    const document = yield* Document.follow(targetId, last)
+    const document = yield* Document.follow(targetId, info.url, last)
     const { addInitScript, running, send, start } = yield* Waiting.make(targetId)
     const pictures = yield* Pictures.make(document, running)
     const turns = gate.page()
@@ -70,6 +75,7 @@ export const make: (
       }
       if (isPoint(target)) {
         const ref = yield* document.at(target)
+        if (ref === undefined) return yield* new NotUsable({ target: inWords(target), because: "hidden" })
         return Tree.meant(yield* document.read, ref, { point: target })
       }
       // An element has to be there now. Only a locator can wait for one that is still to come.
@@ -92,6 +98,7 @@ export const make: (
         page: () => page,
         ready: running,
         url: Effect.map(document.run("location.href"), trusted<string>),
+        urlToLeave: document.address,
         carryOut: Input.make(session, document, tell, () => page),
         did: (done) => {
           lastAct = done
@@ -106,11 +113,13 @@ export const make: (
       screenshot: (part, scale) => Effect.mapError(pictures.screenshot(part, scale), couldnt("take a screenshot")),
       screencast: Stream.mapError(pictures.screencast, couldnt("follow the picture")),
       changes: Stream.mapError(Changes.follow(document.seen, () => lastAct), couldnt("follow the changes")),
-      events: Stream.fromPubSub(events),
+      events: Stream.fromPubSubTake(events),
       // One that is closed while it waits would leave its opener waiting for ever.
       close: running.pipe(
         Effect.andThen(browser.send(Targets.closeTarget({ targetId }))),
-        Effect.andThen(Effect.flip(session.ended)),
+        // Chrome knows of no such tab where it is closed already.
+        Effect.catchTag("CommandFailed", (refused) => Effect.raceFirst(gone, Effect.fail(refused))),
+        Effect.andThen(gone),
         Effect.mapError(couldnt("close the tab")),
         Effect.asVoid
       ),
@@ -119,6 +128,6 @@ export const make: (
       on: <K extends keyof Told>(event: K) =>
         Stream.mapError(session.on(Cdp.event<K, Told[K][0]>(event)), couldnt(`follow ${event}`))
     }
-    return { page, start, tell }
+    return { page, start, tell, end: PubSub.end(events, Exit.void) }
   }
 )

@@ -100,3 +100,27 @@ it.effect("what comes in parts while a command runs ends with the command", () =
     const refused = Cdp.during(HeapProfiler.addHeapSnapshotChunk, Runtime.evaluate({ expression: "" }))
     assert.strictEqual((yield* Effect.flip(Stream.runDrain(refused)))._tag, "CommandRefused")
   }).pipe(Effect.provide(TestCdp.layer([parts]))))
+it.effect("a handler that throws harms nobody else", () =>
+  Effect.gen(function*() {
+    const seen: Array<number> = []
+    yield* Cdp.listen(Page.loadEventFired, ({ timestamp }) => {
+      if (timestamp === 1) Option.getOrThrow(Option.none())
+      return Effect.sync(() => seen.push(timestamp))
+    })
+    yield* Page.navigate({ url: "3" })
+    assert.deepStrictEqual(seen, [2, 3])
+  }).pipe(Effect.scoped, chrome))
+it.effect("whoever asks for an event while it is told hears the next one", () =>
+  Effect.gen(function*() {
+    const seen: Array<number> = []
+    const scope = yield* Effect.scope
+    yield* Cdp.listen(Page.loadEventFired, () =>
+      Cdp.listen(Page.loadEventFired, ({ timestamp }) =>
+        Effect.sync(() => seen.push(timestamp))).pipe(
+          Effect.provideService(Scope.Scope, scope)
+        ))
+    yield* Page.navigate({ url: "1" })
+    assert.deepStrictEqual(seen, [])
+    yield* Page.navigate({ url: "1" })
+    assert.deepStrictEqual(seen, [1])
+  }).pipe(Effect.scoped, chrome))

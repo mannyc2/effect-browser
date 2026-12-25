@@ -4,7 +4,9 @@ import * as Browser from "effect-browser/Browser"
 import * as Locator from "effect-browser/Locator"
 import * as Page from "effect-browser/Page"
 import * as TestBrowser from "effect-browser/TestBrowser"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import * as HttpRouter from "effect/http/HttpRouter"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Ref from "effect/Ref"
@@ -63,6 +65,26 @@ describe("onRequest", () => {
         String.endsWith(url, "x") ? Effect.succeed(html("Inner")) : Browser.pass
       const seen = yield* titles.pipe(Browser.onRequest("*", inner), Browser.onRequest("*", html("Outer")))
       assert.deepStrictEqual(seen, ["Inner", "Outer"])
+    }).pipe(Effect.provide(site)))
+
+  it.effect("answers for an address with a user and a password in it", () =>
+    Effect.gen(function*() {
+      const answer: Browser.Answer = ({ url }) => Effect.succeed(HttpServerResponse.html(`<title>${url}</title>`))
+      const title = Effect.andThen(Page.goto("https://ada:secret@a.example/"), Page.title)
+      assert.strictEqual(yield* title.pipe(Browser.onRequest("*", answer)), "https://ada:secret@a.example/")
+    }).pipe(Effect.provide(site)))
+
+  it.effect("blocks a request that has no answer yet as the program ends", () =>
+    Effect.gen(function*() {
+      const asked = yield* Deferred.make<void>()
+      const thinks = Effect.andThen(Deferred.succeed(asked, undefined), Effect.never)
+      const loading = yield* Effect.gen(function*() {
+        const loading = yield* Effect.forkChild(Effect.flip(Page.goto("https://a.example")))
+        yield* Deferred.await(asked)
+        return loading
+      }).pipe(Browser.onRequest("*", thinks))
+      const { reason } = yield* Fiber.join(loading)
+      assert.strictEqual(reason._tag, "NotLoaded")
     }).pipe(Effect.provide(site)))
 
   it.effect("keeps what an answer opened until the page has read it", () =>

@@ -25,6 +25,7 @@ import type { Request, Target } from "./internal/page/actTypes.ts"
 import { withoutSecrets } from "./internal/page/addresses.ts"
 import type { Change } from "./internal/page/changeTypes.ts"
 import { couldnt } from "./internal/page/couldnt.ts"
+import { ending } from "./internal/page/ending.ts"
 import { isLocator, one } from "./internal/page/find.ts"
 import { chord, hold } from "./internal/page/keys.ts"
 import type { Box, Node, Outline } from "./internal/page/outlineTypes.ts"
@@ -120,7 +121,10 @@ const waitUntil = Effect.fnUntraced(
 
 // Going places
 
-/** Loads an address, and waits until it is ready. */
+/**
+ * Loads an address, and waits until it is ready. Where that is given up before the new page begins, as by `Effect.timeout`,
+ * the tab stays on the page it shows.
+ */
 export const goto = /*#__PURE__*/ Effect.fn("effect-browser/Page/goto")((url: string) =>
   Effect.andThen(perform({ _tag: "Goto", to: url }), ready)
 )
@@ -243,7 +247,8 @@ export const waitForGone = /*#__PURE__*/ Effect.fn("effect-browser/Page/waitForG
 })
 /**
  * Runs a function in the page, and checks what it returns with a schema. The function is sent as source, so it sees only
- * its own arguments and the page's globals.
+ * its own arguments and the page's globals. A bundler that makes names short but keeps those of functions has to bundle this
+ * library too.
  */
 export const evaluate = /*#__PURE__*/ Effect.fn("effect-browser/Page/evaluate")(
   function*<S extends Schema.Constraint, Args extends ReadonlyArray<Schema.Json>>(
@@ -286,8 +291,16 @@ export const screenshot: Effect.Effect<Screenshot, PageError, Page> = /*#__PURE_
  */
 export const screenshotOf = /*#__PURE__*/ Effect.fn("effect-browser/Page/screenshotOf")(function*(part: Target | Box) {
   const page = yield* Page
-  const isBox = !Predicate.isString(part) && "width" in part
-  return yield* page.screenshot(isBox ? part : (yield* located(part, "picture")).ref, 1)
+  if (Predicate.isString(part) || !("width" in part)) {
+    return yield* page.screenshot((yield* located(part, "picture")).ref, 1)
+  }
+  const { height, width, x, y } = part
+  // JSON has no word for what is infinite, so Chrome would take a picture of another part.
+  const isSomewhere = Array.every([x, y, x + width, y + height], (edge) => Math.abs(edge) < Infinity)
+  if (width > 0 && height > 0 && isSomewhere) return yield* page.screenshot(part, 1)
+  return yield* couldnt("take a screenshot")(
+    new NotUsable({ target: `the part at ${x}, ${y}`, because: "hidden" })
+  )
 })
 /**
  * The page live: a picture at once, and one each time it paints. A slow reader skips to the newest, unless `Stream.buffer`
@@ -321,11 +334,15 @@ export const layerOpenedBy = <A, E, R>(
         startImmediately: true
       })
       yield* open
-      const page = yield* Effect.timeoutOrElse(Fiber.join(opened), {
-        duration: yield* Patience,
-        orElse: () => couldnt("follow it to a new tab")(new NotFound({ target: "a new tab", closest: [] }))
-      })
-      yield* Effect.addFinalizer(() => Effect.ignore(page.close))
+      const failed = couldnt("follow it to a new tab")
+      const page = yield* Fiber.join(opened).pipe(
+        Effect.raceFirst(Effect.flatMap(browser.lost, failed)),
+        Effect.timeoutOrElse({
+          duration: yield* Patience,
+          orElse: () => failed(new NotFound({ target: "a new tab", closest: [] }))
+        })
+      )
+      yield* Effect.addFinalizer(() => ending(page.close))
       yield* Effect.provideService(ready, Page, page)
       return page
     })

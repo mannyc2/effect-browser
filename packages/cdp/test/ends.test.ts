@@ -12,10 +12,11 @@ import * as Queue from "effect/Queue"
 import * as Record from "effect/Record"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
+import * as String from "effect/String"
 import * as TestClock from "effect/testing/TestClock"
 import { makeSessions } from "../src/internal/sessions.ts"
 import { speaking } from "../src/internal/speaking.ts"
-import { heard, lines } from "./targets.ts"
+import { heard, lines, quiet } from "./targets.ts"
 
 const never = TestCdp.reply(Runtime.evaluate, () => Effect.never)
 const evaluate = Runtime.evaluate({ expression: "1" })
@@ -48,7 +49,9 @@ for (const [because, end] of Record.toEntries(ends)) {
       const onTab = Effect.provideService(waiting(), Cdp.Session, tab)
       const onFrame = Effect.provideService(waiting(), Cdp.Session, frame)
       const before = yield* Effect.forkChild(Effect.all([onTab, onFrame], { concurrency: 2 }))
-      yield* heard
+      yield* quiet
+      const waits = Array.filter(yield* lines, String.startsWith("Runtime.evaluate"))
+      assert.deepStrictEqual(waits, ["Runtime.evaluate @ on tab", "Runtime.evaluate @ on frame"])
       yield* end
       const all = Array.replicate(because, 5)
       assert.deepStrictEqual(yield* Fiber.join(before), [all, all])
@@ -161,4 +164,35 @@ it.effect("a word that isn't JSON ends the connection, as nothing after it can b
       Effect.provide(Layer.provide(Cdp.layer, Layer.succeed(Socket.Socket, socket)))
     )
     assert.match(why.message, /^There is no connection to Chrome: .*JSON/)
+  }))
+it.effect("a tab that comes when nobody waits for it any more is closed", () =>
+  Effect.gen(function*() {
+    const created = yield* Deferred.make<{ readonly targetId: string }>()
+    const slow = TestCdp.reply(Target.createTarget, () => Deferred.await(created))
+    yield* Effect.gen(function*() {
+      const inTab = Effect.provide(evaluate, Cdp.layerTab)
+      assert.isTrue(Option.isNone(yield* Effect.timeoutOption(inTab, "50 millis")))
+      yield* Deferred.succeed(created, { targetId: "tab" })
+      yield* quiet
+      assert.deepStrictEqual(yield* lines, ["Target.createTarget", "Target.closeTarget"])
+    }).pipe(Effect.provide(TestCdp.layer([slow])))
+  }).pipe(TestClock.withLive))
+it.effect("a connection that has gone silent holds nobody up for long", () =>
+  Effect.gen(function*() {
+    const silent = Socket.make({
+      reader: Effect.succeed({ pull: Effect.never, upgrade: () => Effect.void }),
+      writer: Effect.succeed({ write: () => Effect.never, writeAll: () => Effect.never })
+    })
+    const over = Effect.provide(Layer.provide(Cdp.layer, Layer.succeed(Socket.Socket, silent)))
+    const inTab = Effect.provide(evaluate, Cdp.layerTab)
+    const program = Effect.all([evaluate, Effect.scoped(Cdp.attach("tab")), inTab], { concurrency: 3 }).pipe(
+      Effect.timeoutOption("1 second"),
+      over
+    )
+    const running = yield* Effect.forkChild(program)
+    yield* quiet
+    yield* TestClock.adjust("1 second")
+    yield* quiet
+    yield* TestClock.adjust("3 seconds")
+    assert.isTrue(Option.isNone(yield* Fiber.join(running)))
   }))

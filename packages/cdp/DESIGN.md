@@ -49,7 +49,8 @@ uses. The rest is small.
 - **`Queue`, not `Stream`, from `subscribe`.** A stream begins to listen when somebody runs it, which is too late: the command
   that causes the event has often been sent by then. `yield* Cdp.subscribe(…)` listens when it returns.
 - **Finalizers don't wait.** While a page is on its way, Chrome answers nothing. A finalizer that waited for `Page.disable`
-  would hold up the program, so what is switched off is told, not asked. The connection sends it before it closes.
+  would hold up the program, so what is switched off is told, not asked. The connection sends it before it closes, and waits
+  for no longer than three seconds until it is gone: a network may be silent without having ended.
 - **A session is given up only once what was told on it is answered.** Chrome may forget a command that it hasn't come to when
   the session goes. `Page.crash()`, told as the last thing in `Cdp.onTarget`, was lost in one of twenty runs.
 - **A target's scope closes a turn after its session ends.** Else a fork that reads a queue would be interrupted before it has

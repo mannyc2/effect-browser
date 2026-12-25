@@ -298,8 +298,15 @@ export const setStyleTexts = /*#__PURE__*/ command<
   Protocol.CSS.SetStyleTextsResponse
 >("CSS.setStyleTexts")
 
-/** Enables the selector recording. */
-export const startRuleUsageTracking = /*#__PURE__*/ command<[], void>("CSS.startRuleUsageTracking", true)
+/**
+ * Enables the selector recording.
+ *
+ * It stays on until the scope closes, or longer if another part of the program has it on too.
+ */
+export const startRuleUsageTracking = /*#__PURE__*/ keptOn<[], void>("CSS.startRuleUsageTracking", {
+  method: "CSS.stopRuleUsageTracking",
+  params: {}
+}, true)
 
 /**
  * Stop tracking rule usage and return the list of rules that were used since last call to

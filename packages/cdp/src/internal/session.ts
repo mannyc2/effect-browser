@@ -23,6 +23,9 @@ export interface Follower {
 
 /** A question of Chrome's that hasn't got its answer yet. */
 export interface Asked {
+  /** The id of the session that it came on, and what tells it from others there. */
+  readonly on: string
+  readonly key: string
   readonly question: Question
   readonly params: unknown
   /** Who may still answer it, first the one who is asked now. Once nobody is left, it gets the usual answer. */
@@ -35,29 +38,37 @@ export interface Holder {
   readonly end: (why: SessionEnded) => void
 }
 
+/** What a program can ask of a session itself. All else is a command, or a function of `Cdp`. */
 export interface SessionService {
   /** Chrome's name for it. The first session of a connection has none. */
   readonly id: string | undefined
   /** What it speaks to, as Chrome told of it when the session began. Of the first session that isn't known. */
   readonly target: Protocol.Target.TargetInfo | undefined
+  /** Fails once the session is over, with why. */
   readonly ended: Effect.Effect<never, SessionEnded>
-  /** Runs what sends commands without waiting for it. The session goes only once that is done. */
+  /** @internal Runs what sends commands without waiting for it. The session goes only once that is done. */
   readonly tell: <A, R>(commands: Effect.Effect<A, never, R>) => Effect.Effect<void, never, R>
+  /** @internal Waits until all is done that was told on the sessions in this one. */
+  readonly told: Effect.Effect<unknown>
+  /** @internal Waits until it is clear of each target told of so far whether its session is that of an `attach`. */
+  readonly decided: Effect.Effect<void>
+  /** @internal */
   readonly send: (command: Sendable, params: object | undefined) => Effect.Effect<unknown, Failure>
-  /** Sends `on` with what everybody who has it on asked for, and `off` once nobody has. */
+  /** @internal Sends `on` with what everybody who has it on asked for, and `off` once nobody has. */
   readonly keepOn: (
     on: Sendable,
     off: { readonly method: string; readonly params: object },
     params: object | undefined
   ) => Effect.Effect<unknown, Failure, Scope.Scope>
+  /** @internal */
   readonly follow: (methods: ReadonlyArray<string>, follower: Follower) => Effect.Effect<void, never, Scope.Scope>
-  /** Has a holder answer a kind of question: the ones that wait already, and all to come. */
+  /** @internal Has a holder answer a kind of question: the ones that wait already, and all to come. */
   readonly hold: (method: string, holder: Holder) => Effect.Effect<void, never, Scope.Scope>
-  /** A holder gives no answer to this one. */
+  /** @internal A holder gives no answer to this one. */
   readonly pass: (asked: Asked, holder: Holder) => Effect.Effect<void>
-  /** The session that Chrome told of with this id, if it is still there. */
+  /** @internal The session that Chrome told of with this id, if it is still there. */
   readonly child: (id: string) => SessionService | undefined
-  /** A session of one's own with a target, which nobody else is told of. */
+  /** @internal A session of one's own with a target, which nobody else is told of. */
   readonly attach: (targetId: string) => Effect.Effect<SessionService, Failure, Scope.Scope>
 }
 

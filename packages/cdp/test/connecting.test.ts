@@ -4,6 +4,7 @@ import { NodeHttpServer, NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, it } from "@effect/vitest"
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
+import * as Base64 from "effect/encoding/Base64"
 import * as Formatter from "effect/Formatter"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpServer from "effect/http/HttpServer"
@@ -12,27 +13,32 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as Redacted from "effect/Redacted"
+import * as Socket from "effect/socket/Socket"
 import * as String from "effect/String"
 
 const clients = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
-/** Something that listens like a Chrome or a Node program, and names whoever connects as its product. */
-const listening = Effect.fnUntraced(function*(kind: "Chrome" | "Node") {
+/**
+ * Something that listens like a Chrome or a Node program, and names whoever connects as its product. In front of a hosted
+ * browser there may be a path, and a key that is wanted each time.
+ */
+const listening = Effect.fnUntraced(function*(kind: "Chrome" | "Node", { key = "", path = "" } = {}) {
   const server = yield* HttpServer.HttpServer
   const address = `http://127.0.0.1:${server.address._tag === "UnixPathAddress" ? 0 : server.address.port}`
   const target = { webSocketDebuggerUrl: `${String.replace(address, "http", "ws")}/session` }
   yield* server.serve(Effect.gen(function*() {
     const { headers, upgrade, url } = yield* HttpServerRequest.HttpServerRequest
-    const key = headers["x-key"] ?? "nobody"
-    if (url === "/json/version") {
-      return HttpServerResponse.jsonUnsafe(kind === "Chrome" ? target : { Browser: "node.js", key })
+    const who = headers["x-key"] ?? headers["authorization"] ?? "nobody"
+    if (url === `${path}/json/version${key}`) {
+      return HttpServerResponse.jsonUnsafe(kind === "Chrome" ? target : { Browser: "node.js", who })
     }
-    if (url === "/json/list") return HttpServerResponse.jsonUnsafe([target])
+    if (url === `${path}/json/list${key}`) return HttpServerResponse.jsonUnsafe([target])
+    if (url !== `/session${key}`) return HttpServerResponse.empty({ status: 401 })
     const socket = yield* upgrade
     const { pull } = yield* socket.reader
     const { write } = yield* socket.writer
     yield* pull
-    yield* write(`{"id":1,"result":{"product":"${key}"}}`)
+    yield* write(`{"id":1,"result":{"product":"${who}"}}`)
     yield* Effect.ignore(Effect.forever(pull))
     return HttpServerResponse.empty()
   }))
@@ -49,9 +55,19 @@ for (const kind of ["Chrome", "Node"] as const) {
       assert.strictEqual(product, "me")
     }).pipe(Effect.scoped, Effect.provide(clients), served))
 }
+it.live("gives a hosted browser the path, the key, the user and the password of its address each time", () =>
+  Effect.gen(function*() {
+    const address = yield* listening("Chrome", { path: "/browsers/1", key: "?token=secret" })
+    const all = Redacted.make(`${String.replace(address, "//", "//ada:p%40ss@")}/browsers/1/?token=secret`)
+    const { product } = yield* Effect.provide(Browser.getVersion(), Cdp.layerHttp(all))
+    assert.strictEqual(product, `Basic ${Base64.encode("ada:p@ss")}`)
+    const wrong = Cdp.layerHttp(`${address}/browsers/1?token=wrong`)
+    const why = yield* Effect.flip(Effect.provide(Browser.getVersion(), wrong))
+    assert.match(why.message, /401/)
+  }).pipe(Effect.scoped, Effect.provide(clients), served))
 it.live("goes to a WebSocket directly, whose address may be a secret", () =>
   Effect.gen(function*() {
-    const address = yield* listening("Chrome")
+    const address = yield* listening("Chrome", { key: "?key=secret" })
     const secret = Redacted.make(`${String.replace(address, "http", "ws")}/session?key=secret`)
     const { product } = yield* Effect.provide(Browser.getVersion(), Cdp.layerWebSocket(secret))
     assert.strictEqual(product, "nobody")
@@ -62,8 +78,32 @@ it.live("says so where nothing listens", () =>
       const why = yield* Effect.flip(Effect.provide(Browser.getVersion(), nowhere))
       assert.match(why.message, /^There is no connection to Chrome: .+/)
     }
-    const hidden = Cdp.layerWebSocket(Redacted.make("ws://127.0.0.1:1/?key=secret"))
-    assert.notInclude(Formatter.format(yield* Effect.flip(Effect.provide(Browser.getVersion(), hidden))), "secret")
+  }).pipe(Effect.provide(clients)))
+it.live("shows no more of an address than the host, however it fails", () =>
+  Effect.gen(function*() {
+    const throws = Layer.succeed(Socket.WebSocketConstructor, (url: string) => {
+      throw new SyntaxError(`This is no address: '${url}'`)
+    })
+    const failing = Effect.fnUntraced(function*(address: string) {
+      const web = String.replace(address, "ws", "http")
+      const connecting = [
+        Cdp.layerWebSocket(address),
+        Cdp.layerWebSocket(Redacted.make(address)),
+        Layer.provide(Cdp.layerWebSocket(address), throws),
+        Cdp.layerHttp(web),
+        Cdp.layerHttp(Redacted.make(web))
+      ]
+      for (const nowhere of connecting) {
+        const why = yield* Effect.flip(Effect.provide(Browser.getVersion(), nowhere))
+        assert.notInclude(`${why.message} ${Formatter.format(why)} ${Formatter.formatJson(why)}`, "secret")
+        if (String.includes(address, "//127.0.0.1:1/")) assert.include(why.message, "//127.0.0.1:1")
+      }
+    })
+    yield* failing("ws://127.0.0.1:1/secret/?key=secret")
+    // None of these is an address: a port, a scheme and two slashes are missing.
+    yield* failing("ws://127.0.0.1:port/?key=secret")
+    yield* failing("127.0.0.1:1/?key=secret")
+    yield* failing("ws:?key=secret")
   }).pipe(Effect.provide(clients)))
 
 /** Answers each command over the pipe in pieces of a few bytes, which cut messages and letters anywhere, and then ends. */

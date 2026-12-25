@@ -11,6 +11,8 @@ import { here } from "./session.ts"
 export const make = /*#__PURE__*/ Effect.fnUntraced(function*(targetId: string) {
   const { send, tell } = yield* here
   const isSetUp = yield* Latch.make(false)
+  // One that goes before that keeps nobody waiting: what comes next says that it is gone.
+  yield* Effect.addFinalizer(() => isSetUp.open)
   const letGo = yield* Effect.cached(tell(Runtime.runIfWaitingForDebugger()))
   const either = <A, E, R, E2, R2>(setsUp: Effect.Effect<A, E, R>, others: Effect.Effect<A, E2, R2>) =>
     Effect.flatMap(

@@ -14,32 +14,55 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "acts don't take turns",
     "internal/page/turns.ts",
-    "!Array.some(underWay, isHere) &&",
-    "true ||"
+    "return isLet(turn, now) && !Array.some(others, isInTheWay)",
+    "return true"
   ],
-  ["acts come in any order", "internal/page/turns.ts", " && other.nth < turn.nth", " && other.nth > turn.nth"],
-  ["a read doesn't wait for acts", "internal/page/turns.ts", "isHere(turn) && turn.nth < before &&", "false &&"],
+  ["acts come in any order", "internal/page/turns.ts", " && a.nth < b.nth", " && a.nth > b.nth"],
+  ["a read doesn't wait for acts", "internal/page/turns.ts", "turn.nth < before && isLet", "false && isLet"],
   [
     "a read waits for a person",
     "internal/page/turns.ts",
-    "(holder === undefined || turn.rank > 0 || Array",
-    "(true || Array"
+    "turn.nth < before && isLet(turn, now)",
+    "turn.nth < before"
   ],
-  ["pauseUntil stops nothing", "internal/page/turns.ts", "once(isFree, () => ({ holder }))", "once(isFree)"],
-  ["a person's own acts wait too", "internal/page/turns.ts", "rank: isHolder ? 2", "rank: isHolder ? 0"],
+  ["pauseUntil stops nothing", "internal/page/turns.ts", "holders: Array.append(holders, holder)", "holders"],
+  ["a person's own acts wait too", "internal/page/turns.ts", " || isAmong(Array.take(holders, 1), turn.own)", ""],
   [
     "a pause doesn't wait for the act under way",
     "internal/page/turns.ts",
-    "Array.isReadonlyArrayEmpty(underWay)",
+    "holders[0] === holder && Array.isReadonlyArrayEmpty(underWay)",
+    "holders[0] === holder"
+  ],
+  [
+    "a pause waits for itself",
+    "internal/page/turns.ts",
+    "if (isAmong(Array.take((yield*",
+    "if (false && isAmong(Array.take((yield*"
+  ],
+  ["a guard's pause waits for its own act", "internal/page/turns.ts", "turn.isBeingDone || !own", "true || !own"],
+  [
+    "an act doesn't wait for a person whom its guard gave up on",
+    "internal/page/turns.ts",
+    "Array.contains(underWay, turn) ? Effect.void : begin(turn)",
+    "Array.contains(underWay, turn) ? Effect.void : Effect.void"
+  ],
+  [
+    "guards that act on each other's pages wait for ever",
+    "internal/page/turns.ts",
+    "turn.rank === 0 || !isWaiting(other, now)",
     "true"
   ],
-  ["a pause waits for itself", "internal/page/turns.ts", "if (isHolder) return yield* effect", ""],
-  ["a guard's pause waits for its own act", "internal/page/turns.ts", "Array.difference(underWay, acts)", "underWay"],
   [
-    "a guard that gives up a pause loses its act",
+    "what a guard does overlaps",
     "internal/page/turns.ts",
-    "Effect.onInterrupt(() => change(goOn))",
-    "Effect.onInterrupt(() => Effect.void)"
+    "other !== turn && other.page",
+    "turn.rank < 2 && other.page"
+  ],
+  [
+    "a guard that judges twice waits for itself",
+    "internal/page/turns.ts",
+    "Effect.ensuring(setBeingDone(false))",
+    "Effect.ensuring(setBeingDone(true))"
   ],
   // Guards
   ["guards run outside in", "internal/page/performing.ts", "yield* Hooks", "Array.reverse(yield* Hooks)"],
@@ -64,9 +87,16 @@ const inBrowser: ReadonlyArray<Break> = [
   ["what is written in a secret editor shows", "internal/document/mirror.ts", " || isEditor(e) && isSecret(e)", ""],
   ["a code's name isn't known", "internal/page/addresses.ts", "/^otp|[^a-z]otp|O[Tt][Pp]/.test(name)", "false"],
   // Outlines
-  ["transparent words show", "internal/document/mirror.ts", ` || style.opacity === "0")`, ")"],
+  ["transparent words show", "internal/document/mirror.ts", ` || style.opacity === "0" && !isAhead(node))`, ")"],
   ["what is folded shows", "internal/document/mirror.ts", `if (is(e, "details") && !e.open)`, "if (false)"],
   ["a hidden label names nothing", "internal/document/facts.ts", ": unseenName(e)", ": undefined"],
+  [
+    "the hidden part of a name is lost",
+    "internal/document/facts.ts",
+    "!naming.some(isHidden)",
+    "!naming.every(isHidden)"
+  ],
+  ["a transparent label names nothing", "internal/document/facts.ts", `|| styleOf(node).opacity === "0")`, ")"],
   [
     "what a group turns off looks alive",
     "internal/document/facts.ts",
@@ -106,7 +136,27 @@ const inBrowser: ReadonlyArray<Break> = [
     "(now) => isSame(act, now),",
     "() => true,"
   ],
-  ["a price that is higher is the same one", "internal/page/approval.ts", ` && !/\\d/.test(between)`, ""],
+  [
+    "a price that is higher is the same one",
+    "internal/page/approval.ts",
+    "Math.max(was, now) / 100",
+    "Math.max(was, now)"
+  ],
+  ["the next number is the same one", "internal/page/approval.ts", "|\\d[\\d.,]*[.,]\\d+|", "|\\d[\\d.,]*|"],
+  ["a longer number is the same one", "internal/page/approval.ts", ` && !/\\d/.test(between)`, ""],
+  [
+    "another row's button is the same one",
+    "internal/page/approval.ts",
+    "isNamed(was.ref === now.ref)",
+    "isNamed(was.role === now.role)"
+  ],
+  [
+    "what has changed isn't judged again",
+    "internal/page/performing.ts",
+    "first.another === undefined",
+    "first.act !== undefined"
+  ],
+  ["a form's address holds the place on the page", "internal/document/facts.ts", `.replace(/#.*$/s, "")`, ""],
   [
     "a guard hears of an icon only",
     "internal/page/tree.ts",
@@ -126,10 +176,10 @@ const inBrowser: ReadonlyArray<Break> = [
     "if (/^dialog$/i.test(",
     "if (/^never$/i.test("
   ],
-  ["a price that moves stops an act", "internal/page/approval.ts", "return moves ? words : name", "return name"],
+  ["a price that moves stops an act", "internal/page/approval.ts", "String.replace(now, amount, \"\")]", "now]"],
   [
     "a space presses the control that has the cursor",
-    "internal/testing/tab.ts",
+    "internal/testing/input.ts",
     `/[ \\n]/.test(written(text)) ?`,
     "text === \"\" ?"
   ],
@@ -140,6 +190,68 @@ const inBrowser: ReadonlyArray<Break> = [
   ["a read waits for an element that is gone", "Page.ts", "isLocator(target) ? Duration", "target ? Duration"],
   ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
   ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],
+  [
+    "short names lose the bundler's wrapper",
+    "internal/page/source.ts",
+    ".exec(source)?.[1] ??",
+    ".exec(\"\")?.[1] ??"
+  ],
+  [
+    "a closed list shows every choice in a test",
+    "internal/document/facts.ts",
+    "!(e.multiple || e.size > 1)",
+    "!e.multiple && e.size <= 1"
+  ],
+  // Forms, links and keys in a test's browser
+  [
+    "a form goes without the button's own words",
+    "internal/document/pretend.ts",
+    "isButton ? e !== by :",
+    "isButton ? true :"
+  ],
+  ["a button's own address is ignored", "internal/document/facts.ts", "by?.getAttribute(`form${what}`) ?? ", ""],
+  [
+    "Enter sends a form of two texts",
+    "internal/document/facts.ts",
+    ".length === 1 ? { form }",
+    ".length > 0 ? { form }"
+  ],
+  [
+    "Enter passes by a button that is off",
+    "internal/document/facts.ts",
+    "isWritten(e) ? senders[0] : senders.find(isOn)",
+    "senders.find(isOn)"
+  ],
+  [
+    "a group turns off no button in it",
+    "internal/document/facts.ts",
+    ` || !e.closest("fieldset[disabled]")`,
+    " || true"
+  ],
+  [
+    "a form is posted without what it holds",
+    "internal/testing/visits.ts",
+    "postDataEntries: [{ bytes: Base64.encode(body) }]",
+    "postDataEntries: []"
+  ],
+  ["a link within the page loads it anew", "internal/testing/visits.ts", "if (isWithin && ", "if (false && "],
+  ["a script's click on a link leads nowhere", "internal/testing/tab.ts", "Effect.tap(follow)", "Effect.tap(look)"],
+  [
+    "a closed tab can still be used",
+    "internal/testing/tab.ts",
+    `SubscriptionRef.set(shown, new PageGone({ because: "closed" }))`,
+    "Effect.void"
+  ],
+  [
+    "Backspace erases nothing",
+    "internal/document/keyboard.ts",
+    `if (key === "Backspace") return put(e, before, cursor.to, "")`,
+    `if (key === "Backspace") return`
+  ],
+  ["Tab leaves the cursor where it is", "internal/document/keyboard.ts", "focus(next)", "focus(now)"],
+  ["Tab comes to what is off", "internal/document/keyboard.ts", "!isOn(e) || ", ""],
+  ["a space presses a link", "internal/document/keyboard.ts", `text === " " && (isButton || isBox)`, `text === " "`],
+  ["what can't be pasted is no failure", "internal/document/keyboard.ts", "commands.length > 0 || ", ""],
   // Tabs
   [
     "a new tab isn't set up",
@@ -154,6 +266,45 @@ const inBrowser: ReadonlyArray<Break> = [
     "Effect.forEach(Array.empty<Tab>(), setup,"
   ],
   ["a failed setup is ignored", "Browser.ts", "Effect.andThen(FiberSet.join(setups), Effect.never)", "Effect.never"],
+  [
+    "a tab that goes before it is set up keeps others waiting",
+    "internal/chrome/waiting.ts",
+    "yield* Effect.addFinalizer(() => isSetUp.open)",
+    ""
+  ],
+  ["what a tab tells never ends", "internal/chrome/chrome.ts", "        Effect.ensuring(tab.end),\n", ""],
+  ["what a made-up tab tells never ends", "internal/testing/tab.ts", "PubSub.end(events, Exit.void)", "Effect.void"],
+  [
+    "the tabs that are opened never end",
+    "internal/chrome/chrome.ts",
+    "    Effect.ensuring(PubSub.end(opened, Exit.void)),\n",
+    ""
+  ],
+  [
+    "a crashed tab is still open",
+    "internal/chrome/chrome.ts",
+    "        Effect.ensuring(Effect.sync(() => tabs.delete(open))),\n",
+    ""
+  ],
+  [
+    "a closed tab can't be closed",
+    "internal/chrome/tab.ts",
+    "Effect.raceFirst(gone, Effect.fail(refused))",
+    "Effect.fail(refused)"
+  ],
+  ["a silent browser holds up every end", "internal/page/ending.ts", `"3 seconds"`, `"3 hours"`],
+  [
+    "a tab that comes too late stays open",
+    "internal/chrome/chrome.ts",
+    "Effect.flatMap(Fiber.join(opening), ({ close }) => close)",
+    "Fiber.interrupt(opening)"
+  ],
+  [
+    "live pictures end without saying why",
+    "internal/chrome/pictures.ts",
+    "Stream.catchCauseIf(shared, Cause.hasInterruptsOnly, () => Stream.fromEffectDrain(ended))",
+    "shared"
+  ],
   [
     "a blank tab can't be read",
     "internal/testing/tab.ts",
@@ -176,8 +327,8 @@ const inBrowser: ReadonlyArray<Break> = [
   [
     "a request goes on when Chrome doesn't take its answer",
     "internal/chrome/requests.ts",
-    `Effect.catchCause(() => Fetch.failRequest({ requestId: event.requestId, errorReason: "Failed" })),`,
-    ""
+    "cause), refuse(event))",
+    "cause), Effect.void)"
   ],
   [
     "a page that hasn't drawn yet has no picture",
@@ -193,23 +344,118 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   ["live pictures are on Chrome's clock", "internal/chrome/pictures.ts", "shown + shortest", "shown"],
   [
+    "a page is still while nothing comes",
+    "internal/chrome/pictures.ts",
+    "const after = yield* asked",
+    "const after = before"
+  ],
+  ["what shows between two pictures is missed", "internal/chrome/pictures.ts", " && changedAt < before[0]", ""],
+  ["a picture that comes late is a change", "internal/chrome/pictures.ts", "changedAt < before[0]", "changedAt === 0"],
+  ["a part that is nowhere has a picture", "Page.ts", "width > 0 && height > 0 && isSomewhere", "true"],
+  ["the time goes back with the computer's clock", "internal/page/time.ts", "Math.max(0, last - now)", "0"],
+  // Going places
+  [
+    "a page that refuses to be left has been left",
+    "internal/chrome/document.ts",
+    "Effect.succeed(false)",
+    "Effect.succeed(true)"
+  ],
+  [
+    "what only a frame does is waited for",
+    "internal/chrome/document.ts",
+    " || now.departures === before.departures",
+    ""
+  ],
+  [
+    "a page goes on to where nobody waits for it",
+    "internal/chrome/document.ts",
+    "leaving === undefined ? Effect.void : stop",
+    "leaving === undefined ? Effect.void : Effect.void"
+  ],
+  [
+    "a page that hangs can't be left",
+    "internal/chrome/leaving.ts",
+    "tell(Runtime.terminateExecution())",
+    "Effect.void"
+  ],
+  [
+    "a page that waits for an answer hangs",
+    "internal/chrome/document.ts",
+    "asks ? undefined : url",
+    "asks ? url : url"
+  ],
+  [
+    "a page hangs for ever on its way elsewhere",
+    "internal/chrome/document.ts",
+    "orElse: () => stop",
+    "orElse: () => Effect.void"
+  ],
+  [
     "an input that closed its tab failed",
     "internal/chrome/session.ts",
     "error.unanswered !== undefined",
     "false"
   ],
   // Requests
-  ["the outermost rule answers first", "internal/page/requests.ts", "of Array.reverse(rules)", "of rules"],
   [
-    "a rule that fails lets a request go on",
-    "Browser.ts",
-    "cause\n                ),\n                block",
-    "cause\n                ),\n                pass"
+    "the outermost rule answers first",
+    "internal/page/requests.ts",
+    "Array.reverse(rules)",
+    "Array.fromIterable(rules)"
   ],
-  ["a route that isn't there blocks", "Browser.ts", "Cause.hasInterruptsOnly(cause) || isNoRoute(cause)", "false"],
+  ["a rule that fails lets a request go on", "Browser.ts", "Effect.logWarning(why, cause), block", "Effect.void, pass"],
+  ["a route that isn't there blocks", "Browser.ts", "if (isNoRoute(cause)) return pass", ""],
+  [
+    "a request goes on when its rule ends without an answer",
+    "Browser.ts",
+    "if (Cause.hasInterruptsOnly(cause)) return block",
+    "if (Cause.hasInterruptsOnly(cause)) return pass"
+  ],
+  [
+    "a request goes on that Chrome held back for a rule that is over",
+    "internal/page/requests.ts",
+    "if (given === undefined) all = undefined",
+    "if (given === undefined) continue"
+  ],
+  [
+    "a rule stays over for good",
+    "internal/page/requests.ts",
+    "return afterwards(Effect.sync(() => rules.delete(rule)))",
+    "return Effect.void"
+  ],
+  [
+    "rules reach only what opens after the first one",
+    "internal/chrome/requests.ts",
+    "send(Fetch.enable({ patterns: [nowhere] }))",
+    "Effect.void"
+  ],
+  [
+    "rules don't reach the tabs that were open before",
+    "internal/chrome/requests.ts",
+    `if (type !== "page" && type !== "iframe" && type !== "service_worker") return`,
+    "return"
+  ],
+  [
+    "a rule that Chrome refuses goes unnoticed",
+    "internal/chrome/requests.ts",
+    `Effect.mapError(couldnt("hold requests back"))`,
+    "Effect.ignore"
+  ],
+  [
+    "a rule lets a request go on whose site wasn't asked",
+    "internal/chrome/requests.ts",
+    "allowed.add(key)",
+    "allowed.delete(key)"
+  ],
+  [
+    "a picked file looks empty",
+    "internal/page/requests.ts",
+    "if (bytes === undefined) return yield* new NotTold({})",
+    "if (bytes === undefined) return new Uint8Array()"
+  ],
   [
     "a rule's scope closes before its answer is read",
-    "internal/testing/tab.ts",
+    "internal/testing/visits.ts",
     "Effect.scoped(Effect.flatMap(rules.answerTo(asked), read))",
     "Effect.flatMap(Effect.scoped(rules.answerTo(asked)), read)"
   ],
@@ -221,7 +467,7 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   [
     "typing goes on in a field that can only be read",
-    "internal/testing/tab.ts",
+    "internal/testing/input.ts",
     `=== "disabled") return input`,
     `=== "never") return input`
   ],
@@ -231,12 +477,42 @@ const inBrowser: ReadonlyArray<Break> = [
     "if (isMiss(act, reason)) reachedPage = false",
     ""
   ],
+  [
+    "a guard doesn't look once more before a press",
+    "internal/chrome/mouse.ts",
+    "    yield* reached\n    if (at !== undefined) {",
+    "    if (at !== undefined) {"
+  ],
+  ["a press at a point goes to whatever is there", "internal/chrome/mouse.ts", "isAsFound ? false :", "true ? false :"],
+  ["shown typing waits for Chrome", "internal/chrome/input.ts", "  concurrency: mostKeys\n", "  concurrency: 1\n"],
+  ["a text goes on to the next page", "internal/chrome/input.ts", "isSo ? Effect.void :", "true ? Effect.void :"],
+  [
+    "a text goes on where its field has gone",
+    "internal/chrome/input.ts",
+    `if (goes === "gone")`,
+    `if (goes === "never")`
+  ],
+  ["a line break in a field sends the form", "internal/chrome/input.ts", "isField && !isKey(stroke)", "false"],
+  [
+    "a drag that is given up holds the button",
+    "internal/chrome/mouse.ts",
+    "Effect.ignore(Effect.andThen(Effect.ignore(takeOut), letGo))",
+    "Effect.void"
+  ],
+  ["a drag that is given up drops what it holds", "internal/chrome/mouse.ts", "pointer = { x: -1, y: -1 }", ""],
   ["rules answer for Chrome's own extensions", "internal/chrome/requests.ts", `"chrome-extension:"`, `"nothing"`],
   // Changes and presentation
   ["changes don't name their act", "internal/page/changes.ts", "lastAct(), unrest", "undefined, unrest"],
   ["a feed is an act's doing", "internal/page/changes.ts", "|| times > 1", ""],
   ["what a page filled in once is never an act's doing", "internal/page/changes.ts", "|| times > 1", "|| times > 0"],
   ["a feed stays one", "internal/page/changes.ts", "if (now - at >= 10_000) unrest.delete(what)", "unrest.has(what)"],
+  ["a notice too short to be read is missed", "internal/page/changes.ts", "    ...cameAndWent\n", ""],
+  [
+    "each drawing of a list is a notice",
+    "internal/page/changes.ts",
+    "if (isOnlyIn(old, there) && isOnlyIn(there, old)) return []",
+    ""
+  ],
   ["a moment without a picture ends them all", "Moment.ts", `"CommandFailed",`, `"NotFound",`],
   ["what a moment had no picture of is forgotten", "Moment.ts", "yield* make(untold)", "yield* make(untold.splice(0))"],
   // Walks
@@ -271,6 +547,22 @@ const inBrowser: ReadonlyArray<Break> = [
     ""
   ]
 ]
+const inStrokes: ReadonlyArray<Break> = [
+  ["a stroke leaves the window", "HumanStrokes.ts", "Math.max(size - 1, a, b) }", "Infinity }"],
+  ["a slow page makes a stroke late", "HumanStrokes.ts", "if (early < 0 && at !== end.at) return undefined", ""],
+  ["every way is the same stroke", "HumanStrokes.ts", "Array.drop(strokes, first), choices)", "strokes, 1)"]
+]
+const inDiagram: ReadonlyArray<Break> = [
+  ["a name that means several elements is a part", "DiagramHost.ts", " || others.length > 0", ""],
+  ["a film's picture stays on the page", "DiagramHost.ts", "Page.evaluate(Schema.Unknown, clear), ", "Effect.void, "],
+  ["a page that comes later keeps real time", "DiagramHost.ts", `yield* clock("hold", last)\n      `, ""],
+  ["a film larger than its window is cut off", "DiagramHost.ts", "width > window.width || height > ", "0 > "],
+  ["a camera's turn is lost", "DiagramHost.ts", "down !== 0 || across !== 0 || scale !== tall", "false"],
+  ["poses are lost", "DiagramHost.ts", "poses.length > 0", "false"],
+  ["timers due in one step run in any order", "internal/pageTime.ts", "a.due - b.due", "b.due - a.due"],
+  ["a timer is late by its page's clock", "internal/pageTime.ts", "reach(Math.max(at, next[1].due))", "reach(at)"],
+  ["a page's date goes on while it is held", "internal/pageTime.ts", "isHeld ? epoch + at : ", ""]
+]
 
 interface Report {
   readonly testResults: ReadonlyArray<{
@@ -290,7 +582,9 @@ for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
 /** The breaks of each package, and where its tests are. */
 const breaks = [
   ...inCdp.map((it) => ({ it, source: "packages/cdp/src", tests: ["packages/cdp"] })),
-  ...inBrowser.map((it) => ({ it, source: "packages/browser/src", tests: ["packages/browser", "checks"] }))
+  ...inBrowser.map((it) => ({ it, source: "packages/browser/src", tests: ["packages/browser", "checks"] })),
+  ...inStrokes.map((it) => ({ it, source: "packages/human-strokes/src", tests: ["packages/human-strokes"] })),
+  ...inDiagram.map((it) => ({ it, source: "packages/diagram/src", tests: ["packages/diagram"] }))
 ]
 const one = async ({ it: [what, file, from, to], source, tests }: typeof breaks[number], i: number) => {
   const copy = join(root, `${i}`)
@@ -321,7 +615,7 @@ const chosen = process.argv.slice(2)
 const queue = breaks.filter(({ it: [what] }) => chosen.length === 0 || chosen.some((part) => what.includes(part)))
 const results: Array<string> = []
 let next = 0
-const few = Math.max(2, Math.min(4, Math.floor(availableParallelism() / 2)))
+const few = Number(process.env["AT_ONCE"] ?? Math.max(2, Math.min(4, Math.floor(availableParallelism() / 2))))
 await Promise.all(Array.from({ length: few }, async () => {
   for (let i = next++; i < queue.length; i = next++) {
     const break_ = queue[i]
