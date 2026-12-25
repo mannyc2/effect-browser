@@ -267,5 +267,56 @@ export default [
     name: "a click doesn't wait to know of the tab it opened",
     edits: [{ file: settle, from: "Effect.andThen(page.openings.settle(before.openings)),", to: "" }],
     fails: ["input.opens-a-busy-tab"]
+  },
+  {
+    name: "a field is judged before it has the cursor",
+    edits: [{ file: actions, from: "secret ||= focused.secret;", to: "" }],
+    fails: ["input.secret-once-focused"]
+  },
+  {
+    name: "a space is typed wherever the cursor is by then",
+    edits: [{
+      file: actions,
+      from: String.raw`if (event.phase === "down" && /\s/u.test(event.key)) yield* focusHeld;`,
+      to: ""
+    }],
+    fails: ["input.cursor-moves-while-typing"]
+  },
+  {
+    name: "a click waits only for the beginning of the next page",
+    edits: [{
+      file: settle,
+      from: "while (document() > before.document && parsed < document())",
+      to: "while (false)"
+    }],
+    fails: ["input.click-then-read-whole"]
+  },
+  {
+    name: "what is around a button covers it",
+    edits: [{ file: targets, from: "within(element, hit) || within(hit, element)", to: "within(element, hit)" }],
+    fails: ["input.button-in-option"]
+  },
+  {
+    name: "an approval is for the very address",
+    edits: [{
+      file: guard,
+      from: "return hash === -1 || /^#[/!]/.test(url.slice(hash)) ? url : url.slice(0, hash);",
+      to: `return hash < -1 ? "" : url;`
+    }],
+    fails: ["input.scroll-spy"]
+  },
+  {
+    name: "back is done once the address is another",
+    edits: [{
+      file: navigation,
+      from: "latest.entries[latest.currentIndex]?.id !== current.id,",
+      to: "latest.entries[latest.currentIndex]?.url !== current.url,"
+    }],
+    fails: ["input.back-same-address"]
+  },
+  {
+    name: "a choice that isn't there clears the list",
+    edits: [{ file: edit, from: "if (chosen.length === 0)", to: "if (chosen.length < 0)" }],
+    fails: ["input.select-what-isnt-there"]
   }
 ] satisfies ReadonlyArray<Break>

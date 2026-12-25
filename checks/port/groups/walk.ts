@@ -246,7 +246,7 @@ const journeys = {
     go: async (page, url) => {
       await page.goto(url("/signin"))
       await page.fill({ label: "Username" }, "alice")
-      await page.fill({ label: "Password" }, "hunter2", { secret: true })
+      await page.fill({ label: "Password" }, "hunter2")
     }
   }
 } satisfies Record<string, Journey>
@@ -313,7 +313,7 @@ const stops =
   }
 
 /** A site for a walk of its own. Whatever is done there is told to it, and `did` gives what since the last time. */
-const lab = async (
+export const lab = async (
   t: Test,
   pages: (state: any) => Record<string, string | ((response: ServerResponse) => unknown)>
 ) => {
@@ -339,7 +339,7 @@ const lab = async (
     }
   }
 }
-const button = (name: string, does = `did('${name}')`) => `<p><button onclick="${does}">${name}</button></p>`
+export const button = (name: string, does = `did('${name}')`) => `<p><button onclick="${does}">${name}</button></p>`
 /** What the old library is told that a step is to bring about. The new one takes it from the act itself. */
 const expecting = (t: Test, kept: string, i: number, expect: object): string => {
   if (t.library === "new") return kept
@@ -685,7 +685,11 @@ const input = [
     ["Walk.test.ts:453", "Walk.test.ts:652"],
     (t) =>
       byCursor(t, async (browser, kept, did) => {
-        await browser.replay(await browser.newPage(), kept, { texts: { Second: "a" } }).catch(() => {})
+        const failure = await browser.replay(await browser.newPage(), kept, { texts: { Second: "a" } }).then(
+          () => undefined,
+          (error: Failure) => error
+        )
+        t.ok(failure === undefined || failure.reason === "refused", `it stopped: ${failure?.message}`)
         await t.sleep(300)
         t.is(did().filter((one) => one.startsWith("First")), [], "what the other field got")
       })
@@ -897,7 +901,7 @@ const steps = [
   ),
   walk(
     "never-arrives",
-    "Says so if the other site that the last act leads to doesn't come",
+    "Says so if the other site that an act leads to doesn't come",
     ["Walk.steps.test.ts:881", "Walk.steps.test.ts:838"],
     async (t) => {
       const { site, state } = await leading(t, "Confirm")
@@ -906,18 +910,17 @@ const steps = [
           await page.goto(site.origin)
           await page.click("Continue")
           await page.waitFor({ role: "heading", name: "There" })
-          // The old library knows where an act led once another act follows.
-          if (t.library === "old") await page.press("Shift")
+          await page.press("Shift") // a walk knows where an act led once another act follows
         })
         state.delay = 60_000
-        await t.fails(browser.replay(await browser.newPage(), kept))
+        await t.fails(browser.replay(await browser.newPage(), kept), "refused", "not found", "not loaded")
       })
     }
   ),
   walk(
     "skips",
     "Leaves a box ticked that is ticked already, rather than turn it off",
-    ["Walk.steps.test.ts:618", "Walk.steps.test.ts:569"],
+    ["Walk.steps.test.ts:618"],
     async (t) => {
       const { anew, did, site, state } = await lab(t, (state) => ({
         "/": `<h1>Lab</h1><label><input type="checkbox" ${
@@ -971,12 +974,40 @@ const steps = [
         await t.until(() => did().length === 1, "the order is in")
         crash()
         const failure = await t.fails(stopping)
-        t.is(failure.sent, true, "whether something was sent")
         state.hangs = false
         const next = await browser.newPage(`${site.origin}/shop`)
         await browser.replay(next, failure.left!).catch(() => {})
         await t.sleep(500)
         t.is(did(), ["order"], "the orders")
+      })
+    }
+  ),
+  walk(
+    "may-be-done",
+    "Says of an act that it may have been done, where the tab was lost in the middle of it",
+    ["Walk.steps.test.ts:84", "Walk.steps.test.ts:164"],
+    async (t) => {
+      const { anew, did, site, state } = await lab(t, (state) => ({
+        "/shop": `<h1>Shop</h1><p><button onmousedown="did('order'); ${
+          state.hangs === true ? "const end = Date.now() + 25000; while (Date.now() < end);" : ""
+        }">Order</button></p>`
+      }))
+      const chrome = await running(t)
+      await t.open({ endpoint: chrome.endpoint }, async (browser) => {
+        const kept = await browser.record(async (page) => {
+          await page.goto(`${site.origin}/shop`)
+          await page.click("Order")
+          await t.until(() => did().length === 1, "it is done")
+        })
+        state.hangs = true
+        anew()
+        const tab = await browser.newPage(`${site.other}/shop`)
+        const crash = await crasher(t, chrome.endpoint, `${site.other}/shop`)
+        const stopping = browser.replay(tab, kept)
+        stopping.catch(() => {})
+        await t.until(() => did().length === 1, "the order is in")
+        crash()
+        t.is((await t.fails(stopping)).sent, true, "whether something was sent")
       })
     }
   ),
@@ -1007,7 +1038,7 @@ const steps = [
   walk(
     "where-it-stopped",
     "Says where it stopped, as something that can be kept in a file, and goes on from there without doing the rest again",
-    ["Walk.steps.test.ts:105", "Walk.steps.test.ts:134", "Walk.steps.test.ts:753"],
+    ["Walk.steps.test.ts:105", "Walk.steps.test.ts:753"],
     async (t) => {
       const { anew, did, site, state } = await lab(t, (state) => ({
         "/": `<h1>Lab</h1>${button("One")}<div id="two" ${state.isLate === true ? "hidden" : ""}>${
@@ -1113,7 +1144,7 @@ const steps = [
   walk(
     "live-page",
     "Ends, though the last act makes a page that never stops changing",
-    ["Walk.settle.test.ts:63", "Walk.settle.test.ts:99"],
+    ["Walk.settle.test.ts:63"],
     async (t) => {
       const { anew, did, site } = await lab(t, () => ({
         "/": `<h1>Lab</h1><p id="value">0</p>${
@@ -1136,6 +1167,207 @@ const steps = [
   )
 ]
 
+/** Records `act` on a page, changes the page by `turn`, and does it again. `first` and `after` are what each of them does. */
+const again = (
+  id: string,
+  says: string,
+  from: ReadonlyArray<string>,
+  page: (state: any) => string,
+  act: (page: Page, t: Test, did: () => ReadonlyArray<string>) => Promise<unknown>,
+  { after, expect, first, stops = false, texts = {}, turn = {} }: {
+    readonly first: ReadonlyArray<string>
+    readonly after: ReadonlyArray<string>
+    readonly stops?: boolean
+    readonly turn?: object
+    readonly texts?: Record<string, string>
+    /** What the old library is told that step 1 is to bring about. */
+    readonly expect?: object
+  }
+) =>
+  walk(id, says, from, async (t) => {
+    const { anew, did, site, state } = await lab(t, (state) => ({ "/": page(state) }))
+    await t.open({ patience: 1500 }, async (browser) => {
+      const plan = await browser.record(async (page) => {
+        await page.goto(site.origin)
+        await act(page, t, did)
+        await t.until(() => did().length === first.length, "all is done")
+      })
+      t.is(did(), first, "what the recording did")
+      const kept = expect === undefined ? plan : expecting(t, plan, 1, expect)
+      Object.assign(state, turn)
+      anew()
+      const failure = await browser.replay(await browser.newPage(), kept, { texts }).then(
+        () => undefined,
+        (error: Failure) => error
+      )
+      await t.sleep(1500) // for what the page does late
+      t.is(
+        did(),
+        after,
+        `what the replay did, which ${failure === undefined ? "went on" : `stopped: ${failure.message}`}`
+      )
+      if (failure === undefined) t.ok(!stops, "it should have stopped")
+      else {t.ok(
+          stops && ["not found", "ambiguous", "refused"].includes(failure.reason),
+          `it stopped: ${failure.message}`
+        )}
+    })
+  })
+
+const stricter = [
+  again(
+    "next-step-late",
+    "Presses the button of the next step only once that step is there, though the step before has one of the same name",
+    ["Walk.test.ts:111", "Walk.steps.test.ts:918"],
+    (state) =>
+      `<h1 id="at">Step 1</h1>${button("Continue", "go()")}<script>let step = 1
+        const go = () => { did("leaves-" + step); setTimeout(() => { at.textContent = "Step " + ++step }, ${
+        state.delay ?? 100
+      }) }</script>`,
+    async (page) => {
+      await page.click("Continue")
+      await page.waitFor({ role: "heading", name: "Step 2" })
+      await page.click("Continue")
+    },
+    { first: ["leaves-1", "leaves-2"], after: ["leaves-1", "leaves-2"], turn: { delay: 1200 } }
+  ),
+  again(
+    "another-item",
+    "Stops where the same address shows another thing by now, such as the next invoice to approve",
+    ["Walk.test.ts:111", "Walk.test.ts:652"],
+    ({ no = 17 }) => `<h1>Invoice ${no}</h1>${button("Approve", `did('${no}')`)}`,
+    (page) => page.click("Approve"),
+    { first: ["17"], after: [], stops: true, turn: { no: 18 } }
+  ),
+  again(
+    "gone-nested",
+    "Stops where the thing itself has gone, and what is left has the same button in the same form",
+    ["Walk.test.ts:111", "Walk.test.ts:144"],
+    ({ all = ["shirt", "mug"] }) =>
+      all.map((name: string) =>
+        `<article><h2>${name}</h2><form onsubmit="return false"><fieldset><legend>Size</legend>
+          <button type="button" onclick="did('${name}')">Add</button></fieldset></form></article>`
+      ).join(""),
+    async (page) => page.click(await nth(page, "button", "Add", 0)),
+    { first: ["shirt"], after: [], stops: true, turn: { all: ["mug"] } }
+  ),
+  again(
+    "unchanged-by-heading",
+    "Does the same again on a page that hasn't changed, where only the heading over each button says which it is",
+    ["Walk.test.ts:111", "Walk.test.ts:652"],
+    () =>
+      ["cap", "shirt", "mug"].map((name) => `<div><h2>${name}</h2>${button("Add to cart", `did('${name}')`)}</div>`)
+        .join(""),
+    async (page) => page.click(await nth(page, "button", "Add to cart", 1)),
+    { first: ["shirt"], after: ["shirt"] }
+  ),
+  again(
+    "column",
+    "Does the same again on a page that hasn't changed, where the column says which one of a row it is",
+    ["Walk.test.ts:111"],
+    () =>
+      `<table><thead><tr><th>Room</th><th>Monday</th><th>Tuesday</th></tr></thead><tbody>${
+        ["Aula", "Attic"].map((room) =>
+          `<tr><td>${room}</td>${
+            ["Monday", "Tuesday"].map((day) => `<td><button onclick="did('${room}-${day}')">Book</button></td>`).join(
+              ""
+            )
+          }</tr>`
+        ).join("")
+      }</tbody></table>`,
+    async (page) => page.click(await nth(page, "button", "Book", 1)),
+    { first: ["Aula-Tuesday"], after: ["Aula-Tuesday"] }
+  ),
+  again(
+    "hidden-twin",
+    "Isn't confused by a copy of the button that the page hides from people who listen to it",
+    ["Walk.test.ts:126"],
+    () => `<div aria-hidden="true">${button("Approve", "did('copy')")}</div>${button("Approve", "did('meant')")}`,
+    (page) => page.click({ role: "button", name: "Approve" }),
+    { first: ["meant"], after: ["meant"] }
+  ),
+  again(
+    "editor",
+    "Sends another message than the recorded one from an editor",
+    ["Walk.test.ts:579", "Walk.test.ts:652"],
+    () =>
+      `<form onsubmit="return false"><div id="editor" contenteditable="true" role="textbox" aria-label="Message" style="min-height:20px"></div>
+        <button type="button" onclick="did(editor.textContent)">Send</button></form>`,
+    async (page) => {
+      await page.fill({ role: "textbox", name: "Message" }, "Hello")
+      await page.click("Send")
+    },
+    { first: ["Hello"], after: ["Hi"], texts: { Message: "Hi" } }
+  ),
+  again(
+    "words-after",
+    "Finds a link in the navigation though a count further on in it has changed",
+    ["Walk.test.ts:652"],
+    ({ count = 0 }) =>
+      `<nav><a href="#offers" onclick="did('offers')">Offers</a> <a href="#cart">Cart (${count})</a></nav>`,
+    (page) => page.click({ role: "link", name: "Offers" }),
+    { first: ["offers"], after: ["offers"], turn: { count: 3 } }
+  ),
+  again(
+    "skips-and-keys",
+    "Presses a key on a box that it left alone, as it was ticked already",
+    ["Walk.steps.test.ts:618", "Walk.test.ts:453"],
+    ({ ticked = "" }) =>
+      `<label><input type="checkbox" ${ticked} onchange="did('box')" onkeydown="if (event.key === 'Enter') did('key')"> Breakfast</label>`,
+    async (page, t, did) => {
+      await page.click({ role: "checkbox", name: "Breakfast" })
+      await t.until(() => did().length === 1, "it is ticked")
+      await page.press("Enter")
+    },
+    { first: ["box", "key"], after: ["key"], turn: { ticked: "checked" }, expect: { _tag: "Checked", checked: true } }
+  ),
+  walk(
+    "left-without-texts",
+    "Never writes the recorded text when it goes on after a stop without the texts it was given",
+    ["Walk.steps.test.ts:134"],
+    async (t) => {
+      const { did, site, state } = await lab(t, (state) => ({
+        "/": `<div id="form" ${state.isLate === true ? "hidden" : ""}><p><label>City <input></label></p>${
+          button("Find", "did(document.querySelector('input').value)")
+        }</div>`
+      }))
+      await t.open({ patience: 1000 }, async (browser) => {
+        const kept = await browser.record(async (page) => {
+          await page.goto(site.origin)
+          await page.fill({ label: "City" }, "Rome")
+          await page.click("Find")
+          await t.until(() => did().length === 1, "it is done")
+        })
+        state.isLate = true
+        const tab = await browser.newPage()
+        const failure = await t.fails(browser.replay(tab, kept, { texts: { City: "Oslo" } }), "not found", "not usable")
+        await tab.evaluate(() => {
+          document.querySelector<HTMLElement>("#form")!.hidden = false
+        })
+        await browser.replay(tab, failure.left!).catch(() => {}) // to refuse is as good as to write the new one
+        await t.sleep(300)
+        t.ok(!did().slice(1).includes("Rome"), "it doesn't look for the recorded city")
+      })
+    }
+  ),
+  // Expected to pass on both.
+  walk(
+    "texts-then",
+    "Goes on once it has the text that was missing",
+    ["Walk.steps.test.ts:134"],
+    async (t) => {
+      const { url } = await portal(t)
+      await t.open({}, async (browser) => {
+        const kept = await recorded(t, browser, url, journeys.signin)
+        const tab = await browser.newPage()
+        const failure = await t.fails(browser.replay(tab, kept, { texts: { Username: "bob" } }))
+        const end = await browser.replay(tab, failure.left!, { texts: { Username: "bob", Password: "other" } })
+        await t.until(async () => await truth(end) === "signin:bob:5:0", "both fields have the new texts", 3000)
+      })
+    }
+  )
+]
+
 const none = (id: string, says: string, from: ReadonlyArray<string>, why: string) =>
   left(`walk.${id}`, says, features, from, why)
 const expectations =
@@ -1147,6 +1379,7 @@ export default [
   ...changed,
   ...input,
   ...steps,
+  ...stricter,
   none("saved-version", "Refuses a saved plan that another version wrote", ["Walk.test.ts:304"], receipts),
   none(
     "canceled",
@@ -1157,7 +1390,7 @@ export default [
   none(
     "checked",
     "Says a step is done only when the page shows what the step was to bring about",
-    ["Walk.navigation.test.ts:172", "Walk.steps.test.ts:565"],
+    ["Walk.navigation.test.ts:172", "Walk.steps.test.ts:565", "Walk.steps.test.ts:569"],
     expectations
   ),
   none(
@@ -1171,6 +1404,12 @@ export default [
     "Refuses what a step can never bring about, such as a ticked link, before it does anything",
     ["Walk.steps.test.ts:376"],
     expectations
+  ),
+  none(
+    "restless",
+    "Doesn't begin the next act on a page that never comes to rest",
+    ["Walk.settle.test.ts:99"],
+    "The new one goes on after a while, as its documentation says: a page is settled after 5 seconds at most"
   ),
   none(
     "not-its-own",

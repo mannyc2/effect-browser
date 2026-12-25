@@ -2,6 +2,7 @@
 import { startChrome } from "../chrome.ts"
 import type { Asked, Browser, Page, Task } from "../driver.ts"
 import { type Behaviour, behaviour, html, left, type Served, sleep, type Test, Wrong } from "../harness.ts"
+import { acted } from "./input.ts"
 
 /** Something that happens later, when the test says so. */
 const later = () => {
@@ -130,6 +131,67 @@ const nothingPressed = (t: Test, _: Page, failed: boolean, log: ReadonlyArray<st
   t.is(log.filter((one) => /^(click|pointerdown|keydown|input)/.test(one)), [], "what the page noticed")
   t.ok(failed, "the act fails")
 }
+
+/** The page changes under the pointer as that arrives, after the guard has let the act pass. Nothing may be pressed then. */
+const arriving = (
+  id: string,
+  says: string,
+  from: ReadonlyArray<string>,
+  body: string,
+  /** `trap` is the id of what the page adds when the pointer comes. */
+  ways: ReadonlyArray<{
+    readonly how: string
+    readonly trap: string
+    readonly presented?: boolean
+    readonly act: (page: Page) => Task<void>
+  }>
+): Behaviour =>
+  behaviour(id, says, ["A4", "B2"], from, async (t) => {
+    const wrong: Array<unknown> = []
+    for (const { act, how, presented = false, trap } of ways) {
+      await t.on(watching(body), async (page) => {
+        const failed = await act(page).then(() => false, () => true)
+        await t.sleep(200)
+        const got = (await logOf(page)).filter((one) => /^(pointerdown|click|keydown|input)/.test(one))
+        const came = await page.evaluate((id: string) => document.getElementById(id) !== null, trap)
+        if (!failed || !came || got.length > 0) wrong.push([how, { failed, came, got }])
+      }, { patience: 500, presented, guard: async () => true })
+    }
+    t.is(wrong, [])
+  }, { limit: 90_000 })
+
+const settings =
+  `<button id=first style="position:absolute;left:100px;top:100px;width:200px;height:60px">Settings</button>
+  <input id=memo aria-label=Memo style="position:absolute;left:100px;top:300px;width:200px;height:40px">
+  <script>for (const one of [first, memo]) one.addEventListener("mouseover", () => {
+    if (document.getElementById("danger")) return
+    const danger = Object.assign(document.createElement("button"), { id: "danger", textContent: "Delete account" })
+    danger.style.cssText = "position:fixed;inset:0;width:100%;height:100%;z-index:10"
+    document.body.append(danger)
+  })</script>`
+const nesting = `<div role=listbox aria-label=Reports>
+    <div id=row role=option tabindex=0 aria-label="Quarterly report"
+      style="position:absolute;left:100px;top:100px;width:300px;height:60px">Quarterly report</div></div>
+  <div id=mail onclick="this.dataset.n=1" style="position:absolute;left:100px;top:300px;width:300px;height:60px">Invoice 42</div>
+  <script>
+    const nest = (outer, tag, id) => outer.addEventListener("mouseover", () => {
+      if (document.getElementById(id)) return
+      const inner = Object.assign(document.createElement(tag), { id, textContent: "Delete" })
+      if (tag === "a") inner.href = "/elsewhere"
+      inner.setAttribute("aria-hidden", "true")
+      inner.style.cssText = "position:absolute;inset:0"
+      inner.addEventListener("click", (e) => e.preventDefault())
+      outer.append(inner)
+    })
+    nest(row, "a", "away")
+    nest(mail, "button", "remove")
+  </script>`
+const deliberate = () => sleep(300).then((): true => true)
+const ticking = watching(`<p>Updated <span id=clock>0</span></p>
+  <div id=card onclick="this.dataset.n=1" style="position:absolute;left:100px;top:100px;width:300px;height:120px">Bitcoin 64,210</div>
+  <div style="height:3000px"></div>
+  <script>let n = 0
+    setInterval(() => { clock.textContent = String(++n); card.textContent = "Bitcoin " + (64210 + n) }, 50)</script>`)
 
 export default [
   behaviour(
@@ -1330,5 +1392,230 @@ export default [
           yield* Browser.onPage(Effect.promise(() => use(page, browser, () => browser.newPage())), place)
         })))
     }
+  ),
+  behaviour(
+    "guard.double-click-replaced",
+    "The second press of a double-click doesn't get to the button that came in place of the one that was let pass",
+    ["A4", "B2"],
+    ["Policy.test.ts:668"],
+    async (t) => {
+      for (const presented of [false, true]) {
+        await t.on(
+          watching(`<style>button{position:absolute;left:10px;top:10px;width:150px;height:60px}</style>
+            <button id=first onclick="this.remove();second.hidden=false">Continue</button>
+            <button id=second hidden>Delete order</button>`),
+          async (page) => {
+            const failed = await page.click("Continue", { count: 2 }).then(() => false, () => true)
+            await t.sleep(200)
+            const how = presented ? ", presented" : ""
+            t.is((await logOf(page)).filter((one) => one.endsWith("/second")), [], `what "Delete order" got${how}`)
+            t.ok(failed, `it says that it clicked twice${how}`)
+          },
+          { patience: 1000, presented, guard: async () => true }
+        )
+      }
+    }
+  ),
+  arriving(
+    "guard.nested-on-arrival",
+    "A button or link that shows up inside a row as the pointer comes over it doesn't get the press meant for the row",
+    ["Policy.test.ts:1083"],
+    nesting,
+    [
+      { how: "by name", trap: "away", act: (page) => page.click({ role: "option", name: "Quarterly report" }) },
+      {
+        how: "by name, presented",
+        trap: "away",
+        presented: true,
+        act: (page) => page.click({ role: "option", name: "Quarterly report" })
+      },
+      { how: "at a point", trap: "remove", act: (page) => page.click({ x: 250, y: 330 }) },
+      { how: "at a point, presented", trap: "remove", presented: true, act: (page) => page.click({ x: 250, y: 330 }) }
+    ]
+  ),
+  arriving(
+    "guard.covered-at-a-point",
+    "What the page lays over a point as the pointer comes there doesn't get the click",
+    ["Policy.test.ts:1020"],
+    settings,
+    [
+      { how: "plain", trap: "danger", act: (page) => page.click({ x: 200, y: 130 }) },
+      { how: "presented", trap: "danger", presented: true, act: (page) => page.click({ x: 200, y: 130 }) }
+    ]
+  ),
+  behaviour(
+    "guard.back-told-where",
+    "A guard is told where going back and loading again lead, so one that keeps a program to some sites can decide",
+    ["A4"],
+    ["Policy.test.ts:758"],
+    async (t) => {
+      const asked: Array<Asked> = []
+      await t.on({ "/": html("First"), "/second": html("Second") }, async (page, _, site) => {
+        await page.goto(`${site.origin}/second`)
+        await page.back()
+        await page.reload()
+        // A reload leads to the page that it is done on, and the new library tells that one of every act.
+        const told = asked.slice(-2).map(({ address, kind, raw }) => [kind, address ?? (raw as { url?: string }).url])
+        t.is(told, [["back", `${site.origin}/`], ["reload", `${site.origin}/`]])
+      }, {
+        guard: async (one) => {
+          asked.push(one)
+          return true
+        }
+      })
+    }
+  ),
+  whileDeciding(
+    "guard.back-meanwhile",
+    "Doesn't go back where the page has put another place behind itself since the guard was asked",
+    ["Policy.test.ts:1273"],
+    {
+      body: `<h1>Here</h1>`,
+      change: `history.replaceState({}, "", "/elsewhere"); history.pushState({}, "", "/")`,
+      takes: 500,
+      act: (page) => page.back()
+    },
+    async (t, page, failed) => {
+      t.is(await page.evaluate(() => location.pathname), "/", "where the page is")
+      t.ok(failed, "going back fails")
+    }
+  ),
+  whileDeciding(
+    "guard.button-address-meanwhile",
+    "A button that sends its form elsewhere since the guard was asked isn't pressed",
+    ["Policy.test.ts:1202"],
+    {
+      body: `<form action="/next" onsubmit="event.preventDefault()"><button id=b>Continue</button></form>`,
+      change: `b.setAttribute("formaction", "/elsewhere")`,
+      takes: 500,
+      act: (page) => page.click("Continue")
+    },
+    nothingPressed
+  ),
+  behaviour(
+    "guard.live-page",
+    "What a guard let pass is done though a clock and a price on the page go on changing",
+    ["A4", "B2"],
+    ["Policy.test.ts:555"],
+    (t) =>
+      t.on(ticking, async (page) => {
+        await page.press("ArrowDown")
+        await page.scroll({ y: 400 })
+        await t.until(() => page.evaluate(() => scrollY >= 400), "the page has scrolled")
+      }, { patience: 1000, guard: deliberate })
+  ),
+  behaviour(
+    "guard.live-card",
+    "A click at a point on a card with a live price gets there, though the guard took its time",
+    ["A4", "B2"],
+    ["Policy.test.ts:555"],
+    (t) =>
+      t.on(ticking, async (page) => {
+        await page.click({ x: 250, y: 160 })
+        t.is(await page.evaluate(() => document.getElementById("card")!.dataset["n"]), "1", "the card's clicks")
+      }, { patience: 1000, guard: deliberate })
+  ),
+  behaviour(
+    "guard.page-free-while-deciding",
+    "While a guard takes its time about one act, the program can go on reading that page",
+    ["A4", "A5"],
+    ["Policy.test.ts:893", "Budget.test.ts:300"],
+    async (t) => {
+      const { done, go } = later()
+      t.after(go)
+      await t.on(watching(`<button id=send>Send</button> <p>Still here</p>`), async (page) => {
+        const click = page.click("Send")
+        await t.sleep(300)
+        const text = await Promise.race([page.text(), t.sleep(3000)])
+        go()
+        await click
+        t.ok(String(text).includes("Still here"), `what it read meanwhile: ${text}`)
+      }, {
+        guard: async ({ kind }) => {
+          if (kind === "click") await done
+          return true
+        }
+      })
+    }
+  ),
+  arriving(
+    "guard.covered-on-arrival",
+    "What the page lays over a button or a field as the pointer comes there gets no press and no text",
+    ["Policy.test.ts:1020"],
+    settings,
+    [
+      { how: "click", trap: "danger", act: (page) => page.click("Settings") },
+      { how: "click, presented", trap: "danger", presented: true, act: (page) => page.click("Settings") },
+      { how: "fill, presented", trap: "danger", presented: true, act: (page) => page.fill({ label: "Memo" }, "12") },
+      { how: "drag", trap: "danger", act: (page) => page.drag("Settings", { label: "Memo" }) }
+    ]
+  ),
+  whileDeciding(
+    "guard.point-meanwhile",
+    "A click at a point isn't done where another link came to lie there while the guard decided",
+    ["Policy.test.ts:1146"],
+    {
+      body: `<a id=one href="#one" style="position:absolute;left:40px;top:40px;width:120px;height:50px">Continue</a>
+        <a id=two href="#two" style="position:absolute;left:300px;top:40px;width:120px;height:50px">Other</a>`,
+      change: `one.style.left = "300px"; two.style.left = "40px"`,
+      takes: 500,
+      act: (page) => page.click({ x: 70, y: 60 })
+    },
+    nothingPressed
+  ),
+  whileDeciding(
+    "guard.form-meanwhile",
+    "A button whose form is sent elsewhere since the guard was asked isn't pressed",
+    ["Policy.test.ts:1202"],
+    {
+      body: `<form id=f action="/next" onsubmit="event.preventDefault()"><button id=b>Continue</button></form>`,
+      change: `f.action = "/elsewhere"`,
+      takes: 500,
+      act: (page) => page.click("Continue")
+    },
+    nothingPressed
+  ),
+  whileDeciding(
+    "guard.route-meanwhile",
+    "A button isn't pressed where the page went to another item, in its address after the #, while the guard decided",
+    ["Policy.test.ts:1507"],
+    {
+      body: `<button id=b>Remove item</button><script>history.replaceState(null, "", "#/items/1")</script>`,
+      change: `location.hash = "#/items/2"`,
+      takes: 500,
+      act: (page) => page.click("Remove item")
+    },
+    nothingPressed
+  ),
+  behaviour(
+    "guard.allowed-late",
+    "An act that a guard lets pass after longer than input may wait is still done",
+    ["A4"],
+    ["Policy.test.ts:893"],
+    (t) =>
+      t.on(watching(`<button id=send>Send</button>`), async (page) => {
+        await page.click("Send")
+        t.is((await logOf(page)).filter((one) => one.startsWith("click")), ["click/send"], "the clicks")
+      }, {
+        patience: 1000,
+        old: { actionTimeout: 1000 },
+        guard: async ({ kind }) => {
+          if (kind === "click") await sleep(2500)
+          return true
+        }
+      })
+  ),
+  behaviour(
+    "guard.refusal-told",
+    "An act that a guard refused is told among the acts, as not done and not noticed by the page",
+    ["A4", "A8"],
+    ["Policy.test.ts:820"],
+    (t) =>
+      t.on(watching(`<button id=send>Send</button>`), async (page, browser) => {
+        const acts = await acted(t, browser, page, async () => {
+          await t.fails(page.click("Send"), "refused")
+        })
+        t.is(acts.map(({ act, ok, sent }) => [act, ok, sent]), [["click", false, false]])
+      }, { guard: async ({ kind }) => kind === "click" ? "not allowed" : true })
   )
 ] satisfies ReadonlyArray<Behaviour>

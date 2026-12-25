@@ -318,5 +318,118 @@ export default [
     name: "there is no limit on tabs",
     edits: [{ file: `${src}/Browser.ts`, from: "maxPages === undefined\n      ? opened", to: "true\n      ? opened" }],
     fails: ["guard.tab-limit"]
+  },
+  {
+    name: "the second press of a double-click goes to whatever is there",
+    edits: [{ file: `${src}/internal/input/actions.ts`, from: "if (index > 1)", to: "if (index > 9)" }],
+    fails: ["guard.double-click-replaced"]
+  },
+  {
+    name: "a control inside the approved one may get the press",
+    edits: [{
+      file: `${src}/internal/input/guard.inpage.ts`,
+      from: "const nested = nestedControl(element, hit);",
+      to: "const nested = nestedControl(element, element);"
+    }],
+    fails: ["guard.nested-on-arrival"]
+  },
+  {
+    name: "nobody looks what is at the point when it is pressed",
+    edits: [{
+      file: `${src}/internal/input/guard.inpage.ts`,
+      from: "JSON.stringify(bindings(current.targets)) !== JSON.stringify(bindings(prepared.targets))",
+      to: "false"
+    }, {
+      file: `${src}/internal/input/guard.inpage.ts`,
+      from: "if (element === undefined || hit === null || !receives(element, hit))",
+      to: "if (element === undefined || hit === null)"
+    }],
+    fails: ["guard.covered-at-a-point", "guard.point-meanwhile"]
+  },
+  {
+    name: "a guard isn't told where back leads",
+    edits: [{
+      file: `${src}/internal/page/navigation.ts`,
+      from: "{ destination: Url.redact(previous.url) }",
+      to: "{}"
+    }],
+    fails: ["guard.back-told-where"]
+  },
+  {
+    name: "nobody looks again where back leads",
+    edits: [{
+      file: `${src}/internal/page/navigation.ts`,
+      from: "const latest = yield* history;",
+      to: "const latest = before;"
+    }],
+    fails: ["guard.back-meanwhile"]
+  },
+  {
+    name: "an approval is for the page's very words",
+    edits: [{
+      file: `${src}/internal/input/guard.inpage.ts`,
+      from: "url: boundUrl(location.href),",
+      to: `url: boundUrl(location.href) + "?" + document.body.innerText,`
+    }],
+    fails: ["guard.live-page", "guard.live-card"]
+  },
+  {
+    name: "a guard that decides keeps its page's turn",
+    edits: [{
+      file: `${src}/internal/input/perform.ts`,
+      from: "yield* guard(plan.request).pipe(",
+      to: "yield* lane.write(name, Duration.minutes(5))(guard(plan.request)).pipe("
+    }],
+    fails: ["guard.page-free-while-deciding"]
+  },
+  {
+    name: "what covers the approved thing may get the press",
+    edits: [{
+      file: `${src}/internal/input/guard.inpage.ts`,
+      from: "if (element === undefined || hit === null || !receives(element, hit))",
+      to: "if (element === undefined || hit === null)"
+    }],
+    fails: ["guard.covered-on-arrival"]
+  },
+  {
+    name: "nobody looks again where a form is sent",
+    edits: [{
+      file: `${src}/internal/input/guard.inpage.ts`,
+      from: "form === null ? null : boundUrl(form.action),",
+      to: "null,"
+    }, {
+      file: `${src}/internal/input/guard.inpage.ts`,
+      from: "formDestination === undefined ? undefined : boundUrl(formDestination),",
+      to: "undefined,"
+    }, {
+      file: `${src}/internal/input/guard.inpage.ts`,
+      from: ": boundUrl(current.destination) !== boundUrl(prepared.destination)) ||",
+      to: ": false) ||"
+    }],
+    fails: ["guard.form-meanwhile", "guard.button-address-meanwhile"]
+  },
+  {
+    name: "a page's route counts as a place on the page",
+    edits: [{
+      file: `${src}/internal/input/guard.inpage.ts`,
+      from: "return hash === -1 || /^#[/!]/.test(url.slice(hash)) ? url : url.slice(0, hash);",
+      to: "return hash === -1 ? url : url.slice(0, hash);"
+    }],
+    fails: ["guard.route-meanwhile"]
+  },
+  {
+    name: "the guard's time counts as input's own",
+    edits: [{
+      file: `${src}/internal/input/perform.ts`,
+      from: "yield* guard(plan.request).pipe(",
+      to:
+        "yield* guard(plan.request).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => timedOut(name, timeout) }),"
+    }],
+    fails: ["guard.allowed-late"]
+  },
+  {
+    name: "a refused act is told as done",
+    edits: [{ file: `${src}/internal/input/perform.ts`, from: "ok: Exit.isSuccess(exit),", to: "ok: true," }],
+    fails: ["guard.refusal-told"]
   }
 ] satisfies ReadonlyArray<Break>

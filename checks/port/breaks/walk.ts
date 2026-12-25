@@ -55,7 +55,14 @@ export default [
   {
     name: "surroundings don't count",
     edits: [anywhere],
-    fails: ["walk.gone", "walk.gone-by-heading", "walk.gone-long-row", "walk.bounded"]
+    fails: [
+      "walk.gone",
+      "walk.gone-by-heading",
+      "walk.gone-long-row",
+      "walk.next-step-late",
+      "walk.another-item",
+      "walk.gone-nested"
+    ]
   },
   {
     name: "surroundings don't count, and the first will do",
@@ -67,7 +74,9 @@ export default [
       "walk.added-by-heading",
       "walk.as-cards",
       "walk.exact-first",
-      "walk.twice"
+      "walk.twice",
+      "walk.unchanged-by-heading",
+      "walk.column"
     ]
   },
   {
@@ -116,7 +125,7 @@ export default [
   {
     name: "a name doesn't count",
     edits: [{ file: `${walk}/targets.ts`, from: "    name: subject.name,", to: "" }, theFirst, anywhere],
-    fails: ["walk.renamed", "walk.replayed", "walk.gone-long-name"]
+    fails: ["walk.renamed", "walk.replayed", "walk.gone-long-name", "walk.added-field"]
   },
   {
     name: "a secret goes into any field",
@@ -146,7 +155,7 @@ export default [
       from: "into:\n                step.subject === undefined ? undefined : (yield* locate(page, step.subject)).ref,",
       to: "into: undefined,"
     }],
-    fails: ["walk.focus", "walk.focus-safe", "walk.added-field"]
+    fails: ["walk.focus", "walk.focus-safe"]
   },
   {
     name: "how something was clicked isn't kept",
@@ -216,10 +225,10 @@ export default [
     name: "a ticked box is clicked again",
     edits: [{
       file: `${walk}/execute.ts`,
-      from: ": Effect.succeed(found.state.checked === expected.checked),",
-      to: ": Effect.succeed(found.state.checked === undefined),"
+      from: `if (held) return yield* receipt("skipped");`,
+      to: `if (held && index < 0) return yield* receipt("skipped");`
     }],
-    fails: ["walk.skips"]
+    fails: ["walk.skips", "walk.skips-and-keys"]
   },
   {
     name: "what may have been done is done again",
@@ -229,6 +238,17 @@ export default [
       to: "const unresolved = false;"
     }],
     fails: ["walk.once"]
+  },
+  {
+    name: "what may have been done counts as not done",
+    edits: [{
+      file: `${walk}/execute.ts`,
+      from: `error.value.dispatched) {
+        input = "unknown";`,
+      to: `error.value.dispatched) {
+        input = "unsent";`
+    }],
+    fails: ["walk.may-be-done"]
   },
   {
     name: "nothing is done again",
@@ -269,5 +289,41 @@ export default [
     return yield* receipt(expected === undefined ? "taken" : "verified");`
     }],
     fails: ["walk.live-page"]
+  },
+  {
+    name: "a copy hidden from the outline counts",
+    edits: [{
+      file: "browser/src/internal/reading/walk.inpage.ts",
+      from: `element.getAttribute("aria-hidden") === "true"`,
+      to: `element.tagName === ""`
+    }],
+    fails: ["walk.hidden-twin"]
+  },
+  {
+    name: "all words around count",
+    edits: [{
+      file: "browser/src/internal/reading/context.inpage.ts",
+      from: "textBeside(element, scope, true)",
+      to: "textBeside(element, scope, false)"
+    }],
+    fails: ["walk.words-after"]
+  },
+  {
+    name: "what is written in an editor counts",
+    edits: [{
+      file: "browser/src/internal/reading/context.inpage.ts",
+      from: "(isHtml(parent) && parent.isContentEditable) ||",
+      to: ""
+    }],
+    fails: ["walk.editor"]
+  },
+  {
+    name: "after a stop there is nothing left",
+    edits: [{
+      file: `${walk}/execute.ts`,
+      from: `const start = typeof from === "number" ? from : from.step;`,
+      to: `const start = typeof from === "number" ? from : until;`
+    }],
+    fails: ["walk.texts-then"]
   }
 ] satisfies ReadonlyArray<Break>

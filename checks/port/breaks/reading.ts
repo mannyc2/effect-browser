@@ -377,5 +377,32 @@ export default [
     "still-on-stalled-connection",
     "still-idle-art",
     "still-page-closes"
-  )
+  ),
+  one(
+    "a part of a picture is no link",
+    "browser/src/internal/input/targets.inpage.ts",
+    `element.localName === "a" || element.localName === "area"`,
+    `element.localName === "a"`,
+    "guard-image-map"
+  ),
+  one(
+    "Enter sends a form only from a field for text",
+    "browser/src/internal/input/guard.inpage.ts",
+    `!["button", "reset", "submit", "image", "file", "color", "hidden"].includes(control.type) &&`,
+    `!["button", "reset", "submit", "image", "file", "color", "hidden", "checkbox", "radio", "range"].includes(control.type) &&`,
+    "guard-enter-odd"
+  ),
+  {
+    name: "a guard isn't told what is around a button",
+    edits: [{
+      file: "browser/src/internal/input/evidence.inpage.ts",
+      from: `...(dialogName === "" ? {} : { dialog: dialogName }),`,
+      to: ""
+    }, {
+      file: "browser/src/internal/input/evidence.inpage.ts",
+      from: `...(nearby === "" ? {} : { nearby }),`,
+      to: ""
+    }],
+    fails: ["reading.guard-where"]
+  }
 ] satisfies ReadonlyArray<Break>

@@ -1589,5 +1589,80 @@ export default [
     ["A5"],
     ["Ready.test.ts:625"],
     "Only so where the connection refuses to let a tab believe that it is in front, which no Chrome does."
+  ),
+  behaviour(
+    "reading.guard-image-map",
+    "A guard is told where a click at a point leads also for a link in a drawing and for a part of a picture",
+    ["C2"],
+    ["Policy.test.ts:416"],
+    async (t) => {
+      const asked: Array<Asked> = []
+      await t.on(
+        html(
+          `<svg width="300" height="100" style="display:block"><a href="/drawn"><rect width="300" height="100" fill="red"/></a></svg>
+          <img usemap="#map" width="300" height="100" style="display:block" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==">
+          <map name="map"><area shape="rect" coords="0,0,300,100" href="/mapped" alt="Shop"></map>`
+        ),
+        async (page, _, site) => {
+          await t.fails(page.click({ x: 150, y: 50 }), "refused")
+          await t.fails(page.click({ x: 150, y: 150 }), "refused")
+          t.is(asked.slice(-2).map(({ address }) => address), [`${site.origin}/drawn`, `${site.origin}/mapped`])
+        },
+        { guard: refusing(asked) }
+      )
+    }
+  ),
+  behaviour(
+    "reading.guard-enter-odd",
+    "It is told so too with the cursor on a box or a slider, and where the form's first button sends it elsewhere",
+    ["C2"],
+    ["Policy.test.ts:379", "Policy.test.ts:514"],
+    async (t) => {
+      const asked: Array<Asked> = []
+      await t.on(
+        html(
+          `<form action="/orders"><input type="checkbox" id="a" aria-label="A"><input type="radio" id="b" aria-label="B">
+          <input type="range" id="c" aria-label="C"><button>Go</button></form>
+          <form action="/save"><input id="d" aria-label="D"><input type="image" alt="Pay" formaction="/pay"><button>Save</button></form>`
+        ),
+        async (page, _, site) => {
+          const told: Array<unknown> = []
+          for (const id of ["a", "b", "c", "d"]) {
+            await inPage(page, `document.getElementById("${id}").focus()`)
+            await t.fails(page.press("Enter"), "refused")
+            told.push([asked.at(-1)?.name, asked.at(-1)?.address])
+          }
+          const orders = `${site.origin}/orders`
+          t.is(told, [["A", orders], ["B", orders], ["C", orders], ["D", `${site.origin}/pay`]])
+        },
+        { guard: refusing(asked) }
+      )
+    }
+  ),
+  behaviour(
+    "reading.guard-where",
+    "Of several buttons with the same name, a guard is told which item or dialog each is in",
+    ["C2", "A4"],
+    ["Policy.test.ts:167"],
+    async (t) => {
+      const asked: Array<Asked> = []
+      await t.on(
+        html(
+          `<ul><li>Alex, editor <button>Remove</button></li><li>Sam, owner <button>Remove</button></li></ul>
+          <dialog open aria-label="Delete repository" style="position:static"><p>This is for good.</p><button>Remove</button></dialog>`
+        ),
+        async (page) => {
+          for (const one of await page.find({ role: "button", name: "Remove" })) {
+            await t.fails(page.click(one), "refused")
+          }
+          const places = ["Alex", "Sam", "Delete repository"]
+          t.is(
+            asked.slice(-3).map(({ raw }) => places.filter((place) => JSON.stringify(raw).includes(place))),
+            places.map((place) => [place])
+          )
+        },
+        { guard: refusing(asked) }
+      )
+    }
   )
 ]

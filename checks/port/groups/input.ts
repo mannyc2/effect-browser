@@ -928,5 +928,141 @@ export default [
     ["B1"],
     ["Input.test.ts:113", "Input.test.ts:179", "Input.test.ts:207"],
     "the page gets the pace that the program sent: `performed.slow-connection` tests it as a page notices it"
+  ),
+  behaviour(
+    "input.secret-once-focused",
+    "Keeps what it typed to itself also where the field becomes one for a password only as it gets the cursor",
+    ["B1", "A8"],
+    ["Policy.test.ts:282"],
+    (t) =>
+      t.on(html(`<label>PIN <input id="pin" onfocus="this.type='password'"></label>`), async (page, browser) => {
+        const acts = await acted(t, browser, page, async () => {
+          await page.fill({ label: "PIN" }, "4321")
+        })
+        t.is(await valueOf(page, "pin"), "4321")
+        t.is(acts.map(({ act, name, ok }) => [act, name, ok]), [["type", "PIN", true]])
+        t.ok(!JSON.stringify(acts).includes("4321"), "the PIN shows in what is told")
+      })
+  ),
+  behaviour(
+    "input.cursor-moves-while-typing",
+    "Where the page moves the cursor to a button in the middle of the typing, no space or letter presses that button",
+    ["B1", "B2", "B3"],
+    ["Policy.test.ts:618"],
+    async (t) => {
+      for (const presented of [false, true]) {
+        await t.on(
+          html(`${noting}<label>Query <input id="query"></label> <button id="danger">Delete order</button>
+            <script>query.addEventListener("input", () => danger.focus())</script>`),
+          async (page) => {
+            const failed = await page.fill({ label: "Query" }, "a b").then(() => false, () => true)
+            await t.sleep(200)
+            const how = presented ? "presented" : "plain"
+            // The release of the last letter may still come there.
+            const got = (await seen(page, "keydown", "click")).filter(({ on }) => on === "danger")
+            t.is(got.map(({ key, type }) => [type, key]), [], `what the button got, ${how}`)
+            t.ok(failed || await valueOf(page, "query") === "a b", `it says that it typed all, ${how}`)
+          },
+          { patience: 1000, presented, guard: async () => true }
+        )
+      }
+    }
+  ),
+  behaviour(
+    "input.click-then-read-whole",
+    "After a click to a page that comes in two parts, what the program reads next has the second one too",
+    ["A5", "B1"],
+    ["Page.test.ts:1116"],
+    (t) =>
+      t.on({
+        "/": html(`<h1>Start</h1><a href="/parts">Go</a>`),
+        "/parts": async (_, response) => {
+          response.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+          response.write("<!doctype html><title>Parts</title><h1>The top</h1>")
+          await t.sleep(300)
+          response.end("<p>The bottom</p>")
+        }
+      }, async (page) => {
+        await page.click("Go")
+        const text = await page.text()
+        t.ok(text.includes("The bottom"), `it read ${JSON.stringify(text)}`)
+      })
+  ),
+  behaviour(
+    "input.button-in-option",
+    "Presses a button that lets the pointer through to the option around it, as a click there does",
+    ["B1"],
+    ["Policy.test.ts:1113"],
+    (t) =>
+      t.on(
+        html(`<div role="option" aria-label="Report" onclick="document.title='opened'"
+          style="position:absolute;left:100px;top:100px;width:300px;height:60px">
+          <button style="pointer-events:none;width:100%;height:100%">Open</button></div>`),
+        async (page) => {
+          await page.click({ role: "button", name: "Open" })
+          t.is(await page.title(), "opened")
+        },
+        { patience: 1000 }
+      )
+  ),
+  behaviour(
+    "input.scroll-spy",
+    "Presses buttons out of view on a page that writes the place it is scrolled to into its address",
+    ["B1", "B2"],
+    ["Policy.test.ts:1482"],
+    async (t) => {
+      const far = `<div style="height:2500px"></div>`
+      const ways = [{}, { guard: async () => true as const }, { guard: async () => true as const, presented: true }]
+      for (const way of ways) {
+        await t.on(
+          html(`<h1>Top</h1>${far}<button id="one" onclick="this.dataset.n=1">Act</button>${far}
+            <button id="two" onclick="this.dataset.n=1">Send</button>${far}
+            <script>addEventListener("scroll", () => history.replaceState(null, "", "#y" + Math.round(scrollY / 500)))</script>`),
+          async (page) => {
+            await page.click("Act")
+            await page.click("Send")
+            const got = await page.evaluate(() => ["one", "two"].map((id) => document.getElementById(id)!.dataset["n"]))
+            t.is(got, ["1", "1"], `the clicks, ${Object.keys(way).join(" and ") || "plain"}`)
+          },
+          way
+        )
+      }
+    }
+  ),
+  behaviour(
+    "input.back-same-address",
+    "Goes back one step in a page whose steps all have the same address",
+    ["A5"],
+    ["Policy.test.ts:1600"],
+    (t) =>
+      t.on(html("<h1>Steps</h1>"), async (page, _, site) => {
+        await page.evaluate(() => {
+          history.replaceState({ step: "first" }, "", location.href)
+          history.pushState({ step: "second" }, "", location.href)
+        })
+        await page.back()
+        t.is(await page.evaluate(() => history.state?.step), "first")
+        t.is(await page.url(), `${site.origin}/`)
+      })
+  ),
+  behaviour(
+    "input.select-what-isnt-there",
+    "Choosing what a list doesn't have, or in something that is no list, fails and changes nothing",
+    ["B1"],
+    ["Policy.test.ts:1398"],
+    (t) =>
+      t.on(
+        html(
+          `<label>Coin <select id="coin" onchange="document.title='changed'"><option>Bitcoin</option><option>Ether</option>
+          </select></label> <button>First</button>`
+        ),
+        async (page) => {
+          const none = await t.fails(page.select({ label: "Coin" }, "Dogecoin"), "not found", "not usable")
+          const other = await t.fails(page.select("First", "Bitcoin"), "not usable")
+          t.is([none.sent, other.sent], [false, false], "whether the page may have noticed")
+          t.is([await valueOf(page, "coin"), await page.title()], ["Bitcoin", "Test"])
+        },
+        { patience: 500 }
+      )
   )
 ]
