@@ -55,7 +55,7 @@ export default [
   {
     name: "surroundings don't count",
     edits: [anywhere],
-    fails: ["walk.gone", "walk.gone-by-heading", "walk.bounded"]
+    fails: ["walk.gone", "walk.gone-by-heading", "walk.gone-long-row", "walk.bounded"]
   },
   {
     name: "surroundings don't count, and the first will do",
@@ -116,7 +116,7 @@ export default [
   {
     name: "a name doesn't count",
     edits: [{ file: `${walk}/targets.ts`, from: "    name: subject.name,", to: "" }, theFirst, anywhere],
-    fails: ["walk.renamed", "walk.replayed"]
+    fails: ["walk.renamed", "walk.replayed", "walk.gone-long-name"]
   },
   {
     name: "a secret goes into any field",
@@ -146,7 +146,16 @@ export default [
       from: "into:\n                step.subject === undefined ? undefined : (yield* locate(page, step.subject)).ref,",
       to: "into: undefined,"
     }],
-    fails: ["walk.focus", "walk.focus-safe"]
+    fails: ["walk.focus", "walk.focus-safe", "walk.added-field"]
+  },
+  {
+    name: "how something was clicked isn't kept",
+    edits: [{
+      file: `${walk}/record.ts`,
+      from: "const value = action.value;",
+      to: `const value = action.value._tag === "Click" ? { ...action.value, options: undefined } : action.value;`
+    }],
+    fails: ["walk.every-kind"]
   },
   {
     name: "a text takes the place of the one before",

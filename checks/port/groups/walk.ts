@@ -38,7 +38,7 @@ const list = <A>(
     : turn === "added"
     ? [added, ...items]
     : turn === "reorder"
-    ? items.toReversed()
+    ? [...items.slice(-1), ...items.slice(0, -1)] // so that even the one in the middle has another place
     : items
 
 const coins: ReadonlyArray<readonly [string, string]> = [["BTC", "$97,000"], ["ETH", "$3,105"], ["SOL", "$180"]]
@@ -487,7 +487,13 @@ const changed = [
     "added",
     "Finds the right one where a new one like it was put before it",
     ["Walk.test.ts:652"],
-    goesOn("added", "buy", "read", "search", "team", "signin")
+    goesOn("added", "buy", "read", "search", "team")
+  ),
+  walk(
+    "added-field",
+    "Fills in a form that has got one more field since",
+    ["Walk.test.ts:652"],
+    goesOn("added", "signin")
   ),
   walk(
     "added-by-heading",
@@ -524,6 +530,45 @@ const changed = [
     "Stops where the thing itself has gone, and what is left like it is under another heading, such as another product's button",
     ["Walk.test.ts:652"],
     stops("removed", ["not found", "refused"], { cart: "shop" })
+  ),
+  ...([
+    [
+      "row",
+      "the words beside it",
+      (what: string, does: string) => `<li>${what} <button onclick="${does}">Remove</button></li>`
+    ],
+    [
+      "name",
+      "its own name",
+      (what: string, does: string) => `<li><button onclick="${does}">Remove ${what}</button></li>`
+    ]
+  ] as const).map(([id, where, item]) =>
+    walk(
+      `gone-long-${id}`,
+      `Stops where the thing itself has gone, and what is left like it differs only at the end of ${where}`,
+      ["Walk.test.ts:111", "Walk.test.ts:144"],
+      async (t) => {
+        const long = "the quarterly report about sales in the northern and the southern regions"
+        const { anew, did, site, state } = await lab(t, (state) => ({
+          "/": `<h1>Reports</h1><ul>${state.isGone === true ? "" : item(`${long}, 2024`, "did('old')")}${
+            item(`${long}, 2025`, "did('new')")
+          }</ul>`
+        }))
+        await t.open({ patience: 1000 }, async (browser) => {
+          const kept = await browser.record(async (page) => {
+            await page.goto(site.origin)
+            await page.click((await page.find({ role: "button", name: /^Remove/ }))[0]!)
+            await t.until(() => did().length === 1, "it is done")
+          })
+          t.is(did(), ["old"], "what the recording did")
+          state.isGone = true
+          anew()
+          const outcome = await browser.replay(await browser.newPage(), kept).then(() => "went on", () => "stopped")
+          await t.sleep(300)
+          t.is([outcome, did()], ["stopped", []], "what the replay did")
+        })
+      }
+    )
   ),
   walk(
     "password",
@@ -577,9 +622,9 @@ const changed = [
     ["Walk.test.ts:158"],
     async (t) => {
       const { anew, did, site, state } = await lab(t, (state) => ({
-        "/": `<h1>Lab</h1>${
-          state.more === true ? `<h2>ETH today</h2><p>All of it.</p>${button("Buy", "did('other')")}` : ""
-        }<ul><li>ETH <button onclick="did('meant')">Buy</button></li></ul>`
+        "/": `<h1>Lab</h1><ul>${
+          state.more === true ? `<li>ETH today <button onclick="did('other')">Buy</button></li>` : ""
+        }<li>ETH <button onclick="did('meant')">Buy</button></li></ul>`
       }))
       await t.open({}, async (browser) => {
         const kept = await browser.record(async (page) => {
@@ -745,6 +790,55 @@ const follows = async (t: Test, there: string) => {
 }
 
 const steps = [
+  walk(
+    "every-kind",
+    "Does each kind of act again: choosing, scrolling, hovering, dragging, a double-click, a right click, reloading and going back",
+    ["Walk.steps.test.ts:327", "Walk.settle.test.ts:132"],
+    async (t) => {
+      const box = (name: string, on: string) =>
+        `<button style="display:block;width:120px;height:40px;margin:10px" ${on}>${name}</button>`
+      const { anew, did, site } = await lab(t, () => ({
+        "/": `<h1>Kinds</h1><script>did("load")</script><p><label>Size <select onchange="did('chose-' + this.value)">
+          <option>small</option><option>large</option></select></label></p>${
+          box("Hover", `onmouseenter="did('hover')"`)
+        }${box("Twice", `ondblclick="did('double')"`)}${box("Menu", `oncontextmenu="did('menu'); return false"`)}${
+          box("From", `onmousedown="did('from')"`)
+        }${box("To", `onmouseup="did('to')"`)}
+          <div aria-label="Log" role="region" style="height:60px;overflow:auto" onscroll="did('scroll'); this.onscroll = null">
+          <p style="height:400px">Lines</p></div>`,
+        "/next": `<h1>Next</h1><script>did("next")</script>`
+      }))
+      const all = ["load", "chose-large", "hover", "double", "menu", "from", "to", "scroll", "load", "next", "load"]
+      await t.open({ viewport: { width: 800, height: 700 } }, async (browser) => {
+        const kept = await browser.record(async (page) => {
+          const told = (n: number) => t.until(() => did().length === n, `${n} of them are told`, 5000)
+          await page.goto(site.origin)
+          await told(1)
+          await page.select({ label: "Size" }, "large")
+          await told(2)
+          await page.hover("Hover")
+          await page.click("Twice", { count: 2 })
+          await page.click("Menu", { button: "right" })
+          await told(5)
+          await page.drag("From", "To")
+          await told(7)
+          await page.scroll({ y: 100, over: { role: "region", name: "Log" } })
+          await told(8)
+          await page.reload()
+          await told(9)
+          await page.goto(`${site.origin}/next`)
+          await told(10)
+          await page.back()
+          await told(11)
+        })
+        t.is(did().toSorted(), all.toSorted(), "what the recording did")
+        anew()
+        await browser.replay(await browser.newPage(), kept)
+        await t.until(() => did().length >= all.length, "all is done again", 3000).catch(() => {})
+        t.is(did().toSorted(), all.toSorted(), "what the replay did")
+      })
+    }
+  ),
   walk(
     "other-site",
     "Says so when the last act ends on another site than the recorded one",
