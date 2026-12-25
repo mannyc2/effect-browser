@@ -107,6 +107,12 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "tell: (params) => Queue.offerUnsafe(queue, params),\n    end: (why) => Queue.failCauseUnsafe(queue, Cause.fail(why))",
     "tell: (params) => Queue.offerUnsafe(queue, params),\n    end: () => Effect.runSync(Queue.shutdown(queue))"
   ],
+  [
+    "whoever asks for an event while it is told hears that one too",
+    "internal/speaking.ts",
+    "all.set(method, new Set([...all.get(method) ?? [], one]))",
+    "all.set(method, (all.get(method) ?? new Set<A>()).add(one))"
+  ],
   // 3. No target slips by
   ["targets don't wait to be set up", "Cdp.ts", "waitForDebuggerOnStart: true,", "waitForDebuggerOnStart: false,"],
   [
@@ -161,7 +167,7 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   [
     "who asks later doesn't hear of the targets that are there",
     "internal/speaking.ts",
-    "holder.ask({ question: newTarget, params: told, holders: [holder], isAnswered: false })",
+    "holder.ask({ on: state.id, key, question: newTarget, params: told, holders: [holder], isAnswered: false })",
     ""
   ],
   [
@@ -184,6 +190,24 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   ],
   ["one's own session is told of as a new target", "internal/sessions.ts", "state.isOwn = true", ""],
   ["the targets there seem set up while an attach is under way", "Cdp.ts", "    yield* decided\n", ""],
+  [
+    "a session that may be an attach's is set up as another's",
+    "internal/speaking.ts",
+    "state.undecided.has(told)",
+    "false"
+  ],
+  [
+    "Chrome ends the sessions with the targets before it has done what was told there last",
+    "Cdp.ts",
+    "tell(Effect.andThen(told, Scope.close(attaching, Exit.void)))",
+    "tell(Scope.close(attaching, Exit.void))"
+  ],
+  [
+    "the sessions in a session that has gone are kept",
+    "internal/sessions.ts",
+    "for (const child of state.children) drop(child, why)",
+    ""
+  ],
   // 4. Exactly one answer
   [
     "a question that nobody answers stays open",
@@ -207,7 +231,7 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   [
     "an answer that Chrome refuses after its handler is gone was the only one",
     "internal/speaking.ts",
-    "if (asked.holders[0] !== holder || holder === undefined) next(state, asked)",
+    "if (asked.holders[0] !== holder || holder === undefined) next(asked)",
     ""
   ],
   [
@@ -225,13 +249,13 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   [
     "the oldest part is asked first",
     "internal/sessions.ts",
-    "Array.reverse(state.holders.get(question.method) ?? [])",
-    "[...state.holders.get(question.method) ?? []]"
+    "Array.reverse(holders.get(question.method) ?? [])",
+    "[...holders.get(question.method) ?? []]"
   ],
   [
     "questions that a program holds stay open when it is done",
     "internal/speaking.ts",
-    "for (const asked of [...open.values()]) pass(state, asked, holder)",
+    "for (const asked of open()) pass(asked, holder)",
     ""
   ],
   [
@@ -264,17 +288,23 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   [
     "the first part that is done switches off for all",
     "internal/speaking.ts",
-    "if (Array.isReadonlyArrayEmpty(others)) post",
-    "if (Array.isReadonlyArray(others)) post"
+    "if (Array.isReadonlyArrayEmpty(all())) post",
+    "if (Array.isReadonlyArray(all())) post"
   ],
   [
     "a part gets only what the last one asked for",
     "internal/speaking.ts",
-    "const wanted = () => together(on.get(method) ?? [])",
-    "const wanted = () => on.get(method)?.at(-1) ?? {}"
+    "send(command, together(all()))",
+    "send(command, own)"
   ],
   ["a list hides that somebody wants everything", "internal/options.ts", "(key in soFar && key in next)", "true"],
   ["auto-attaching goes on", "Cdp.ts", "params: { autoAttach: false,", "params: { autoAttach: true,"],
+  [
+    "what Chrome refused is asked for again with what others want",
+    "internal/speaking.ts",
+    "Effect.tapError(send(command, together(all())), () => leave)",
+    "send(command, together(all()))"
+  ],
   // 6. The whole protocol
   ["a command goes by another name", "domains/Page.ts", `"Page.navigate"`, `"Page.goto"`],
   // 7. Wherever there is a socket
@@ -299,8 +329,14 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   [
     "a made-up tab never closes",
     "TestCdp.ts",
-    "Effect.as(emit(Target.detachedFromTarget, { sessionId: `on ${targetId}` }), { success: true })",
-    "Effect.succeed({ success: true })"
+    "        return emit(Target.detachedFromTarget, { sessionId })\n",
+    "        return Effect.void\n"
+  ],
+  [
+    "two sessions with a made-up tab have one name",
+    "TestCdp.ts",
+    "for (let n = 2; sessions.has(sessionId); n++) sessionId = `${how} ${targetId} (${n})`",
+    ""
   ],
   ["a recording comes ahead of the program", "TestCdp.ts", "if (isSent && id === undefined) return Effect.void", ""],
   [
