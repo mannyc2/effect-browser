@@ -126,7 +126,8 @@
               "**/packages/browser/src/internal/document/reach.ts",
               "**/packages/browser/src/internal/document/see.ts",
               "**/packages/browser/src/internal/document/world.ts",
-              "**/packages/browser/src/internal/document/pretend.ts"
+              "**/packages/browser/src/internal/document/pretend.ts",
+              "**/packages/browser/src/internal/document/keyboard.ts"
             ],
             "options": {
               "diagnosticSeverity": {

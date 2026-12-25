@@ -243,7 +243,8 @@ export const waitForGone = /*#__PURE__*/ Effect.fn("effect-browser/Page/waitForG
 })
 /**
  * Runs a function in the page, and checks what it returns with a schema. The function is sent as source, so it sees only
- * its own arguments and the page's globals.
+ * its own arguments and the page's globals. A bundler that makes names short but keeps those of functions has to bundle this
+ * library too.
  */
 export const evaluate = /*#__PURE__*/ Effect.fn("effect-browser/Page/evaluate")(
   function*<S extends Schema.Constraint, Args extends ReadonlyArray<Schema.Json>>(

@@ -180,6 +180,9 @@ describe("a guard", () => {
         <button formaction="https://other.example/later"><b>Later</b></button><button type="reset">Clear</button>
         <button formmethod="dialog">Close</button><div role="button">Help</div><button type="button">Add</button>
         <label><i>Agree</i> <input type="checkbox"></label><label for="news"><i>News</i></label><input type="checkbox" id="news" checked></form>
+      <form action="/day"><input aria-label="Dated"><input type="date"></form>
+      <form action="/go"><input aria-label="Barred"><input type="checkbox" aria-label="Ticked">
+        <button disabled>Not yet</button><button>Go on</button></form>
       <form id="search" action="/find"><input aria-label="Search"></form><button form="search">Find</button>
       <form method="dialog"><input aria-label="Note"><button>Done</button></form><input aria-label="Alone">
       <form><input aria-label="One"><input aria-label="Two"></form><a href="?page=2"><i>Next</i></a>`
@@ -212,7 +215,7 @@ describe("a guard", () => {
       for (const text of ["Pay", "Later", "Clear", "Close", "Help", "Add", "Find", "Done", "Next"]) {
         yield* Effect.flip(asking(Page.click(Locator.text(text))))
       }
-      for (const label of ["Card", "Search", "Note", "Alone", "One"]) {
+      for (const label of ["Card", "Search", "Note", "Alone", "One", "Dated", "Barred", "Ticked"]) {
         yield* Page.click(Locator.label(label))
         yield* Effect.flip(asking(Page.type("4")))
         assert.strictEqual(heard[label], "nowhere")
@@ -232,7 +235,11 @@ describe("a guard", () => {
         Search: "https://shop.example/find",
         Note: "nowhere",
         Alone: "nowhere",
-        One: "nowhere"
+        One: "nowhere",
+        // A date is no text, and where one is written the first button decides, though it is off.
+        Dated: "https://shop.example/day",
+        Barred: "nowhere",
+        Ticked: "https://shop.example/go"
       })
     }).pipe(Effect.provide(site)))
 })
