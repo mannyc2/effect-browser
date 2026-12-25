@@ -2,7 +2,7 @@
 import type { Protocol } from "devtools-protocol"
 import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
-import { constUndefined } from "effect/Function"
+import { constFalse, constUndefined } from "effect/Function"
 import type * as Scope from "effect/Scope"
 import type { Failure, SessionEnded } from "./failures.ts"
 import type { Question } from "./questions.ts"
@@ -25,8 +25,10 @@ export interface Follower {
 export interface Asked {
   readonly question: Question
   readonly params: unknown
-  /** Who may still answer it. Once nobody is left, it gets the usual answer. */
-  readonly holders: Set<Holder>
+  /** Who may still answer it, first the one who is asked now. Once nobody is left, it gets the usual answer. */
+  readonly holders: Array<Holder>
+  /** An answer is on its way, which Chrome may still refuse. */
+  isAnswered: boolean
 }
 export interface Holder {
   readonly ask: (asked: Asked) => void
@@ -51,7 +53,7 @@ export interface SessionService {
   readonly follow: (methods: ReadonlyArray<string>, follower: Follower) => Effect.Effect<void, never, Scope.Scope>
   /** Has a holder answer a kind of question: the ones that wait already, and all to come. */
   readonly hold: (method: string, holder: Holder) => Effect.Effect<void, never, Scope.Scope>
-  /** A holder won't answer this one. */
+  /** A holder gives no answer to this one. */
   readonly pass: (asked: Asked, holder: Holder) => Effect.Effect<void>
   /** The session that Chrome told of with this id, if it is still there. */
   readonly child: (id: string) => SessionService | undefined
@@ -66,6 +68,11 @@ export interface SessionService {
 export class Session
   extends /*#__PURE__*/ Context.Service<Session, SessionService>()("@effect-browser/cdp/Cdp/Session")
 {}
+
+/** Whether nobody waits for the answers to the commands of an effect, so a target needn't go on for their sake. */
+export const IsTold = /*#__PURE__*/ Context.Reference<boolean>("@effect-browser/cdp/internal/IsTold", {
+  defaultValue: constFalse
+})
 
 /** Hears every message of a connection, ">" as it goes out and "<" as it comes in, for a recording. Usually nobody does. */
 export const Traffic = /*#__PURE__*/ Context.Reference<((way: ">" | "<", message: string) => void) | undefined>(

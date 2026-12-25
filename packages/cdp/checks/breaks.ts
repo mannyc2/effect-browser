@@ -1,0 +1,252 @@
+/** Behaviours to break one at a time, by the promise that each is part of: what, in which file, and which text by which. */
+export const breaks: ReadonlyArray<readonly [what: string, file: string, from: string, to: string]> = [
+  // 1. Nothing hangs
+  ["a command waits on when its session ends", "internal/sessions.ts", "call.done(Exit.fail(why))", ""],
+  [
+    "a command to a session that is over waits",
+    "internal/speaking.ts",
+    "if (state.over !== undefined) return resume(Effect.fail(state.over))",
+    ""
+  ],
+  [
+    "events don't end with their session",
+    "internal/sessions.ts",
+    "for (const follower of followers) follower.end(why)",
+    ""
+  ],
+  [
+    "events asked for too late never end",
+    "internal/speaking.ts",
+    "if (state.over !== undefined) follower.end(state.over)",
+    ""
+  ],
+  [
+    "held questions don't end with their session",
+    "internal/sessions.ts",
+    "for (const holder of holders) holder.end(why)",
+    ""
+  ],
+  [
+    "questions asked for too late never end",
+    "internal/speaking.ts",
+    "if (state.over !== undefined) return holder.end(state.over)",
+    "if (state.over !== undefined) return"
+  ],
+  [
+    "sessions in a session outlive it",
+    "internal/sessions.ts",
+    "for (const child of state.children) end(child, why)",
+    ""
+  ],
+  [
+    "a crash goes unnoticed",
+    "internal/sessions.ts",
+    `"Inspector.targetCrashed": (state) => end(state, new SessionEnded({ because: "crashed" })),`,
+    ""
+  ],
+  [
+    "the loss of the connection goes unnoticed",
+    "internal/connection.ts",
+    "sessions.end(sessions.root, lost(Cause.squash(cause)))",
+    "undefined"
+  ],
+  ["a session that Chrome doesn't know goes on", "internal/sessions.ts", "error?.code === noSuchSession", "false"],
+  [
+    "a command that is interrupted leaves something behind",
+    "internal/speaking.ts",
+    "return Effect.sync(() => calls.delete(id))",
+    ""
+  ],
+  [
+    "a command fails between two pages",
+    "internal/speaking.ts",
+    `error.why === "Not attached to an active page"`,
+    "false"
+  ],
+  // 2. No event lost, doubled or out of order
+  [
+    "a queue of events has a limit",
+    "Cdp.ts",
+    "? Queue.unbounded() : Queue.sliding",
+    "? Queue.sliding(100) : Queue.sliding"
+  ],
+  ["the newest are not the newest", "Cdp.ts", "Queue.sliding(options.newest)", "Queue.dropping(options.newest)"],
+  [
+    "events are heard after the answers that they came before",
+    "internal/sessions.ts",
+    "for (const follower of state.followers.get(method) ?? []) follower.tell(params, method)",
+    "for (const follower of state.followers.get(method) ?? []) setTimeout(() => follower.tell(params, method))"
+  ],
+  [
+    "a listener is late",
+    "Cdp.ts",
+    "void run(Effect.scoped(logged(effect)))",
+    "void run(Effect.andThen(Effect.yieldNow, Effect.scoped(logged(effect))))"
+  ],
+  [
+    "events go on after the scope closed",
+    "internal/speaking.ts",
+    "() => Effect.sync(() => all.get(method)?.delete(one))",
+    "() => Effect.void"
+  ],
+  [
+    "what is left to read is lost with the session",
+    "Cdp.ts",
+    "tell: (params) => Queue.offerUnsafe(queue, params),\n    end: (why) => Queue.failCauseUnsafe(queue, Cause.fail(why))",
+    "tell: (params) => Queue.offerUnsafe(queue, params),\n    end: () => Effect.runSync(Queue.shutdown(queue))"
+  ],
+  // 3. No target slips by
+  ["targets don't wait to be set up", "Cdp.ts", "waitForDebuggerOnStart: true,", "waitForDebuggerOnStart: false,"],
+  [
+    "a target is let go before it is set up",
+    "internal/sessions.ts",
+    "if (holder !== undefined) return holder.ask(asked)",
+    "if (holder !== undefined) holder.ask(asked)"
+  ],
+  [
+    "what is only told lets a silent target go",
+    "internal/speaking.ts",
+    "ask(command, params, identity, !isTold)",
+    "ask(command, params, identity, true)"
+  ],
+  [
+    "a program goes on before the targets that are there are set up",
+    "Cdp.ts",
+    "yield* Effect.all(there, { concurrency: 1, discard: true })",
+    ""
+  ],
+  [
+    "a target that runs already is set up too late",
+    "Cdp.ts",
+    "Effect.forkScoped({ startImmediately: true })\n          )\n",
+    "Effect.exit, Effect.flatMap((exit) => Effect.forkScoped(exit)))\n"
+  ],
+  ["targets below a target slip by", "Cdp.ts", "yield* below(setup, within)", "yield* Effect.succeed(within)"],
+  [
+    "a target whose setup fails is not let go",
+    "Cdp.ts",
+    "Effect.scoped,\n            logged\n",
+    "Effect.scoped\n"
+  ],
+  [
+    "a program waits for a target that answers only once it is let go",
+    "internal/speaking.ts",
+    "if (letsGo) post(state, letGo)",
+    ""
+  ],
+  [
+    "what a silent target doesn't answer yet is waited for",
+    "internal/speaking.ts",
+    "return command.answersNothing",
+    "return command.method === undefined"
+  ],
+  [
+    "who asks later doesn't hear of the targets that are there",
+    "internal/speaking.ts",
+    "holder.ask({ question: newTarget, params: told, holders: [holder], isAnswered: false })",
+    ""
+  ],
+  [
+    "a tab that is loaded again after a crash slips by",
+    "internal/sessions.ts",
+    "begin(state.parent, { ...state.told, waitingForDebugger: false })",
+    ""
+  ],
+  ["one's own session is told of as a new target", "internal/sessions.ts", "state.isOwn = true", ""],
+  // 4. Exactly one answer
+  [
+    "a question that nobody answers stays open",
+    "internal/sessions.ts",
+    "post(whose, method, params)",
+    "whose.id"
+  ],
+  [
+    "a handler that gives no answer leaves the question open",
+    "Cdp.ts",
+    "Effect.ensuring(handler(asked, pass), pass)",
+    "handler(asked, pass)"
+  ],
+  ["an answer is followed by the usual one", "internal/speaking.ts", "asked.isAnswered = true\n", ""],
+  [
+    "an answer that Chrome refuses counts",
+    "internal/speaking.ts",
+    "asked.isAnswered = Exit.isSuccess(answer)",
+    "asked.isAnswered = true"
+  ],
+  [
+    "an answer that Chrome refuses after its handler is gone was the only one",
+    "internal/speaking.ts",
+    "if (asked.holders[0] !== holder || holder === undefined) next(state, asked)",
+    ""
+  ],
+  [
+    "whoever gave an answer waits for Chrome though nobody wants it any more",
+    "internal/speaking.ts",
+    "{ state, method, done })\n    })",
+    "{ state, method, done })\n    }).pipe(Effect.uninterruptible)"
+  ],
+  [
+    "all parts answer at once",
+    "internal/sessions.ts",
+    "const [holder] = asked.holders\n",
+    "const [holder, ...others] = asked.holders\n    for (const other of others) other.ask(asked)\n"
+  ],
+  [
+    "the oldest part is asked first",
+    "internal/sessions.ts",
+    "Array.reverse(state.holders.get(question.method) ?? [])",
+    "[...state.holders.get(question.method) ?? []]"
+  ],
+  [
+    "questions that a program holds stay open when it is done",
+    "internal/speaking.ts",
+    "for (const asked of [...open.values()]) pass(state, asked, holder)",
+    ""
+  ],
+  // 5. Switched on, switched off
+  ["what is on stays on", "internal/speaking.ts", "post(state, off.method, off.params)", "off.method"],
+  [
+    "the first part that is done switches off for all",
+    "internal/speaking.ts",
+    "if (Array.isReadonlyArrayEmpty(others)) post",
+    "if (Array.isReadonlyArray(others)) post"
+  ],
+  [
+    "a part gets only what the last one asked for",
+    "internal/speaking.ts",
+    "const wanted = () => together(on.get(method) ?? [])",
+    "const wanted = () => on.get(method)?.at(-1) ?? {}"
+  ],
+  ["a list hides that somebody wants everything", "internal/options.ts", "(key in soFar && key in next)", "true"],
+  ["auto-attaching goes on", "Cdp.ts", "params: { autoAttach: false,", "params: { autoAttach: true,"],
+  // 6. The whole protocol
+  ["a command goes by another name", "domains/Page.ts", `"Page.navigate"`, `"Page.goto"`],
+  // 7. Wherever there is a socket
+  ["the headers aren't sent", "Cdp.ts", "{ headers })", "{})"],
+  ["Node isn't found", "internal/address.ts", `get("list"`, `get("version"`],
+  ["a message over the pipe comes in one piece", "internal/pipe.ts", "[rest + first, ...others]", "[first, ...others]"],
+  [
+    "the end of a Chrome on a pipe goes unnoticed",
+    "internal/pipe.ts",
+    "Effect.mapError(pull,",
+    "Effect.mapError(Effect.catchCause(pull, () => Effect.never),"
+  ],
+  [
+    "a secret address is shown",
+    "Cdp.ts",
+    "if (!Redacted.isRedacted(url)) return connecting",
+    "if (url !== undefined) return connecting"
+  ],
+  // 8. Without a Chrome
+  ["a script answers what it doesn't know", "TestCdp.ts", "telling.has(method)", "method === undefined"],
+  ["a recording comes ahead of the program", "TestCdp.ts", "if (isSent && id === undefined) return Effect.void", ""],
+  [
+    "a recording takes any parameters",
+    "TestCdp.ts",
+    "Frames.isSame({ ...frame, id: asked.id }, asked)",
+    "frame.method === asked.method"
+  ],
+  // 9. What it did
+  ["commands are no spans", "internal/speaking.ts", "}).pipe(spanned(command.method))", "})"],
+  ["a span doesn't say on which session", "internal/speaking.ts", `"cdp.session": id,`, ""]
+]

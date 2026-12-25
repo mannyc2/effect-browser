@@ -11,5 +11,11 @@ export default defineConfig({
       { find: /^effect-browser\/(.*)$/, replacement: source("./packages/browser/src/$1.ts") }
     ]
   },
-  test: { include: ["packages/*/test/**/*.test.ts", "checks/programs/*.test.ts", "checks/trial.generated/*.test.ts"] }
+  test: {
+    include: [
+      "packages/*/{examples,test}/**/*.test.ts",
+      "checks/programs/*.test.ts",
+      "checks/trial.generated/*.test.ts"
+    ]
+  }
 })

@@ -80,6 +80,19 @@ const parts = TestCdp.reply(HeapProfiler.takeHeapSnapshot, () =>
   Effect.gen(function*() {
     for (const chunk of ["{", "}"]) yield* TestCdp.emit(HeapProfiler.addHeapSnapshotChunk, { chunk })
   }))
+it.effect("what a listener writes down is up to date after each command, and its failures stop nothing", () =>
+  Effect.gen(function*() {
+    let last = 0
+    yield* Cdp.listen(Page.loadEventFired, ({ timestamp }) =>
+      timestamp === 1 ? Effect.fail("no") : Effect.sync(() => {
+        last = timestamp
+      }))
+    for (const timestamp of [1, 2, 3]) {
+      yield* TestCdp.emit(Page.loadEventFired, { timestamp })
+      yield* heard
+      assert.strictEqual(last, timestamp === 1 ? 0 : timestamp)
+    }
+  }).pipe(Effect.scoped, chrome))
 it.effect("what comes in parts while a command runs ends with the command", () =>
   Effect.gen(function*() {
     const snapshot = Cdp.during(HeapProfiler.addHeapSnapshotChunk, HeapProfiler.takeHeapSnapshot())

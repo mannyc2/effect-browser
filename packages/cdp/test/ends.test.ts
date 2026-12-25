@@ -5,6 +5,7 @@ import * as Array from "effect/Array"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
+import { constVoid } from "effect/Function"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
@@ -12,6 +13,8 @@ import * as Record from "effect/Record"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
 import * as TestClock from "effect/testing/TestClock"
+import { makeSessions } from "../src/internal/sessions.ts"
+import { speaking } from "../src/internal/speaking.ts"
 import { attaching, heard, lines } from "./targets.ts"
 
 const never = TestCdp.reply(Runtime.evaluate, () => Effect.never)
@@ -65,7 +68,7 @@ it.effect("takes Chrome's word that a session is unknown for its end", () =>
   Effect.gen(function*() {
     const tab = yield* Cdp.attach("tab")
     const why = yield* Effect.flip(Effect.provideService(Page.getFrameTree(), Cdp.Session, tab))
-    assert.strictEqual(why.message, "The session was detached (Session with given id not found.).")
+    assert.strictEqual(why.message, "The session was detached: Session with given id not found.")
     assert.strictEqual(yield* Effect.flip(tab.ended), why)
   }).pipe(
     Effect.scoped,
@@ -98,6 +101,15 @@ it.effect("leaves nothing of a command that is interrupted, and takes no harm fr
       assert.deepStrictEqual(yield* lines, ["Page.navigate", "Page.bringToFront"])
     }).pipe(Effect.provide(TestCdp.layer([slow])))
   }).pipe(TestClock.withLive))
+it.effect("doesn't remember a command that is interrupted", () =>
+  Effect.gen(function*() {
+    const sessions = makeSessions(constVoid)
+    const session = speaking(sessions, sessions.root, yield* Effect.scope)
+    const sending = yield* Effect.forkChild(session.send(Page.navigate, { url: "" }), { startImmediately: true })
+    assert.strictEqual(sessions.calls.size, 1)
+    yield* Fiber.interrupt(sending)
+    assert.strictEqual(sessions.calls.size, 0)
+  }).pipe(Effect.scoped))
 it.effect("sends again what came between two pages, when Chrome has done nothing", () =>
   Effect.gen(function*() {
     let times = 0
@@ -123,5 +135,5 @@ it.effect("a word that isn't JSON ends the connection, as nothing after it can b
     const why = yield* Effect.flip(evaluate).pipe(
       Effect.provide(Layer.provide(Cdp.layer, Layer.succeed(Socket.Socket, socket)))
     )
-    assert.match(why.message, /^The connection to Chrome was lost \(.*JSON/)
+    assert.match(why.message, /^There is no connection to Chrome: .*JSON/)
   }))

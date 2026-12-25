@@ -13,8 +13,8 @@ const wider = (a: unknown, b: unknown): unknown => {
  * that one part leaves out, such as the patterns of `Fetch.enable`, stands for everything, so it is left out for all.
  */
 export const together = (all: ReadonlyArray<object>): object =>
-  Array.reduce(Array.drop(all, 1), { ...all[0] }, (so_far, next) =>
+  Array.reduce(Array.drop(all, 1), { ...all[0] }, (soFar, next) =>
     Record.filter(
-      Record.union(so_far, { ...next }, wider),
-      (value, key) => !Array.isArray(value) || (key in so_far && key in next)
+      Record.union(soFar, { ...next }, wider),
+      (value, key) => !Array.isArray(value) || (key in soFar && key in next)
     ))

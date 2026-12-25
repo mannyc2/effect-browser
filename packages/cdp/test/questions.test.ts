@@ -35,6 +35,9 @@ const goesOn = (requestId: string) => ["Fetch.continueRequest", { requestId }]
 const fails = (requestId: string) => ["Fetch.failRequest", { requestId, errorReason: "Failed" }]
 const fail = (requestId: string) => Fetch.failRequest({ requestId, errorReason: "Failed" })
 const chrome = Effect.provide(TestCdp.layer([]))
+const refusing = Effect.provide(TestCdp.layer([
+  TestCdp.reply(Fetch.failRequest, () => Effect.fail(new Cdp.CommandRefused({ method: "", code: -32000, why: "No." })))
+]))
 
 it.effect("a question that nobody answers gets the usual answer at once", () =>
   Effect.gen(function*() {
@@ -96,28 +99,58 @@ it.effect("the questions under way get their answer when the scope closes, and a
     yield* Scope.close(scope, Exit.void)
     assert.deepStrictEqual(yield* answers, [fails("quick"), goesOn("slow")])
   }).pipe(chrome))
-it.effect("of two parts that could answer, one that doesn't leaves it to the other", () =>
+it.effect("the part that came last is asked first, and the one before it where that gives no answer", () =>
   Effect.gen(function*() {
     const looked = yield* Deferred.make<void>()
-    yield* Cdp.answer(Fetch.requestPaused, () => Effect.void)
-    yield* Cdp.answer(Fetch.requestPaused, ({ requestId }) => Effect.andThen(Deferred.await(looked), fail(requestId)))
+    yield* Cdp.answer(Fetch.requestPaused, ({ requestId }) => fail(requestId))
+    yield* Cdp.answer(
+      Fetch.requestPaused,
+      ({ requestId }) => requestId === "1" ? Deferred.await(looked) : Fetch.continueRequest({ requestId })
+    )
     yield* ask("1")
-    assert.deepStrictEqual(yield* answers, [])
+    yield* ask("2")
+    assert.deepStrictEqual(yield* answers, [goesOn("2")])
     yield* Deferred.succeed(looked, undefined)
-    assert.deepStrictEqual(yield* answers, [fails("1")])
+    assert.deepStrictEqual(yield* answers, [goesOn("2"), fails("1")])
   }).pipe(Effect.scoped, chrome))
+it.effect("whoever gave an answer that Chrome refuses may give another", () =>
+  Effect.gen(function*() {
+    yield* Cdp.answer(Fetch.requestPaused, ({ requestId }) =>
+      Effect.catchTag(fail(requestId), "CommandRefused", () =>
+        Fetch.continueRequest({ requestId, url: "b" })))
+    yield* ask("1")
+    assert.deepStrictEqual(yield* answers, [fails("1"), ["Fetch.continueRequest", { requestId: "1", url: "b" }]])
+  }).pipe(Effect.scoped, refusing))
 it.effect("an answer that Chrome refuses is none", () =>
   Effect.gen(function*() {
     yield* Cdp.answer(Fetch.requestPaused, ({ requestId }) => fail(requestId))
     yield* ask("1")
     assert.deepStrictEqual(yield* answers, [fails("1"), goesOn("1")])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestCdp.layer([
-      TestCdp.reply(Fetch.failRequest, () =>
-        Effect.fail(new Cdp.CommandRefused({ method: "", code: -32000, why: "No." })))
-    ]))
-  ))
+  }).pipe(Effect.scoped, refusing))
+it.effect("an answer on its way is the only one, though the program is done", () =>
+  Effect.gen(function*() {
+    yield* Effect.scoped(Effect.gen(function*() {
+      const requests = yield* Cdp.hold(Fetch.requestPaused)
+      yield* ask("1")
+      const { requestId } = yield* Queue.take(requests)
+      yield* Cdp.tell(fail(requestId))
+    }))
+    assert.deepStrictEqual(yield* answers, [fails("1")])
+  }).pipe(Effect.provide(TestCdp.layer([TestCdp.reply(Fetch.failRequest, () => Effect.never)]))))
+it.effect("an answer that Chrome refuses once the program is done is followed by the usual one", () =>
+  Effect.gen(function*() {
+    const refused = yield* Deferred.make<never, Cdp.CommandRefused>()
+    yield* Effect.gen(function*() {
+      yield* Effect.scoped(Effect.gen(function*() {
+        yield* Cdp.answer(Fetch.requestPaused, ({ requestId }) => fail(requestId))
+        yield* ask("1")
+        yield* quiet
+      }))
+      assert.deepStrictEqual(yield* answers, [fails("1")])
+      yield* Deferred.fail(refused, new Cdp.CommandRefused({ method: "", code: -32000, why: "No." }))
+      assert.deepStrictEqual(yield* answers, [fails("1"), goesOn("1")])
+    }).pipe(Effect.provide(TestCdp.layer([TestCdp.reply(Fetch.failRequest, () => Deferred.await(refused))])))
+  }))
 it.effect("a pause that a program holds waits for its answer, and gets the usual one when the program is done", () =>
   Effect.gen(function*() {
     yield* Effect.gen(function*() {

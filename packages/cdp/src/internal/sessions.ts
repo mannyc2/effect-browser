@@ -6,7 +6,7 @@ import * as Exit from "effect/Exit"
 import { CommandRefused, type Failure, SessionEnded } from "./failures.ts"
 import * as Frames from "./frames.ts"
 import { letGo, newTarget, type Question, questions } from "./questions.ts"
-import type { Asked } from "./session.ts"
+import type { Asked, Holder } from "./session.ts"
 import { State, type Told } from "./state.ts"
 import { trusted } from "./trusted.ts"
 
@@ -37,21 +37,29 @@ export const makeSessions = (send: (message: string) => void) => {
     return last
   }
 
-  /** Gives a question the usual answer, if nobody is left who might give another. */
-  const settle = (state: State, asked: Asked) => {
+  /** Asks whoever comes next for an answer to a question, or gives the usual one if nobody is left. */
+  const next = (state: State, asked: Asked) => {
     const key = keyOf(asked.question, asked.params)
-    if (state.over !== undefined || asked.holders.size > 0 || state.open.get(key) !== asked) return
+    if (state.over !== undefined || asked.isAnswered || state.open.get(key) !== asked) return
+    const [holder] = asked.holders
+    if (holder !== undefined) return holder.ask(asked)
     state.open.delete(key)
     const { method, params, sessionId } = asked.question.usual(asked.params)
     const whose = sessionId === undefined ? state : states.get(sessionId)
     if (whose === undefined || whose.over !== undefined || (method === letGo && !whose.isHeld)) return
     post(whose, method, params)
   }
+  /** A holder gives no answer to a question. */
+  const pass = (state: State, asked: Asked, holder: Holder) => {
+    const at = asked.holders.indexOf(holder)
+    if (at !== -1) asked.holders.splice(at, 1)
+    if (at === 0) next(state, asked)
+  }
   const put = (state: State, question: Question, params: unknown) => {
-    const asked: Asked = { question, params, holders: new Set(state.holders.get(question.method)) }
+    const holders = Array.reverse(state.holders.get(question.method) ?? [])
+    const asked: Asked = { question, params, holders, isAnswered: false }
     state.open.set(keyOf(question, params), asked)
-    for (const holder of asked.holders) holder.ask(asked)
-    settle(state, asked)
+    next(state, asked)
   }
 
   /** Ends a session and those inside it. Everybody who waits for something on them hears why. */
@@ -140,5 +148,5 @@ export const makeSessions = (send: (message: string) => void) => {
     else if (state.over === undefined && question !== undefined) put(state, question, params)
   }
 
-  return { root, states, calls, post, settle, end, drop, decide, hear }
+  return { root, states, calls, post, next, pass, end, drop, decide, hear }
 }

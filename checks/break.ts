@@ -6,9 +6,10 @@ import { $ } from "bun"
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
 import { join } from "node:path"
+import { breaks as inCdp } from "../packages/cdp/checks/breaks.ts"
 
 type Break = readonly [what: string, file: string, from: string, to: string]
-const breaks: ReadonlyArray<Break> = [
+const inBrowser: ReadonlyArray<Break> = [
   // Turns
   [
     "acts don't take turns",
@@ -168,19 +169,29 @@ interface Report {
 }
 const here = join(import.meta.dir, "..")
 const root = mkdtempSync(join(tmpdir(), "broken-"))
-const one = async ([what, file, from, to]: Break, i: number) => {
+// One copy at the start, so that the library can be worked on meanwhile.
+const whole = join(root, "whole")
+for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
+  cpSync(join(here, part), join(whole, part), { recursive: true, verbatimSymlinks: true })
+}
+/** The breaks of each package, and where its tests are. */
+const breaks = [
+  ...inCdp.map((it) => ({ it, source: "packages/cdp/src", tests: ["packages/cdp"] })),
+  ...inBrowser.map((it) => ({ it, source: "packages/browser/src", tests: ["packages/browser", "checks"] }))
+]
+const one = async ({ it: [what, file, from, to], source, tests }: typeof breaks[number], i: number) => {
   const copy = join(root, `${i}`)
-  for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
-    cpSync(join(here, part), join(copy, part), { recursive: true, verbatimSymlinks: true })
-  }
+  cpSync(whole, copy, { recursive: true, verbatimSymlinks: true })
   symlinkSync(join(here, "node_modules"), join(copy, "node_modules"))
-  const path = join(copy, "packages/browser/src", file)
+  const path = join(copy, source, file)
   const text = readFileSync(path, "utf8")
   const places = text.split(from).length - 1
   if (places !== 1) return `NOT FOUND ${what} (${places} places)`
   writeFileSync(path, text.replace(from, () => to))
   const out = join(copy, "out.json")
-  await $`bun --bun node_modules/.bin/vitest run --testTimeout 3000 --reporter=json --outputFile=${out}`.cwd(copy)
+  await $`bun --bun node_modules/.bin/vitest run ${tests} --testTimeout 3000 --reporter=json --outputFile=${out}`.cwd(
+    copy
+  )
     .quiet().nothrow()
   if (!existsSync(out)) return `DIDN'T RUN ${what}`
   const { testResults }: Report = JSON.parse(readFileSync(out, "utf8"))
@@ -189,11 +200,12 @@ const one = async ([what, file, from, to]: Break, i: number) => {
     return names.length > 0 || message === "" ? names : [message.slice(0, 200)]
   })
   rmSync(copy, { recursive: true })
+  if (failed.some((name) => name.includes("PARSE_ERROR"))) return `NO CODE ANY MORE ${what}`
   return failed.length === 0 ? `UNNOTICED ${what}` : `noticed   ${what}: ${failed.join(" | ")}`
 }
 
 const chosen = process.argv.slice(2)
-const queue = breaks.filter(([what]) => chosen.length === 0 || chosen.some((part) => what.includes(part)))
+const queue = breaks.filter(({ it: [what] }) => chosen.length === 0 || chosen.some((part) => what.includes(part)))
 const results: Array<string> = []
 let next = 0
 const few = Math.max(2, Math.min(4, Math.floor(availableParallelism() / 2)))

@@ -15,9 +15,12 @@ export const followTabs = Effect.fnUntraced(function*<E, R>(say: (what: string) 
         Stream.runForEach(Stream.fromQueue(visits), ({ frame }) =>
           frame.parentId === undefined ? say(`${tab.targetId} went to ${frame.url}`) : Effect.void)
       )
-      const reload = Cdp.onTarget(tab.targetId, Page.navigate({ url: tab.url })).pipe(
-        Effect.provideService(Cdp.Session, browser)
-      )
+      // A new tab had no address yet. A session that begins now tells of the one it has.
+      const reload = Cdp.onTarget(
+        tab.targetId,
+        Effect.flatMap(Cdp.Session, ({ target }) =>
+          Page.navigate({ url: target?.url ?? tab.url }))
+      ).pipe(Effect.provideService(Cdp.Session, browser))
       // The tab's own scope closes with its session, so what comes after belongs outside.
       yield* Effect.forkIn(
         Effect.catchTag(Cdp.ended, "SessionEnded", ({ because }) =>

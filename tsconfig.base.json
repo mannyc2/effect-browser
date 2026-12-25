@@ -78,7 +78,13 @@
           },
           {
             // Tests and checks are not the library: they provide layers, time things and print.
-            "include": ["**/test/**/*.ts", "**/checks/**/*.ts", "**/vitest.config.ts"],
+            "include": [
+              "**/test/**/*.ts",
+              "**/examples/**/*.test.ts",
+              "**/checks/**/*.ts",
+              "**/bench/**/*.ts",
+              "**/vitest.config.ts"
+            ],
             "options": {
               "allowedExperimentalApis": ["effect/ui"],
               "diagnosticSeverity": {

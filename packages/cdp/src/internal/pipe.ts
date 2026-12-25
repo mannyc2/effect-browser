@@ -1,6 +1,6 @@
 /** Chrome's `--remote-debugging-pipe`: it reads its file descriptor 3 and writes 4, with a zero after each message. */
 import * as Array from "effect/Array"
-import type * as Cause from "effect/Cause"
+import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as Queue from "effect/Queue"
@@ -43,7 +43,7 @@ export const socketPipe = /*#__PURE__*/ Effect.fnUntraced(function*(command: Chi
     reader: Effect.map(
       Stream.toPull(messages(chrome.getOutputFd(4))),
       (pull) => ({
-        pull: Effect.mapError(pull, readFailed),
+        pull: Effect.mapError(pull, (cause) => readFailed(Cause.isDone(cause) ? "Chrome closed its pipe." : cause)),
         upgrade: () => Effect.fail(readFailed("A pipe has no TLS."))
       })
     ),

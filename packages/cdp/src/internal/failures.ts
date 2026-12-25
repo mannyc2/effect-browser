@@ -1,5 +1,6 @@
 /** The two ways a command can fail. */
-import * as Cause from "effect/Cause"
+import * as Formatter from "effect/Formatter"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 
 /** Chrome refused a command. `code` and `why` are Chrome's own. */
@@ -22,14 +23,23 @@ export class SessionEnded extends Schema.TaggedError<SessionEnded, { readonly br
   cause: Schema.optional(Schema.Defect())
 }) {
   override get message(): string {
-    const more = this.cause === undefined ? "" : ` (${Cause.prettyErrors(Cause.fail(this.cause))[0]?.message})`
-    return {
-      closed: `The target was closed${more}.`,
-      crashed: `The target crashed${more}.`,
-      detached: `The session was detached${more}.`,
-      lost: `The connection to Chrome was lost${more}.`
+    const what = {
+      closed: "The target was closed",
+      crashed: "The target crashed",
+      detached: "The session was detached",
+      lost: "There is no connection to Chrome"
     }[this.because]
+    return this.cause === undefined ? `${what}.` : `${what}: ${innermost(this.cause)}`
   }
+}
+/** What the innermost of several errors says. Those around it say only that something went wrong. */
+export const innermost = (error: unknown): string => {
+  for (const inner of ["reason", "cause", "error", "message"]) {
+    const words = Predicate.hasProperty(error, inner) && error[inner] !== undefined ? innermost(error[inner]) : ""
+    if (words !== "") return words
+  }
+  if (Predicate.isObjectKeyword(error)) return ""
+  return Predicate.isString(error) ? error : Formatter.format(error)
 }
 
 export type Failure = CommandRefused | SessionEnded

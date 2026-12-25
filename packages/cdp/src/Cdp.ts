@@ -9,9 +9,12 @@
 import type { Protocol } from "devtools-protocol"
 import * as Array from "effect/Array"
 import * as Cause from "effect/Cause"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Base64 from "effect/encoding/Base64"
-import { identity } from "effect/Function"
+import * as Fiber from "effect/Fiber"
+import * as FiberSet from "effect/FiberSet"
+import { cast, constVoid } from "effect/Function"
 import type * as HttpClient from "effect/http/HttpClient"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
@@ -25,15 +28,16 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
+import * as String from "effect/String"
 import * as IO from "./domains/IO.ts"
 import * as Target from "./domains/Target.ts"
 import { webSocketAt } from "./internal/address.ts"
 import { connect } from "./internal/connection.ts"
 import { type Event, keptOn, type Question } from "./internal/definitions.ts"
-import { type Failure, lost, SessionEnded } from "./internal/failures.ts"
+import { type Failure, innermost, lost, SessionEnded } from "./internal/failures.ts"
 import { socketPipe } from "./internal/pipe.ts"
 import { newTarget } from "./internal/questions.ts"
-import { type Asked, type Holder, Session, type SessionService } from "./internal/session.ts"
+import { type Asked, type Follower, type Holder, IsTold, Session, type SessionService } from "./internal/session.ts"
 import { trusted } from "./internal/trusted.ts"
 
 export { type Command, command, type Event, event, keptOn, type Question, question } from "./internal/definitions.ts"
@@ -57,11 +61,18 @@ const plain = (value: Address) => Redacted.isRedacted(value) ? Redacted.value(va
 export const layerWebSocket = (
   url: Address,
   options?: { readonly headers?: Headers }
-): Layer.Layer<Session, SessionEnded, Socket.WebSocketConstructor> =>
-  Layer.provide(
-    layer,
-    Socket.layerWebSocket(plain(url), { headers: options?.headers && Record.map(options.headers, plain) })
+): Layer.Layer<Session, SessionEnded, Socket.WebSocketConstructor> => {
+  const headers = options?.headers && Record.map(options.headers, plain)
+  const connecting = Layer.provide(layer, Socket.layerWebSocket(plain(url), { headers }))
+  if (!Redacted.isRedacted(url)) return connecting
+  // A platform's error may have the address in it.
+  return Layer.catchTag(
+    connecting,
+    "SessionEnded",
+    ({ cause }) =>
+      Layer.effect(Session, Effect.fail(lost(String.replaceAll(innermost(cause), plain(url), "<redacted>"))))
   )
+}
 
 /**
  * Speaks to what listens at an HTTP address, such as `http://localhost:9222`: a Chrome that was started with
@@ -100,7 +111,13 @@ export const ended: Effect.Effect<never, SessionEnded, Session> = /*#__PURE__*/ 
 export const tell = <A, E, R>(commands: Effect.Effect<A, E, R>): Effect.Effect<void, never, R | Session> =>
   Effect.flatMap(
     Session,
-    ({ scope }) => commands.pipe(logged, Effect.forkIn(scope, { startImmediately: true }), Effect.asVoid)
+    ({ scope }) =>
+      commands.pipe(
+        logged,
+        Effect.provideService(IsTold, true),
+        Effect.forkIn(scope, { startImmediately: true }),
+        Effect.asVoid
+      )
   )
 
 // Events
@@ -151,15 +168,43 @@ export const during = <A, B, E, R>(
     into(event, queue).pipe(Effect.andThen(effect), Effect.andThen(Queue.end(queue)))
   )
 
+/**
+ * Runs an effect on each event from now on, until the scope closes. Each begins in the moment that the event is read, in a
+ * fiber of its own: as long as it waits for nothing, it is done before the answer to a command that Chrome gave later. So what
+ * it writes down, such as in a `Ref`, is up to date after each command. A failure is logged as a warning.
+ */
+export const listen = <A, Handled extends Any>(
+  event: Followed<A>,
+  handler: (params: A) => Handled
+): Effect.Effect<void, never, Effect.Services<Handled> | Session | Scope.Scope> =>
+  Effect.flatMap(
+    running<Effect.Services<Handled>>(),
+    ({ run }) => follow<A>(event, { tell: (params) => run(whole(handler(params))), end: constVoid })
+  )
+
+/** Begins effects from a plain function, at once and each in a fiber and a scope of its own, until the scope closes. */
+const running = Effect.fnUntraced(function*<R>() {
+  const fibers = yield* FiberSet.make()
+  const run = yield* FiberSet.runtime(fibers)<R>()
+  return {
+    run: (effect: Effect.Effect<unknown, unknown, R>) => void run(Effect.scoped(logged(effect))),
+    stop: FiberSet.clear(fibers)
+  }
+})
 const queueOf = <A>(queue: Effect.Effect<Queue.Queue<A, SessionEnded>>) => Effect.acquireRelease(queue, Queue.shutdown)
 const into = <A, E>(event: Followed<A>, queue: Queue.Enqueue<A, E | SessionEnded>) =>
-  Effect.flatMap(Session, ({ follow }) => {
-    const isOne = "method" in event
-    return follow(isOne ? [event.method] : event.methods, {
-      tell: (params, method) => Queue.offerUnsafe(queue, trusted<A>(isOne ? params : { method, params })),
-      end: (why) => Queue.failCauseUnsafe(queue, Cause.fail(why))
-    })
+  follow<A>(event, {
+    tell: (params) => Queue.offerUnsafe(queue, params),
+    end: (why) => Queue.failCauseUnsafe(queue, Cause.fail(why))
   })
+const follow = <A>(
+  event: Followed<A>,
+  { end, tell }: { readonly tell: (params: A) => void; readonly end: Follower["end"] }
+) =>
+  Effect.flatMap(Session, ({ follow }) =>
+    "method" in event
+      ? follow([event.method], { tell: (params) => tell(trusted<A>(params)), end })
+      : follow(event.methods, { tell: (params, method) => tell(trusted<A>({ method, params })), end }))
 
 // What Chrome waits on
 
@@ -170,45 +215,50 @@ const into = <A, E>(event: Followed<A>, queue: Queue.Enqueue<A, E | SessionEnded
 export const hold = <Method extends string, A>(
   question: Question<Method, A>
 ): Effect.Effect<Queue.Dequeue<A, SessionEnded>, never, Session | Scope.Scope> =>
-  Effect.map(holding(question.method, ({ params }) => trusted<A>(params)), ({ queue }) => queue)
+  Effect.gen(function*() {
+    const { hold } = yield* Session
+    const queue = yield* queueOf<A>(Queue.unbounded())
+    yield* hold(question.method, {
+      ask: ({ params }) => Queue.offerUnsafe(queue, trusted<A>(params)),
+      end: (why) => Queue.failCauseUnsafe(queue, Cause.fail(why))
+    })
+    return queue
+  })
 
 /**
  * Answers every question of a kind from now on, until the scope closes. The handler runs a command that answers, such as
  * `Fetch.fulfillRequest`, each in a fiber of its own. Where it is done without one, or fails, or is interrupted, Chrome gets the
  * usual answer: the request goes on, the dialog closes, the frame is acknowledged. A failure is logged as a warning.
+ *
+ * Of several parts of a program that answer the same kind, the one that came last is asked first, and the one before it only
+ * where that gives no answer.
  */
-export const answer = <Method extends string, A, R>(
+export const answer = <Method extends string, A, Handled extends Any>(
   question: Question<Method, A>,
-  handler: (params: A) => Effect.Effect<unknown, unknown, R>
-): Effect.Effect<void, never, R | Session | Scope.Scope> =>
-  each(question.method, ({ params }) => handler(trusted<A>(params)))
+  handler: (params: A) => Handled
+): Effect.Effect<void, never, Effect.Services<Handled> | Session | Scope.Scope> =>
+  each(question.method, ({ params }) => whole(handler(trusted<A>(params))))
 
-const holding = Effect.fnUntraced(function*<A>(method: string, read: (asked: Asked) => A) {
-  const session = yield* Session
-  const queue = yield* queueOf<A>(Queue.unbounded())
-  const holder: Holder = {
-    ask: (asked) => Queue.offerUnsafe(queue, read(asked)),
-    end: (why) => Queue.failCauseUnsafe(queue, Cause.fail(why))
-  }
-  yield* session.hold(method, holder)
-  return { queue, pass: (asked: Asked) => session.pass(asked, holder) }
-})
+/** Any effect, named as a whole, so that the branches of a handler may need and fail with different things. */
+type Any = Effect.Effect<unknown, unknown, unknown>
+const whole: <E extends Any>(effect: E) => Effect.Effect<unknown, unknown, Effect.Services<E>> = cast
+
+/** Runs the handler in the moment that Chrome's question is read, so what it subscribes to first misses nothing after that. */
 const each = Effect.fnUntraced(function*<R>(
   method: string,
-  handler: (asked: Asked, letGo: Effect.Effect<void>) => Effect.Effect<unknown, unknown, R>
+  handler: (asked: Asked, pass: Effect.Effect<void>) => Effect.Effect<unknown, unknown, R>
 ) {
-  const { pass, queue } = yield* holding(method, identity)
-  yield* Queue.take(queue).pipe(
-    Effect.flatMap((asked) =>
-      Effect.forkScoped(
-        Effect.scoped(logged(Effect.ensuring(handler(asked, pass(asked)), pass(asked)))),
-        { startImmediately: true }
-      )
-    ),
-    Effect.forever({ disableYield: true }),
-    Effect.ignore,
-    Effect.forkScoped({ startImmediately: true })
-  )
+  const session = yield* Session
+  const { run, stop } = yield* running<R>()
+  const holder: Holder = {
+    ask: (asked) => {
+      const pass = session.pass(asked, holder)
+      run(Effect.ensuring(handler(asked, pass), pass))
+    },
+    end: constVoid
+  }
+  yield* session.hold(method, holder)
+  yield* Effect.addFinalizer(() => stop)
 })
 
 const isOver = /*#__PURE__*/ Schema.is(SessionEnded)
@@ -224,49 +274,66 @@ const logged = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 /**
  * Runs an effect on each target below the session at hand, however deep: on the browser's session every tab, popup, frame of
  * another site and worker, and on a tab's those that belong to it. Each target has its own `Session` and `Scope`, which last as
- * long as it does. Those that are there already come first. A new one waits to run its first line until the effect is done or
- * has failed, so what the effect switches on misses nothing; what is to go on longer belongs in a fork, or in the scope.
+ * long as it does. This is done once the effect is done on those that are there already. A new one waits to run its first line
+ * until the effect is done or has failed, so what the effect switches on misses nothing; what is to go on longer belongs in a
+ * fork, or in the scope. `filter` says which targets, in Chrome's terms: `[{ type: "page" }]` are the tabs.
+ *
+ * A popup that its opener can't reach answers only once it goes on. A command that gives something lets it go for that, unless
+ * it is only told, as `Cdp.tell(Page.addScriptToEvaluateOnNewDocument({ source }))`.
  */
-export const forEachTarget = <R>(
-  setup: (target: Protocol.Target.TargetInfo) => Effect.Effect<unknown, unknown, R>
-): Effect.Effect<void, Failure, R | Session | Scope.Scope> => below(setup, {})
+export const forEachTarget = <Setup extends Any>(
+  setup: (target: Protocol.Target.TargetInfo) => Setup,
+  options?: { readonly filter?: Protocol.Target.TargetFilter }
+): Effect.Effect<void, Failure, Effect.Services<Setup> | Session | Scope.Scope> =>
+  below((target) => whole(setup(target)), options?.filter ?? usualTargets)
+
+/** All but the browser itself, and what Chrome has around each tab. */
+const usualTargets = [{ type: "browser", exclude: true }, { type: "tab", exclude: true }, {}]
 
 const below = <R>(
   setup: (target: Protocol.Target.TargetInfo) => Effect.Effect<unknown, unknown, R>,
-  which: { readonly filter?: Protocol.Target.TargetFilter }
+  filter: Protocol.Target.TargetFilter
 ): Effect.Effect<void, Failure, R | Session | Scope.Scope> =>
   Effect.gen(function*() {
+    /** What has to be done for the targets that are there already. */
+    let first: Array<Effect.Effect<unknown>> | undefined = []
     yield* each(newTarget.method, (asked, letGo) => {
       const { sessionId, targetInfo } = trusted<Protocol.Target.AttachedToTargetEvent>(asked.params)
       const lives = Effect.andThen(letGo, ended)
       return Effect.flatMap(Session, ({ child }) => {
         const session = child(sessionId)
         if (session === undefined) return Effect.void
-        return below(setup, targetInfo.type === "page" ? { filter: noServiceWorkers } : which).pipe(
-          Effect.catchTag("CommandRefused", () => Effect.void),
-          Effect.andThen(
-            Effect.raceFirst(setup(targetInfo), ended).pipe(Effect.andThen(lives), Effect.scoped, logged)
-          ),
-          Effect.andThen(lives),
-          Effect.provideService(Session, session)
-        )
+        return Effect.gen(function*() {
+          // The browser's session tells of every service worker. The tabs that use one would tell of it again.
+          const within = targetInfo.type === "page" ? [{ type: "service_worker", exclude: true }, ...filter] : filter
+          // Chrome has this before what the setup sends, which needn't wait until it is answered.
+          const deeper = yield* below(setup, within).pipe(
+            Effect.catchTag("CommandRefused", () => Effect.void),
+            Effect.forkScoped({ startImmediately: true })
+          )
+          const isSetUp = yield* Deferred.make<void>()
+          first?.push(Fiber.await(deeper), Deferred.await(isSetUp))
+          yield* Effect.raceFirst(setup(targetInfo), ended).pipe(
+            Effect.ensuring(Deferred.succeed(isSetUp, undefined)),
+            Effect.andThen(lives),
+            Effect.scoped,
+            logged
+          )
+          return yield* lives
+        }).pipe(Effect.provideService(Session, session))
       })
     })
-    yield* autoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true, ...which })
+    yield* autoAttach({ autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter })
+    // By now Chrome has told of those.
+    const there = first
+    first = undefined
+    yield* Effect.all(there, { concurrency: 1, discard: true })
   })
 const autoAttach = /*#__PURE__*/ keptOn<[Protocol.Target.SetAutoAttachRequest], void>(
   "Target.setAutoAttach",
   { method: "Target.setAutoAttach", params: { autoAttach: false, waitForDebuggerOnStart: false, flatten: true } },
   true
 )
-/** The browser's session tells of every service worker. The tabs that use one would tell of it again. */
-const noServiceWorkers = [
-  { type: "service_worker", exclude: true },
-  { type: "browser", exclude: true },
-  { type: "tab", exclude: true },
-  {}
-]
-
 /** Begins a session with a target that Chrome has named, such as by `Target.getTargets`. It ends when the scope closes. */
 export const attach = (targetId: string): Effect.Effect<SessionService, Failure, Session | Scope.Scope> =>
   Effect.flatMap(Session, ({ attach }) => attach(targetId))
