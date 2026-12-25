@@ -259,6 +259,7 @@ const flagged = search("effect").pipe(
 ## Test it without a browser
 
 This one needs `happy-dom` installed. Links and forms lead on, fields hold what is typed, and a page's own scripts don't run.
+An act that it can't do as Chrome does, such as to paste, fails and says so.
 
 ```ts
 import { assert, it } from "@effect/vitest"

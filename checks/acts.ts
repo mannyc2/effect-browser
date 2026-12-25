@@ -8,6 +8,7 @@ import { Socket } from "effect/socket"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
+import { alike } from "../packages/browser/test/alike.ts"
 import { another, type Check, html, inWords, is, pages, runAll } from "./harness.ts"
 import {
   approved,
@@ -57,6 +58,10 @@ const stalled = Browser.layer.pipe(
 )
 
 const checks: Record<string, Check> = {
+  // What a test's browser does as well, by the same programs.
+  ...Object.fromEntries(
+    Object.entries(alike).map(([name, { program, wanted }]) => [name, Effect.map(program, (got) => is(got, wanted))])
+  ),
   "keys held, chords, two clicks": Effect.gen(function*() {
     yield* Page.click(Locator.text("Row")).pipe(Page.holding("Shift"))
     yield* Page.click(Locator.text("Row")).pipe(Page.holding("Alt+Shift"))

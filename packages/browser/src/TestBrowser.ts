@@ -31,6 +31,11 @@ export const acts: Effect.Effect<ReadonlyArray<string>, never, TestBrowser> = /*
  * hold what is typed, and `Page.evaluate` runs, but not the pages' own scripts. An address that isn't given can't be loaded,
  * unless `Browser.onRequest` answers it. Input whose target isn't there fails at once. Nothing is drawn: pictures are blank,
  * and only `hidden` and styles in the page hide.
+ *
+ * Forms and keys do what they do in Chrome, but for what needs a layout, a clipboard or a menu. A click in a text puts the
+ * cursor at its end. An act fails with `CommandFailed`, and says what a test browser can't do, where Chrome would copy, paste
+ * or undo, move through a text by its words or lines, choose in a list or a date by keys, select a word of several by two
+ * clicks, or send files.
  */
 export const layer = (site: Readonly<Record<string, string>>): Layer.Layer<Browser | Page | TestBrowser> =>
   Layer.effectContext(Effect.gen(function*() {

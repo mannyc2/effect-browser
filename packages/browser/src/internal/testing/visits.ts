@@ -37,7 +37,7 @@ export interface Visits {
   readonly reload: Effect.Effect<void, Reason>
 }
 
-const withoutFragment = String.replace(/#.*/s, "")
+const withoutFragment = /*#__PURE__*/ String.replace(/#.*/s, "")
 const notLoaded = (url: string, why: string) => new NotLoaded({ url: withoutSecrets(url), why })
 
 export const make = ({ arrived, blank, open, rules, running, site }: Tab): Visits => {

@@ -129,7 +129,7 @@ const inBrowser: ReadonlyArray<Break> = [
   ["a price that moves stops an act", "internal/page/approval.ts", "return moves ? words : name", "return name"],
   [
     "a space presses the control that has the cursor",
-    "internal/testing/tab.ts",
+    "internal/testing/input.ts",
     `/[ \\n]/.test(written(text)) ?`,
     "text === \"\" ?"
   ],
@@ -140,6 +140,57 @@ const inBrowser: ReadonlyArray<Break> = [
   ["a read waits for an element that is gone", "Page.ts", "isLocator(target) ? Duration", "target ? Duration"],
   ["of two matches the first is taken", "internal/page/find.ts", "Array.isArrayNonEmpty(others)", "others.length < 0"],
   ["a disabled field is filled", "internal/document/reach.ts", `? "disabled" : undefined`, "? undefined : undefined"],
+  [
+    "short names lose the bundler's wrapper",
+    "internal/page/source.ts",
+    ".exec(source)?.[1] ??",
+    ".exec(\"\")?.[1] ??"
+  ],
+  // Forms, links and keys in a test's browser
+  [
+    "a form goes without the button's own words",
+    "internal/document/pretend.ts",
+    "isButton ? e !== by :",
+    "isButton ? true :"
+  ],
+  ["a button's own address is ignored", "internal/document/facts.ts", "by?.getAttribute(`form${what}`) ?? ", ""],
+  ["Enter sends a form of two texts", "internal/document/facts.ts", ".length === 1 ? { form }", ".length > 0 ? { form }"],
+  [
+    "Enter passes by a button that is off",
+    "internal/document/facts.ts",
+    "isWritten(e) ? senders[0] : senders.find(isOn)",
+    "senders.find(isOn)"
+  ],
+  [
+    "a group turns off no button in it",
+    "internal/document/facts.ts",
+    ` || !e.closest("fieldset[disabled]")`,
+    " || true"
+  ],
+  [
+    "a form is posted without what it holds",
+    "internal/testing/visits.ts",
+    "postDataEntries: [{ bytes: Base64.encode(body) }]",
+    "postDataEntries: []"
+  ],
+  ["a link within the page loads it anew", "internal/testing/visits.ts", "if (isWithin && ", "if (false && "],
+  ["a script's click on a link leads nowhere", "internal/testing/tab.ts", "Effect.tap(follow)", "Effect.tap(look)"],
+  [
+    "a closed tab can still be used",
+    "internal/testing/tab.ts",
+    `SubscriptionRef.set(shown, new PageGone({ because: "closed" }))`,
+    "Effect.void"
+  ],
+  [
+    "Backspace erases nothing",
+    "internal/document/keyboard.ts",
+    `if (key === "Backspace") return put(e, before, cursor.to, "")`,
+    `if (key === "Backspace") return`
+  ],
+  ["Tab leaves the cursor where it is", "internal/document/keyboard.ts", "focus(next)", "focus(now)"],
+  ["Tab comes to what is off", "internal/document/keyboard.ts", "!isOn(e) || ", ""],
+  ["a space presses a link", "internal/document/keyboard.ts", `text === " " && (isButton || isBox)`, `text === " "`],
+  ["what can't be pasted is no failure", "internal/document/keyboard.ts", "commands.length > 0 || ", ""],
   // Tabs
   [
     "a new tab isn't set up",
@@ -209,7 +260,7 @@ const inBrowser: ReadonlyArray<Break> = [
   ["a route that isn't there blocks", "Browser.ts", "Cause.hasInterruptsOnly(cause) || isNoRoute(cause)", "false"],
   [
     "a rule's scope closes before its answer is read",
-    "internal/testing/tab.ts",
+    "internal/testing/visits.ts",
     "Effect.scoped(Effect.flatMap(rules.answerTo(asked), read))",
     "Effect.flatMap(Effect.scoped(rules.answerTo(asked)), read)"
   ],
@@ -221,7 +272,7 @@ const inBrowser: ReadonlyArray<Break> = [
   ],
   [
     "typing goes on in a field that can only be read",
-    "internal/testing/tab.ts",
+    "internal/testing/input.ts",
     `=== "disabled") return input`,
     `=== "never") return input`
   ],

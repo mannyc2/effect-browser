@@ -108,6 +108,8 @@ Cookies, downloads, PDF, time zones, other picture formats: one command each, th
   notices that.
 - Of an iframe from another site only the place is known. It takes points, as a page drawn on a canvas does.
 - Tests over happy-dom have no layout and run none of a page's scripts. Covering, hovering, dragging and pictures need Chrome.
+  Forms, links and keys do there what they do in Chrome, by one rule for both (`internal/document/facts.ts`) where there is
+  one, or the act fails. `packages/browser/test/alike.ts` holds programs that have to end alike in both.
 - Every function fails with the same `PageError`, so the type doesn't say which reasons can occur.
 - An installed Chrome on a Mac took 45 to 85 seconds to start 6 times in 240, when many were started at once. The launcher
   gives up after 30.
