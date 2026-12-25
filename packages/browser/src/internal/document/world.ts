@@ -23,7 +23,7 @@ export const makeWorld = (
   makeSight: typeof see
 ): World => {
   const own = makeParts()
-  const { element, holds, is, isElement, isInput, isRoot, labelOf, lastRef, refOf, secrets } = own
+  const { canFill, element, holds, is, isEditable, isElement, isInput, labelOf, lastRef, refOf } = own
   const watched = new WeakSet<Node>()
   let changedAt = performance.now()
   /** When something new showed last, or went. A clock or a price that changes in place is no news. */
@@ -69,11 +69,17 @@ export const makeWorld = (
   addEventListener("load", changed)
 
   const hearing = makeHearing(own)
-  const { arrival, expect } = hearing
-  const { cursor, deepest, frame, place, unfit } = makeReach(own, hearing)
+  const { arrival, conceal, expect, follow, followed, isStrayed, successor } = hearing
+  const { arm, at, cursor, frame, place, unfit } = makeReach(own, hearing)
   const entered = (e: Element) => {
     e.dispatchEvent(new Event("input", { bubbles: true, composed: true }))
     e.dispatchEvent(new Event("change", { bubbles: true }))
+  }
+  /** Puts the cursor in a field, on all that is in it. */
+  const selectAllOf = (e: Element) => {
+    if (!holds(e, cursor()) && "focus" in e && typeof e.focus === "function") e.focus()
+    if (is(e, "input", "textarea")) e.select()
+    else e.ownerDocument.getSelection()?.selectAllChildren(e)
   }
   return {
     ...makeSight(own),
@@ -91,15 +97,36 @@ export const makeWorld = (
     place,
     focus: (ref, secret) => {
       const e = element(ref)
-      if (!e) return "text"
-      if (secret) secrets.add(e)
+      if (!e?.isConnected) return "gone"
+      const isField = canFill(e)
+      // What isn't a field may have one in it, which has the cursor by the press alone.
+      if (!isField && isStrayed()) return "gone"
+      if (isField) follow(e)
+      if (secret) conceal()
       if (isInput(e, /^(date|time|datetime-local|month|week|color|range)$/)) return "value"
-      const root = e.getRootNode()
-      const active = isRoot(root) ? root.activeElement : null
-      if (active !== e && !holds(e, active) && "focus" in e && typeof e.focus === "function") e.focus()
-      if (is(e, "input", "textarea")) e.select()
-      else getSelection()?.selectAllChildren(e)
-      return "text"
+      if (isField) selectAllOf(e)
+      const at = cursor()
+      if (isField && !(at && (holds(e, at) || isEditable(at) && holds(at, e)))) return "gone"
+      if (at) follow(at)
+      return isField ? "text" : "other"
+    },
+    conceal,
+    rest: async (left) => {
+      const e = followed()
+      const hasRoom = (letters: number) =>
+        !is(e, "input", "textarea") || e.maxLength < 0 || e.value.length + letters <= e.maxLength
+      const from = performance.now()
+      await frame()
+      // A field that is full may be about to pass the cursor on.
+      do {
+        await frame()
+      } while (cursor() === e && !hasRoom(1) && performance.now() - from < 300)
+      const at = cursor()
+      const isLost = e?.isConnected === false && successor() !== "filled"
+      if (e && canFill(e) && (isLost || !at || !canFill(at))) return "gone"
+      if (at === e && (hasRoom(left) || !hasRoom(1))) return "stays"
+      if (at) follow(at)
+      return "moves"
     },
     set: (ref, value) => {
       const e = element(ref)
@@ -108,11 +135,11 @@ export const makeWorld = (
       entered(e)
     },
     clear: () => {
-      document.execCommand("delete")
+      ;(cursor()?.ownerDocument ?? document).execCommand("delete")
     },
     choose: (ref, labels) => {
       const e = element(ref)
-      if (!is(e, "select")) return []
+      if (!is(e, "select") || !e.isConnected) return []
       const options = [...e.options].filter(({ disabled }) => !disabled)
       if (!labels.every((label) => options.some((option) => labelOf(option) === label))) return options.map(labelOf)
       for (const option of options) option.selected = labels.includes(labelOf(option))
@@ -121,15 +148,16 @@ export const makeWorld = (
     },
     at: (x, y, last) => {
       lastRef(last)
-      const e = deepest(x, y)
-      if (e) expect(e)
+      const e = at(x, y)
       return e && refOf(e)
     },
+    arm,
     focused: (last) => {
       lastRef(last)
       const e = cursor()
       if (!e) return undefined
       expect(e)
+      follow(e)
       return refOf(e)
     },
     painted: async () => {
