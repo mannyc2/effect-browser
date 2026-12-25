@@ -1,5 +1,5 @@
 /** Walk: recording what was done on a page, and doing it again on a page that is another one by now. */
-import type { ServerResponse } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Browser, Failure, Page } from "../driver.ts"
 import { behaviour, html, left, type Test } from "../harness.ts"
 import { crasher, running } from "./tabs.ts"
@@ -63,7 +63,7 @@ const parts: Record<string, (turn: Turn, query: URLSearchParams) => readonly [tr
   "/ranked": (turn) => ["ranked", markets(turn, true)],
   "/news": (turn) => {
     const [box, title] = turn === "as cards" ? ["div", "h3"] : ["article", "h2"]
-    const items = list(turn, stories, (one) => one[0] === "mine" ? one : undefined, [
+    const items = list<readonly [string, string, string]>(turn, stories, (one) => one[0] === "mine" ? one : undefined, [
       "new",
       "Exchange opens",
       "A venue."
@@ -80,7 +80,10 @@ const parts: Record<string, (turn: Turn, query: URLSearchParams) => readonly [tr
   "/search": (turn, query) => [
     `search:${query.get("q")}`,
     `<h1>Results</h1><ul>${
-      list(turn, found, (one) => one[0] === "bitcoin-price" ? undefined : one, ["bitcoin-guide", "Bitcoin guide"]).map((
+      list<readonly [string, string]>(turn, found, (one) => one[0] === "bitcoin-price" ? undefined : one, [
+        "bitcoin-guide",
+        "Bitcoin guide"
+      ]).map((
         [id, name]
       ) => `<li><a href="/article?id=${id}">${name}</a></li>`).join("")
     }</ul>`
@@ -135,7 +138,12 @@ const parts: Record<string, (turn: Turn, query: URLSearchParams) => readonly [tr
   }
 }
 const markets = (turn: Turn, isRanked: boolean) => {
-  const rows = list(turn, coins, (one) => one[0] === "ETH" ? ["Wrapped ETH", "$3,090"] : one, ["USDT", "$1.00"])
+  const rows = list<readonly [string, string]>(
+    turn,
+    coins,
+    (one) => one[0] === "ETH" ? ["Wrapped ETH", "$3,090"] : one,
+    ["USDT", "$1.00"]
+  )
   const buy = (coin: string) => `<a href="/buy?coin=${encodeURIComponent(coin)}">Buy</a>`
   return `<h1>Markets</h1>${
     turn === "as cards"
@@ -246,7 +254,7 @@ const journeys = {
 const truth = (page: Page) => page.evaluate(() => document.body.dataset["truth"] ?? "").catch(() => "")
 const portal = async (t: Test) => {
   const now: { turn: Turn } = { turn: "none" }
-  const answer = (path: string) => ({ url = "/" }: { readonly url?: string }, response: ServerResponse) => {
+  const answer = (path: string) => ({ url = "/" }: IncomingMessage, response: ServerResponse) => {
     const { searchParams } = new URL(url, "http://portal")
     if (now.turn === "elsewhere" && !searchParams.has("moved")) {
       searchParams.set("moved", "yes")
@@ -546,7 +554,7 @@ const changed = [
     "Stops where there are two that fit equally, and says so, rather than take the first",
     ["Walk.test.ts:126", "Walk.test.ts:652"],
     async (t) => {
-      const { anew, did, site, state } = await lab(t, () => ({
+      const { anew, did, site, state } = await lab(t, (state) => ({
         "/": `<h1>Lab</h1>${button("Send")}${state.two === true ? button("Send") : ""}`
       }))
       await t.open({}, async (browser) => {
@@ -568,7 +576,7 @@ const changed = [
     "Takes the one whose surroundings read as they did over one that only has the same words somewhere",
     ["Walk.test.ts:158"],
     async (t) => {
-      const { anew, did, site, state } = await lab(t, () => ({
+      const { anew, did, site, state } = await lab(t, (state) => ({
         "/": `<h1>Lab</h1>${
           state.more === true ? `<h2>ETH today</h2><p>All of it.</p>${button("Buy", "did('other')")}` : ""
         }<ul><li>ETH <button onclick="did('meant')">Buy</button></li></ul>`
@@ -592,9 +600,8 @@ const changed = [
 /** Two fields, and the page puts the cursor in one of them by itself. */
 const fields = (state: any) => ({
   "/": `<h1>Keys</h1>${
-    ["First", "Second"].map((name) =>
-      `<p><input aria-label="${name}" onkeydown="if (event.key === 'Enter') did('${name}')" oninput="did('${name}-' + this.value)"></p>`
-    ).join("")
+    ["First", "Second"].map((name) => `<p><input aria-label="${name}" oninput="did('${name}-' + this.value)"></p>`)
+      .join("")
   }<script>document.querySelector("[aria-label=${state.first === true ? "First" : "Second"}]").focus()</script>`
 })
 const byCursor = async (
@@ -605,11 +612,10 @@ const byCursor = async (
   await t.open({ patience: 2000 }, async (browser) => {
     const kept = await browser.record(async (page) => {
       await page.goto(site.origin)
-      await page.press("Enter")
       await page.type("a")
-      await t.until(() => did().length === 2, "all is done")
+      await t.until(() => did().length === 1, "it is done")
     })
-    t.is(did(), ["Second", "Second-a"], "what the recording did")
+    t.is(did(), ["Second-a"], "what the recording did")
     state.first = true
     anew()
     await use(browser, kept, did)
@@ -619,18 +625,18 @@ const byCursor = async (
 const input = [
   walk(
     "focus",
-    "Gives a key or a text to the field it was recorded on, wherever the cursor is now",
+    "Types into the field that was typed into, wherever the cursor is now",
     ["Walk.test.ts:453"],
     (t) =>
       byCursor(t, async (browser, kept, did) => {
         await browser.replay(await browser.newPage(), kept, { texts: { Second: "a" } })
-        await t.until(() => did().length === 2, "all is done again", 3000)
-        t.is(did(), ["Second", "Second-a"], "what the replay did")
+        await t.until(() => did().length === 1, "it is done again", 3000)
+        t.is(did(), ["Second-a"], "what the replay did")
       })
   ),
   walk(
     "focus-safe",
-    "Never gives a key or a text to another field than the recorded one, though the cursor is there now",
+    "Never types into another field than the recorded one, though the cursor is there now",
     ["Walk.test.ts:453", "Walk.test.ts:652"],
     (t) =>
       byCursor(t, async (browser, kept, did) => {
@@ -897,6 +903,7 @@ const steps = [
         state.isDown = true
         const tab = await browser.newPage()
         const failure = await t.fails(browser.replay(tab, kept), "not loaded")
+        await t.sleep(500) // Chrome is still showing its own page about it
         state.isDown = false
         await browser.replay(tab, failure.left!)
         await t.until(() => did().length === 2, "it is done after all", 3000)

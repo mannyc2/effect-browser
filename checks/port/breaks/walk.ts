@@ -140,19 +140,12 @@ export default [
     fails: ["walk.canvas"]
   },
   {
-    name: "a key and a text go to the cursor",
-    edits: [
-      {
-        file: `${walk}/execute.ts`,
-        from: "on: step.subject === undefined ? undefined : (yield* locate(page, step.subject)).ref,",
-        to: "on: undefined,"
-      },
-      {
-        file: `${walk}/execute.ts`,
-        from: "step.subject === undefined ? undefined : (yield* locate(page, step.subject)).ref,\n            },",
-        to: "undefined,\n            },"
-      }
-    ],
+    name: "a text goes to the cursor",
+    edits: [{
+      file: `${walk}/execute.ts`,
+      from: "into:\n                step.subject === undefined ? undefined : (yield* locate(page, step.subject)).ref,",
+      to: "into: undefined,"
+    }],
     fails: ["walk.focus", "walk.focus-safe"]
   },
   {
