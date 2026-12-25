@@ -215,9 +215,7 @@ const checks: Record<string, Check> = {
     }).pipe(pages(answers), Effect.provide(another), Effect.provide(logging(lines)))
     return is([how, lines.sort()], [
       ["failed", "failed", "failed"],
-      ["299", "999", "broken"].map((path) =>
-        `Blocked GET https://start.example/${path}, as its answer can't be given.`
-      )
+      ["299", "999", "broken"].map((path) => `Blocked GET https://start.example/${path}, as its answer can't be given.`)
     ])
   }),
   "an address with a user and a password": Effect.gen(function*() {

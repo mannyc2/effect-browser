@@ -21,7 +21,7 @@ export const serving = Effect.fnUntraced(
       () => Effect.sync(() => server.close().closeAllConnections())
     )
     const { port } = server.address() as AddressInfo
-    return { seen, port, url: `http://127.0.0.1:${port}` }
+    return { seen, url: `http://127.0.0.1:${port}` }
   }
 )
 

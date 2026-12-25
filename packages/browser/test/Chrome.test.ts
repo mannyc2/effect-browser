@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import type * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
+import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
 import * as Queue from "effect/Queue"
 import * as Stream from "effect/Stream"
@@ -194,6 +195,8 @@ it.effect("what Chrome's own extensions load is no page's request, unless a page
 it.effect("a request whose answer Chrome doesn't take is blocked, and the log says so", () => {
   const log: Array<string> = []
   const no = Effect.fail(new Cdp.CommandRefused({ method: "Fetch.fulfillRequest", code: -32602, why: "Invalid" }))
+  const logger = Logger.make(({ message }) => log.push(String(Array.ensure(message)[0])))
+  const chrome = TestCdp.layer([having(), TestCdp.reply(Fetch.fulfillRequest, () => no)])
   return Effect.gen(function*() {
     const add = yield* Requests.make
     yield* add("*/unknown", () => Effect.succeed(HttpServerResponse.text("made up", { status: 299 })))
@@ -206,11 +209,7 @@ it.effect("a request whose answer Chrome doesn't take is blocked, and the log sa
       "Blocked GET https://a.example/unknown, as its answer can't be given.",
       "Blocked GET https://a.example/impossible, as its answer can't be given."
     ])
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestCdp.layer([having(), TestCdp.reply(Fetch.fulfillRequest, () => no)])),
-    Effect.provide(Logger.layer([Logger.make(({ message }) => log.push(String(Array.ensure(message)[0])))]))
-  )
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(chrome, Logger.layer([logger]))))
 })
 
 it.effect("what Chrome held back for a rule that is over is blocked, until Chrome has heard of that", () =>
