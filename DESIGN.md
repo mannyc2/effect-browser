@@ -26,8 +26,9 @@ program never names it, and one that needs another puts it in its place.
 | `internal/testing`               | One tab over happy-dom, with the same script                                                             |
 | `internal/tools`                 | The tools for a model, and how they follow it from tab to tab                                            |
 
-`bun run size` says how large each is. `packages/chromium` starts a Chrome on this machine. `release` has npm publish the
-packages.
+`bun run size` says how large each is. `packages/chromium` starts a Chrome on this machine. `packages/diagram` lets
+effect-diagram's films play over a page, and holds the page's own time while they are recorded. `release` has npm publish the
+packages, but for that last one: it isn't on npm yet, and so has no `tarball` script.
 
 The protocol itself is a package of its own, [`@effect-browser/cdp`](packages/cdp/README.md), for whoever needs Chrome's own
 commands and nothing else. It knows nothing of this library.
@@ -114,5 +115,5 @@ Cookies, downloads, PDF, time zones, other picture formats: one command each, th
 
 ## Not built yet
 
-The hosted browser (`@effect-browser/browserbase`, in a repository of its own), the host for effect-diagram, the binding for
-Yielded, recorded pointer strokes.
+The hosted browser (`@effect-browser/browserbase`, in a repository of its own), the binding for Yielded, recorded pointer
+strokes, a drag in steps that guards see.

@@ -22,6 +22,7 @@ import * as HashMap from "effect/HashMap"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Record from "effect/Record"
+import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
@@ -53,9 +54,18 @@ const fontOf = ({ family, src, style, weight }: FontFace): Font => ({
   file: String.replace(src, /^[^,]*,/, "")
 })
 
+/** Asks the document at hand, and where that goes away meanwhile, the next one. */
+const again = <A>(asked: Effect.Effect<A, PageError | Schema.SchemaError, Page.Page>) =>
+  Effect.retry(asked, {
+    while: (error) =>
+      error._tag === "PageError" && error.reason._tag === "CommandFailed" && /context|navigated/i.test(error.message),
+    schedule: Schedule.spaced("20 millis"),
+    times: 100
+  })
+
 // Places. A film's are on the document, and those of outlines and input are in the window.
 
-const seen = /*#__PURE__*/ Page.evaluate(DiagramPage.Box, view)
+const seen = /*#__PURE__*/ again(/*#__PURE__*/ Page.evaluate(DiagramPage.Box, view))
 const inWindow = ({ x, y }: Point, window: Box): Point => ({ x: x - window.x, y: y - window.y })
 const isIn = ({ x, y }: Point, box: Box) =>
   x >= box.x && y >= box.y && x <= box.x + box.width && y <= box.y + box.height
@@ -116,7 +126,8 @@ const make = /*#__PURE__*/ Effect.gen(function*() {
     operation: HostError["operation"],
     effect: Effect.Effect<A, E, Page.Page>
   ) => Effect.mapError(here(effect), ({ message }) => failure(operation, message))
-  const clock = (what: "hold" | "step" | "release", time: number) => Page.evaluate(Schema.Unknown, ask, what, time)
+  const clock = (what: "hold" | "step" | "release", time: number) =>
+    again(Page.evaluate(Schema.Unknown, ask, what, time))
 
   yield* Page.addInitScript(install, false)
   yield* Page.evaluate(Schema.Unknown, install, true)
@@ -131,7 +142,7 @@ const make = /*#__PURE__*/ Effect.gen(function*() {
   const show = Effect.fnUntraced(function*({ poses, scene, scroll }: Frame) {
     if (poses.length > 0) return yield* failure("show", "it poses elements of the page, which this host can't do")
     const svg = Svg.write({ ...scene, camera: undefined }, { ...look, background: "transparent", font: "none" })
-    const window = yield* hosted("show", Page.evaluate(DiagramPage.Box, draw, svg, scroll))
+    const window = yield* hosted("show", again(Page.evaluate(DiagramPage.Box, draw, svg, scroll)))
     if (Math.abs(window.y - scroll) <= 1) return window
     return yield* failure("show", `the film scrolls to ${scroll} px, and the page goes no nearer than ${window.y} px`)
   })
@@ -184,9 +195,12 @@ const make = /*#__PURE__*/ Effect.gen(function*() {
       })
     })
 
+  let isHeld = false
+  const quiet = Effect.suspend(() => isHeld ? Page.settled : Effect.void)
   /** The film's time at its last step. */
   let last = 0
   const hold = Effect.gen(function*() {
+    isHeld = true
     last = 0
     if ((yield* clock("hold", last)) !== true) return
     yield* Effect.logWarning(
@@ -220,7 +234,8 @@ const make = /*#__PURE__*/ Effect.gen(function*() {
     Context.add(
       Input,
       Input.of({
-        perform: (contact) => hosted("perform", perform(contact)),
+        // No time passes in a film that is recorded, so what the contact asks the network for is there with it.
+        perform: (contact) => hosted("perform", Effect.andThen(perform(contact), quiet)),
         move: (point) => hosted("move", carry(point))
       })
     ),
@@ -229,7 +244,10 @@ const make = /*#__PURE__*/ Effect.gen(function*() {
       PageClock.of({
         hold: hosted("hold", hold),
         step: (to) => hosted("step", step(Duration.toMillis(to))),
-        release: hosted("release", Effect.asVoid(clock("release", 0)))
+        release: hosted("release", Effect.suspend(() => {
+          isHeld = false
+          return Effect.asVoid(clock("release", 0))
+        }))
       })
     ),
     Context.add(Changes, Changes.of({ next: (part) => hosted("changes", next(part)) })),

@@ -133,8 +133,9 @@ export const install = (isLate: boolean): void => {
   const clock: PageTime = {
     hold: (time) => {
       if (!isHeld) {
-        at = now()
-        epoch = realDate() - real()
+        // Whole, so that a timer and a step to the same time meet.
+        at = Math.ceil(now())
+        epoch = realDate() + behind - at
         isHeld = true
         for (const timer of timers.values()) clearReal(timer.real)
         stopMoving(false)

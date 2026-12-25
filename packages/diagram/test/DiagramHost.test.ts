@@ -1,4 +1,4 @@
-/** A film's host over a made-up page: its parts, the acts that contacts become, the page's time, and what it can't do. */
+/** A film's host over a made-up page: its parts, what contacts become, the page's time, and what it can't do. */
 import { DiagramHost } from "@effect-browser/diagram"
 import { assert, describe, it } from "@effect/vitest"
 import * as Act from "effect-browser/Act"
@@ -161,7 +161,7 @@ describe("the page's time", () => {
       yield* clock.step(Duration.millis(600))
       yield* begin
       yield* clock.step(Duration.millis(645))
-      assert.deepStrictEqual(yield* said, ["each 40", "frame, 45 ms by the date, at 45"])
+      assert.deepStrictEqual(yield* said, ["each 40", "then 45", "frame, 45 ms by the date, at 45"])
     }).pipe(Effect.provide(host)))
 })
 

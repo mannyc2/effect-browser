@@ -17,7 +17,8 @@ const packed = readdirSync(join(root, "dist")).map((file) => {
   return [scope === undefined ? name : `@effect-browser/${name}`, `file:${join(root, "dist", file)}`]
 })
 const folder = mkdtempSync(join(tmpdir(), "effect-browser-packed-"))
-const isWritten = (path: string) => !/node_modules|generated|package\.json|\.test\./.test(path)
+// The host for effect-diagram isn't published yet, so it isn't packed.
+const isWritten = (path: string) => !/node_modules|generated|package\.json|\.test\.|diagram\.ts/.test(path)
 cpSync(join(root, "checks"), join(folder, "checks"), { recursive: true, filter: isWritten })
 for (const used of ["packages/browser/test/model.ts", "packages/cdp/checks/breaks.ts"]) {
   cpSync(join(root, used), join(folder, used))
