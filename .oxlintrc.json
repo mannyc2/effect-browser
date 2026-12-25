@@ -132,7 +132,7 @@
     },
     {
       // Our scripts in the page are sent there as source, so they have the page's own APIs and no Effect.
-      "files": ["packages/browser/src/internal/document/{parts,mirror,reach,install,pretend}.ts"],
+      "files": ["packages/browser/src/internal/document/{parts,mirror,reach,see,world,pretend}.ts"],
       "rules": {
         "effecttsgo/prefer-effect-array": "off",
         "effecttsgo/prefer-effect-record": "off",

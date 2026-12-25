@@ -21,12 +21,12 @@ export const hear = ({ holds, is, isFrame }: Parts) => {
   }
   /**
    * Waits until the release of a press is there too, so that the page gets both in one go. Or it could draw what is pressed
-   * anew between them, and Chrome makes no click of that.
+   * anew between them, and Chrome makes no click of that. It mostly is there already, unless the line or the computer is slow.
    */
   const awaitRelease = () => {
     const input: { readonly isInputPending: () => boolean } | undefined = Reflect.get(navigator, "scheduling")
     const from = performance.now()
-    while (input && !input.isInputPending() && performance.now() - from < 100);
+    while (input && !input.isInputPending() && performance.now() - from < 1000);
   }
   /**
    * Keeps a press from the page that would get to another element, as the page has just moved the one it is for. So it can
@@ -37,15 +37,18 @@ export const hear = ({ holds, is, isFrame }: Parts) => {
     const isStart = event.type === "pointerdown"
     if (isStart && event.timeStamp > press.at + 1000) press = undefined
     else if (isStart && press.isShort) awaitRelease()
-    if (!press || press.down) return
+    if (!press) return
     const [got] = event.composedPath()
-    if (arrival !== "strayed" && isElement(got) && (got === press.hit || holds(press.element, got))) {
+    const isRight = isElement(got) && (got === press.hit || holds(press.element, got))
+    if (!press.down && (arrival === "strayed" || !isRight)) {
+      arrival = "strayed"
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    } else if (isStart && isElement(got)) {
+      // The second one of a double-click has its own, as the page may have drawn anew what was clicked.
       press.down = got
-      return
+      press.lasted = false
     }
-    arrival = "strayed"
-    event.preventDefault()
-    event.stopImmediatePropagation()
   }
   /** A page may put another in place of what is pressed because a field lost the cursor by it. No click comes of that. */
   const watch = ({ type }: Event) => {

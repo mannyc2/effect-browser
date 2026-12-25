@@ -12,14 +12,12 @@ import * as SubscriptionRef from "effect/SubscriptionRef"
 import { during } from "../../Change.ts"
 import { format } from "../../Outline.ts"
 import { Patience } from "../../Page.ts"
-import { NotFound, type PageError } from "../../PageError.ts"
+import type { PageError } from "../../PageError.ts"
 import { withoutSecrets } from "../page/addresses.ts"
-import { couldnt } from "../page/couldnt.ts"
-import type { Box, Point, Ref } from "../page/outlineTypes.ts"
+import type { Point, Ref } from "../page/outlineTypes.ts"
 import { Browser, type Id, Page, type Tab } from "../page/pageTypes.ts"
 import { next } from "../page/streams.ts"
 import { quoted } from "../page/text.ts"
-import { pathTo } from "../page/tree.ts"
 import { unlessSet } from "../page/unlessSet.ts"
 import { difference, linesOf } from "./difference.ts"
 import { following } from "./following.ts"
@@ -80,10 +78,14 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       )
       const changes = yield* during(doing)
       const [other] = opened
-      if (other !== undefined) {
-        yield* SubscriptionRef.set(tab, other)
-        yield* other.settled
-        return `This opened tab ${yield* numberOf(other.id)}, where you are now.\n${format(yield* outline)}`
+      yield* other === undefined ? keepOpen : SubscriptionRef.set(tab, other)
+      if (page.id !== from.id) {
+        yield* page.settled
+        const number = yield* numberOf(page.id)
+        const did = other === undefined
+          ? `This closed the tab. You are in tab ${number} now.`
+          : `This opened tab ${number}, where you are now.`
+        return `${did}\n${format(yield* outline)}`
       }
       const brief = Array.map(
         Array.filter(changes, ({ kind }) => kind === "came and went"),
@@ -93,26 +95,16 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       return Array.join(lines, "\n") || "Nothing changed on the page."
     })))
 
-  const boxOf = Effect.fnUntraced(function*(part: Ref | Box | undefined) {
-    if (part === undefined) return undefined
-    if (!Predicate.isString(part)) {
-      return { ...larger(part), width: part.width * zoom, height: part.height * zoom }
-    }
-    const { root } = yield* outline
-    return yield* Option.match(pathTo(root, part), {
-      onNone: () => couldnt("take a picture")(new NotFound({ target: part, closest: [] })),
-      onSome: ([node]) => Effect.succeed(node.box)
-    })
-  })
-
   const handlers = toolkit.of({
     look: () => call(Effect.map(outline, (outline) => format(outline))),
     screenshot: ({ part }, { modelOutput }) =>
       call(Effect.gen(function*() {
-        const box = yield* boxOf(part)
-        const whole = yield* page.screenshot(box, 1)
+        const shown = part === undefined || Predicate.isString(part)
+          ? part
+          : { ...larger(part), width: part.width * zoom, height: part.height * zoom }
+        const whole = yield* page.screenshot(shown, 1)
         const scale = Math.min(1, (yield* ScreenshotSize) / Math.max(whole.box.width, whole.box.height))
-        const { data, mediaType } = scale < 1 ? yield* page.screenshot(box, scale) : whole
+        const { data, mediaType } = scale < 1 ? yield* page.screenshot(shown, scale) : whole
         if (part === undefined) zoom = 1 / scale
         yield* modelOutput([Prompt.filePart({ mediaType, data })])
         return part === undefined ? "The tab as it is now." : "That part of the tab."

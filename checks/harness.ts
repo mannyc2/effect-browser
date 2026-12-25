@@ -1,8 +1,9 @@
 /** Runs checks in browsers of their own, several at a time. A check gives nothing if all is well, or says what is wrong. */
 import { Chromium } from "@effect-browser/chromium"
 import { NodeServices } from "@effect/platform-node"
-import { Cause, Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, Layer, Schema } from "effect"
 import { Browser, Page } from "effect-browser"
+import { Base64 } from "effect/encoding"
 import { HttpServerResponse } from "effect/http"
 import { availableParallelism } from "node:os"
 import { web } from "./web.ts"
@@ -23,6 +24,27 @@ export const pages = (all: Record<string, HttpServerResponse.HttpServerResponse>
       seen.push(request.url.replace(/^https:\/\//, ""))
       return Effect.succeed(all[request.url.replace(/^https:\/\//, "")] ?? HttpServerResponse.empty({ status: 404 }))
     }))
+
+/** The size of a picture, and what is in the middle of it, as a page decodes it: `200x100 red`. */
+export const inWords = ({ data }: Page.Screenshot) =>
+  Page.evaluate(
+    Schema.String,
+    async (base64) => {
+      const all = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]))
+      const context = new OffscreenCanvas(1, 1).getContext("2d")!
+      context.drawImage(all, -Math.floor(all.width / 2), -Math.floor(all.height / 2))
+      const is = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((part) => part > 127 ? 1 : 0).join("")
+      const names: Record<string, string> = {
+        "000": "black",
+        "100": "red",
+        "010": "green",
+        "001": "blue",
+        "111": "white"
+      }
+      return `${all.width}x${all.height} ${names[is] ?? is}`
+    },
+    Base64.encode(data)
+  )
 
 /** Each browser is several processes, so half as many as there are cores. */
 const few = Math.max(2, Math.min(5, Math.floor(availableParallelism() / 2)))

@@ -8,7 +8,7 @@ import * as Result from "effect/Result"
 import * as String from "effect/String"
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator"
 import * as Locators from "effect/ui/testing/Locator"
-import { Element, type Node, type Outline, type Ref, type Text } from "./outlineTypes.ts"
+import { Element, type Node, type Outline, type Point, type Ref, type Text } from "./outlineTypes.ts"
 import { cut, tidy, titled } from "./text.ts"
 
 /** An element as the page's mirror gives it: all of a `Node` but what only the whole tree tells. */
@@ -56,13 +56,27 @@ export const make = (
   return { url, title, root: build(root) }
 }
 
+/** Where on an element a point of the viewport is, as a share of its size, so that it still holds once that has changed. */
+const placeOn = ({ box }: Node, { x, y }: Point): Point => ({ x: (x - box.x) / box.width, y: (y - box.y) / box.height })
+/** The point of the viewport that is there on an element. */
+export const pointOn = ({ box }: Node, { x, y }: Point): Point => ({
+  x: box.x + x * box.width,
+  y: box.y + y * box.height
+})
+
 /** An element with those it is in, the innermost first. */
 export type Path = Array.NonEmptyReadonlyArray<Node>
-export const pathTo = (node: Node, ref: Ref, around: ReadonlyArray<Node> = []): Option.Option<Path> => {
+const pathsTo = (
+  node: Node,
+  isMeant: (node: Node) => boolean,
+  around: ReadonlyArray<Node> = []
+): ReadonlyArray<Path> => {
   const path: Path = [node, ...around]
-  if (node.ref === ref) return Option.some(path)
-  return Array.findFirst(node.children, (child) => child.tag === undefined ? Option.none() : pathTo(child, ref, path))
+  const inside = Array.flatMap(node.children, (child) => child.tag === undefined ? [] : pathsTo(child, isMeant, path))
+  return isMeant(node) ? [path, ...inside] : inside
 }
+export const pathTo = (root: Node, ref: Ref): Option.Option<Path> =>
+  Array.head(pathsTo(root, (node) => node.ref === ref))
 
 /** What an element is called: its name, else what it shows, else its label for the machine. */
 export const nameOf = (node: Node): string => {
@@ -100,12 +114,22 @@ const leadsTo = (path: Path, url: string): string | undefined => {
   )
 }
 
+/** What else an element can be known by: another name, or the point where it is meant. */
+interface Naming {
+  readonly name?: string | undefined
+  readonly point?: Point | undefined
+}
+/** Whether a box is ticked, and nothing where it is no box: Effect's `HtmlLocator.checked` says `false` of any input. */
+export const ticked = ({ attrs, props }: Node): boolean | undefined =>
+  props.checked ?? (attrs["aria-checked"] === undefined ? undefined : attrs["aria-checked"] === "true")
+
 /** One element in words, as acts and changes name it, or by another name than its own. The root is all of the page. */
-export const elementAt = (path: Path, url: string, name?: string): Element => {
+export const elementAt = (path: Path, url: string, { name, point }: Naming = {}): Element => {
   const [node, ...around] = path
   const isPage = around.length === 0
   const within = Array.take(Array.filter(around, ({ role }) => surroundings.has(role)), 2)
   const leads = leadsTo(path, url)
+  const isTicked = ticked(node)
   return new Element({
     ref: node.ref,
     role: node.role || (isPage ? "page" : node.tag),
@@ -115,9 +139,24 @@ export const elementAt = (path: Path, url: string, name?: string): Element => {
       " in "
     ),
     ...(leads !== undefined && { leadsTo: leads }),
-    ...(node.props.isSecret === true && { isSecret: true })
+    ...(node.props.isSecret === true && { isSecret: true }),
+    ...(isTicked !== undefined && { isTicked }),
+    // A made-up page has no layout, so nothing there has a size.
+    ...(point !== undefined && node.box.width > 0 && node.box.height > 0 && { at: placeOn(node, point) })
   })
 }
+
+const isOurs = (node: Locators.Node): node is Node => "ref" in node && "role" in node
+/** Finds what is like an element that was there before. Of several inside each other, the innermost. */
+export const like = (was: Element, isLike: (was: Element, now: Element) => boolean): Locators.Locator =>
+  Locators.make(`${titled(was.role, was.name)}${was.within === "" ? "" : ` in ${was.within}`}`, (root) => {
+    const page = isOurs(root) ? root : empty
+    const ofItsKind = (node: Node) => was.role === (node === page ? "page" : node.role || node.tag)
+    const paths = Array.filter(pathsTo(page, ofItsKind), (path) => isLike(was, elementAt(path, "")))
+    const outer = new Set<Locators.Node>(Array.flatMap(paths, ([, ...around]) => around))
+    const found = new Set<Locators.Node>(Array.filter(Array.map(paths, ([node]) => node), (node) => !outer.has(node)))
+    return Array.filter(Locators.elements(root), (node) => found.has(node))
+  })
 
 /** The pairs of letters in a text. Two texts are as alike as they share these. */
 const pairs = (text: string): ReadonlySet<string> => {

@@ -11,7 +11,9 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
+import * as String from "effect/String"
 import { BrowserLost, CommandFailed, type PageGone } from "../../PageError.ts"
+import { isClosed } from "../page/closed.ts"
 import type { Commands, Events, Follow, Send } from "../page/pageTypes.ts"
 import { trusted } from "../page/trusted.ts"
 
@@ -53,12 +55,15 @@ interface State {
   readonly calls: Map<number, { readonly method: string; readonly reply: Deferred.Deferred<unknown, Failure> }>
   readonly handlers: Map<string, Set<(params: unknown) => Effect.Effect<unknown>>>
 }
+/** An input that a page closes its tab on has come there, though nobody answers. What wasn't sent by then fails. */
 const end = (state: State, why: Failure): void => {
   if (state.why !== undefined) return
   state.why = why
   const failed = Exit.fail(why)
   Deferred.doneUnsafe(state.ended, failed)
-  for (const { reply } of state.calls.values()) Deferred.doneUnsafe(reply, failed)
+  for (const { method, reply } of state.calls.values()) {
+    Deferred.doneUnsafe(reply, isClosed(why) && String.startsWith(method, "Input.") ? Exit.succeed({}) : failed)
+  }
 }
 
 /** Chrome's answer in the moment between two pages. It has done nothing then, so the command can be sent again. */

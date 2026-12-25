@@ -36,20 +36,23 @@ export class NpmRefused extends Schema.TaggedError<NpmRefused, { readonly NpmRef
 
 const often = Schedule.spaced("3 seconds")
 
-/** Asks for npm's pages in place of a code from an app. Distilled sends a code each time, and an empty one is none. */
-const asBrowser = HttpClient.mapRequest((request) =>
-  HttpClientRequest.setHeader(
-    request.headers["npm-otp"] === "" ? HttpClientRequest.removeHeader(request, "npm-otp") : request,
-    "npm-auth-type",
-    "web"
+/**
+ * Says which of its commands a request stands for, as npm's own client does. Only then does npm give a page to confirm on,
+ * and not ask for a code from an app. Distilled sends a code each time, and an empty one is none.
+ */
+const asCommand = (command: "login" | "stage" | "trust") =>
+  HttpClient.mapRequest((request) =>
+    HttpClientRequest.setHeaders(
+      request.headers["npm-otp"] === "" ? HttpClientRequest.removeHeader(request, "npm-otp") : request,
+      { "npm-auth-type": "web", "npm-command": command }
+    )
   )
-)
 
 const Token = Schema.Struct({ token: Schema.RedactedFromValue(Schema.String) })
 
 /** Opens a page of npm's, and waits for what npm hands out once the owner is done there. */
 const onPage = Effect.fnUntraced(function*(url: string, doneUrl: string) {
-  const client = asBrowser(yield* HttpClient.HttpClient)
+  const client = yield* HttpClient.HttpClient
   const expired = () => new NpmRefused({ message: "Nobody used npm's page in the five minutes it waits. Start again." })
   const waitFor = client.get(doneUrl).pipe(
     Effect.repeat({ while: (answer) => answer.status === 202, schedule: often }),
@@ -63,12 +66,12 @@ const onPage = Effect.fnUntraced(function*(url: string, doneUrl: string) {
 const Login = Schema.Struct({ loginUrl: Schema.String, doneUrl: Schema.String })
 
 const signIn = Effect.gen(function*() {
-  const client = HttpClient.filterStatusOk(asBrowser(yield* HttpClient.HttpClient))
-  const { loginUrl, doneUrl } = yield* client.post(`${DEFAULT_REGISTRY_URL}/-/v1/login`, {
-    headers: { "npm-command": "login" }
-  }).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Login)))
+  const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient)
+  const { loginUrl, doneUrl } = yield* client.post(`${DEFAULT_REGISTRY_URL}/-/v1/login`).pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(Login))
+  )
   return { registryUrl: DEFAULT_REGISTRY_URL, token: yield* onPage(loginUrl, doneUrl) }
-})
+}).pipe(Effect.updateService(HttpClient.HttpClient, asCommand("login")))
 
 /** The owner's sign-in. Its page opens when something first needs it, and not again in this run. */
 export const signedIn = Layer.effect(
@@ -85,8 +88,11 @@ const Challenge = Schema.decodeUnknownOption(
 
 const onePageAtATime = Semaphore.withPermit(Semaphore.makeUnsafe(1))
 
-/** Asks npm for what its owner has to confirm. Whoever ticks that box on its page isn't asked again for five minutes. */
-const confirmed = <A, E, R>(ask: (npmOtp: Redacted.Redacted) => Effect.Effect<A, E, R>) =>
+/**
+ * Asks npm for what its owner has to confirm. Each thing has a page of its own, as npm takes what it hands out after one
+ * only once. Where a page has a box that skips the next ones for five minutes, ticking it does that.
+ */
+const confirmed = <A, E, R>(command: "stage" | "trust", ask: (npmOtp: Redacted.Redacted) => Effect.Effect<A, E, R>) =>
   ask(Redacted.make("")).pipe(
     Effect.catch((refused) =>
       Option.match(Challenge(refused), {
@@ -94,7 +100,7 @@ const confirmed = <A, E, R>(ask: (npmOtp: Redacted.Redacted) => Effect.Effect<A,
         onSome: ({ body }) => Effect.flatMap(onPage(body.authUrl, body.doneUrl), ask)
       })
     ),
-    Effect.updateService(HttpClient.HttpClient, asBrowser),
+    Effect.updateService(HttpClient.HttpClient, asCommand(command)),
     onePageAtATime
   )
 
@@ -116,7 +122,7 @@ export const trustedPublisherProvider = Provider.succeed(TrustedPublisher, {
   diff: ({ news, olds }) => Effect.succeed(Equal.equals(news, olds) ? undefined : { action: "replace" as const }),
   reconcile: Effect.fnUntraced(function*({ news }) {
     const { package: name, repository, workflow, environment } = news
-    const added = yield* confirmed((npmOtp) =>
+    const added = yield* confirmed("trust", (npmOtp) =>
       Trust.configureTrustedPublisher({
         package: name,
         npmOtp,
@@ -125,11 +131,13 @@ export const trustedPublisherProvider = Provider.succeed(TrustedPublisher, {
           claims: { repository, workflow_ref: { file: workflow }, environment },
           permissions: ["createStagedPackage"]
         }]
-      })
-    ).pipe(
-      // Somebody added it before, and this folder knows nothing of it.
-      Effect.catchTag("Conflict", () => confirmed((npmOtp) => Trust.getTrustedPublishers({ package: name, npmOtp })))
-    )
+      })).pipe(
+        // Somebody added it before, and this folder knows nothing of it.
+        Effect.catchTag(
+          "Conflict",
+          () => confirmed("trust", (npmOtp) => Trust.getTrustedPublishers({ package: name, npmOtp }))
+        )
+      )
     // npm gives the list, or just the one that it added.
     const ours = Array.ensure(added).find(({ claims, type }) =>
       type === "github" && claims.repository === repository && claims.environment === environment
@@ -137,7 +145,10 @@ export const trustedPublisherProvider = Provider.succeed(TrustedPublisher, {
     return ours ?? (yield* new NpmRefused({ message: `npm lists no trusted publisher of ${repository} for ${name}.` }))
   }),
   delete: ({ olds, output }) =>
-    confirmed((npmOtp) => Trust.deleteTrustedPublisher({ package: olds.package, config_uuid: output.id, npmOtp })).pipe(
+    confirmed(
+      "trust",
+      (npmOtp) => Trust.deleteTrustedPublisher({ package: olds.package, config_uuid: output.id, npmOtp })
+    ).pipe(
       Effect.catchTag("NotFound", () => Effect.void)
     )
 })
@@ -155,6 +166,6 @@ export const publish = Effect.fn("publish")(function*(name: string, version: str
     Effect.repeat({ while: (id) => id === undefined, schedule: often }),
     Effect.flatMap(Effect.fromNullishOr)
   )
-  yield* confirmed((npmOtp) => Staged.approveStagePackageVersion({ stage_id, npmOtp }))
+  yield* confirmed("stage", (npmOtp) => Staged.approveStagePackageVersion({ stage_id, npmOtp }))
   yield* isPublished(name, version).pipe(Effect.repeat({ until: (published) => published, schedule: often }))
 }, Effect.timeout("30 minutes"))

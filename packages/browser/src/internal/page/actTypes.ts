@@ -19,28 +19,32 @@ export const Text: Schema.Codec<Written, string> = /*#__PURE__*/ Schema.String.p
   )
 )
 
-/** The address of the page it is done to. */
-const url = Address
+const on = {
+  /** The address of the page it is done to. */
+  url: Address,
+  /** The keys that `Page.holding` keeps down meanwhile. */
+  holding: /*#__PURE__*/ Schema.optional(/*#__PURE__*/ Schema.Array(Schema.String))
+}
 
 /** One thing about to be done to a page. Usable as the input of a `Decision`. */
 export const Act = /*#__PURE__*/ Schema.TaggedUnion({
-  Goto: { url, to: Address },
-  Back: { url },
-  Reload: { url },
+  Goto: { ...on, to: Address },
+  Back: on,
+  Reload: on,
   Click: {
-    url,
+    ...on,
     element: Element,
     button: /*#__PURE__*/ Schema.Literals(["left", "right", "middle"]),
     count: Schema.Int
   },
-  Hover: { url, element: Element },
-  Drag: { url, element: Element, to: Element },
-  Fill: { url, element: Element, text: Text },
-  Type: { url, element: Element, text: Text },
-  Press: { url, element: Element, keys: Schema.String },
+  Hover: { ...on, element: Element },
+  Drag: { ...on, element: Element, to: Element },
+  Fill: { ...on, element: Element, text: Text },
+  Type: { ...on, element: Element, text: Text },
+  Press: { ...on, element: Element, keys: Schema.String },
   /** `over` is what the pointer is over, so what scrolls. Without it, the page does. */
-  Scroll: { url, by: Point, over: /*#__PURE__*/ Schema.optional(Element) },
-  Select: { url, element: Element, options: /*#__PURE__*/ Schema.Array(Schema.String) }
+  Scroll: { ...on, by: Point, over: /*#__PURE__*/ Schema.optional(Element) },
+  Select: { ...on, element: Element, options: /*#__PURE__*/ Schema.Array(Schema.String) }
 })
 export type Act = typeof Act.Type
 

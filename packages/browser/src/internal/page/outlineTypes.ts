@@ -62,6 +62,10 @@ export class Element
     /** Where it leads, for a link, or where its form is sent. */
     leadsTo: Schema.optional(Address),
     /** Whether it is a field for a password, a card or a code. What is written there is a `Redacted`, whoever writes it. */
-    isSecret: Schema.optional(Schema.Boolean)
+    isSecret: Schema.optional(Schema.Boolean),
+    /** Whether a box is ticked, before an act on it. */
+    isTicked: Schema.optional(Schema.Boolean),
+    /** Where on it, for an act at a point: from 0, 0 in its top left corner to 1, 1 in the opposite one. */
+    at: Schema.optional(Point)
   })
 {}

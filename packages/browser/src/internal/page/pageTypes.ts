@@ -12,7 +12,7 @@ import type { BrowserLost, PageError } from "../../PageError.ts"
 import { Act, type Request } from "./actTypes.ts"
 import { Address } from "./addresses.ts"
 import type { Change } from "./changeTypes.ts"
-import { Box, type Outline, Point } from "./outlineTypes.ts"
+import { Box, type Outline, Point, type Ref } from "./outlineTypes.ts"
 
 /** Names a tab for as long as its browser runs, so a program that connects again finds it with `Page.layerId`. */
 export const Id = /*#__PURE__*/ Schema.String.pipe(/*#__PURE__*/ Schema.brand("effect-browser/Page/Id"))
@@ -85,8 +85,11 @@ export interface Tab {
   readonly settled: Effect.Effect<void, PageError>
   readonly still: Effect.Effect<void, PageError>
   readonly evaluate: (expression: string) => Effect.Effect<unknown, PageError>
-  /** `scale` is how many pixels of the picture a CSS pixel gets: 1, or less for a small one. */
-  readonly screenshot: (part: Box | undefined, scale: number) => Effect.Effect<Screenshot, PageError>
+  /**
+   * The window, or what shows in it of an element or a box. An element is brought into view first. `scale` is how many pixels
+   * of the picture a CSS pixel gets: 1, or less for a small one.
+   */
+  readonly screenshot: (part: Ref | Box | undefined, scale: number) => Effect.Effect<Screenshot, PageError>
   readonly screencast: Stream.Stream<Screenshot, PageError>
   readonly changes: Stream.Stream<Change, PageError>
   readonly events: Stream.Stream<PageEvent>

@@ -19,6 +19,12 @@ export interface Done {
 }
 const isLoad = Act.isAnyOf(["Goto", "Back", "Reload"])
 
+/**
+ * What changed by itself in the last 10 seconds, how often, and when it last did: an element's own words, or what comes and
+ * goes in it. What did so twice is a clock or a feed, which goes on whatever an act does. A page that fills in does so once.
+ */
+type Unrest = Map<string, { readonly times: number; readonly at: number }>
+
 const states = ["disabled", "aria-expanded", "aria-checked", "aria-selected", "aria-pressed"]
 const stateOf = ({ attrs }: Node): string => {
   const on = Array.filter(states, (name) => attrs[name] !== undefined)
@@ -49,15 +55,16 @@ const caption = ([node, parent]: Tree.Path): string => {
   return String.takeRight(tidy(Array.join(Array.map(before, Locators.textOf), " ")), 40)
 }
 
-/** `restless` collects the elements that change by themselves. What they do later isn't an act's doing either. */
 export const between = (
   before: Outline,
   after: Outline,
   at: DateTime.Utc,
   done?: Done,
-  restless: Set<Ref> = new Set()
+  unrest: Unrest = new Map()
 ): ReadonlyArray<Change> => {
-  const recent = done !== undefined && DateTime.toEpochMillis(at) - done.at < 3000 ? done.act : undefined
+  const now = DateTime.toEpochMillis(at)
+  const recent = done !== undefined && now - done.at < 3000 ? done.act : undefined
+  for (const [what, { at }] of unrest) if (now - at >= 10_000) unrest.delete(what)
   if (before.root.ref !== after.root.ref) {
     const { root, title, url } = after
     return [
@@ -71,23 +78,25 @@ export const between = (
       })
     ]
   }
+  const old = places(before.root)
+  const there = places(after.root)
   const change = (kind: Change["kind"], path: Tree.Path, texts: Pick<Change, "before" | "after">) => {
-    const [{ ref }] = path
+    const [{ ref }, parent] = path
+    const what = parent === undefined || old.has(ref) && there.has(ref) ? ref : `in ${parent.ref}`
+    const { at: last, times } = unrest.get(what) ?? { at: 0, times: 0 }
     // What a page does once it has opened is its own doing.
-    const followed = recent === undefined || isLoad(recent) || restless.has(ref) ? undefined : recent
-    if (followed === undefined) restless.add(ref)
-    const element = Tree.elementAt(path, after.url, kind === "changed" ? caption(path) : undefined)
+    const followed = recent === undefined || isLoad(recent) || times > 1 ? undefined : recent
+    if (followed === undefined) unrest.set(what, { times: last === now ? times : times + 1, at: now })
+    const element = Tree.elementAt(path, after.url, { name: kind === "changed" ? caption(path) : undefined })
     return new Change({ kind, element, ...texts, at, times: 1, ...(followed !== undefined && { followed }) })
   }
   const changed = (path: Tree.Path, before: string, after: string) =>
     before === after ? [] : [change("changed", path, { before, after })]
 
-  const old = places(before.root)
-  const now = places(after.root)
   // What is in something that came or went did so with it.
   const isIn = (all: ReadonlyMap<Ref, Tree.Path>, [, parent]: Tree.Path) => parent !== undefined && all.has(parent.ref)
-  const went = new Set(Array.filter(old.values(), (path) => !now.has(path[0].ref) && isIn(now, path)))
-  const stayedOrCame = Array.flatMap(Array.fromIterable(now.values()), (path): ReadonlyArray<Change> => {
+  const went = new Set(Array.filter(old.values(), (path) => !there.has(path[0].ref) && isIn(there, path)))
+  const stayedOrCame = Array.flatMap(Array.fromIterable(there.values()), (path): ReadonlyArray<Change> => {
     const [node, parent] = path
     const was = old.get(node.ref)
     if (was !== undefined) {
@@ -118,7 +127,7 @@ export const follow = <E>(
   lastAct: () => Done | undefined
 ): Stream.Stream<Change, E> =>
   Stream.suspend(() => {
-    const restless = new Set<Ref>()
+    const unrest: Unrest = new Map()
     return Stream.mapAccumEffect(outlines, () =>
       Option.none<Outline>(), (before, after) =>
       Effect.map(DateTime.now, (at) => [
@@ -126,7 +135,7 @@ export const follow = <E>(
         Option.match(before, {
           onNone: () => [],
           onSome: (before) =>
-            between(before, after, at, lastAct(), restless)
+            between(before, after, at, lastAct(), unrest)
         })
       ]))
   })

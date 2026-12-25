@@ -33,6 +33,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
   const root = cdp.session("")
   const scope = yield* Effect.scope
   const gate = yield* makeGate
+  const last = { ref: 0 }
   const onRequest = yield* Requests.make(root)
   const tabs = new Map<string, Open>()
   const opened = yield* PubSub.unbounded<Tab>()
@@ -50,7 +51,7 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       if (targetInfo.type !== "page") return yield* session.send("Runtime.runIfWaitingForDebugger")
       const own = yield* Scope.fork(scope)
       const tab = yield* Scope.provide(
-        Tabs.make({ session, browser: root, info: targetInfo, isHeld: waitingForDebugger, gate, answer }),
+        Tabs.make({ session, browser: root, info: targetInfo, isHeld: waitingForDebugger, gate, last, answer }),
         own
       )
       const open: Open = { ...tab, scope: own, isSetUp: false }
