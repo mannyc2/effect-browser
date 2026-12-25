@@ -4,6 +4,7 @@ import * as Array from "effect/Array"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Fiber from "effect/Fiber"
 import { identity } from "effect/Function"
 import type * as Scope from "effect/Scope"
 import { type Failure, SessionEnded } from "./failures.ts"
@@ -97,8 +98,12 @@ export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): 
   return {
     id,
     target,
-    scope,
     ended: Deferred.await(state.ended),
+    tell: (commands) =>
+      Effect.map(Effect.forkIn(commands, scope, { startImmediately: true }), (fiber) => {
+        state.telling.add(fiber)
+        fiber.addObserver(() => state.telling.delete(fiber))
+      }),
     send,
     keepOn: Effect.fnUntraced(function*(command, off, params) {
       const { method } = command
@@ -153,12 +158,17 @@ export const speaking = (sessions: Sessions, state: State, scope: Scope.Scope): 
           return decide(state, targetId, sessionId) ?? new State(sessionId, state)
         })
       }).pipe(Effect.tapError(() => Effect.sync(() => decide(state, targetId))), spanned(attachToTarget.method))
+      const detach = (child: State) => {
+        if (states.get(child.id) !== child) return
+        if (state.over === undefined) post(state, "Target.detachFromTarget", { sessionId: child.id })
+        drop(child, new SessionEnded({ because: "detached" }))
+      }
+      // Chrome may forget a command that it hasn't come to when its session goes.
       return Effect.acquireRelease(attached, (child) =>
-        Effect.sync(() => {
-          if (states.get(child.id) !== child) return
-          if (state.over === undefined) post(state, "Target.detachFromTarget", { sessionId: child.id })
-          drop(child, new SessionEnded({ because: "detached" }))
-        })).pipe(Effect.map((child) => speaking(sessions, child, scope)))
+        Effect.suspend(() => Fiber.awaitAll(child.telling)).pipe(
+          Effect.andThen(Effect.sync(() => detach(child))),
+          Effect.forkIn(scope, { startImmediately: true })
+        )).pipe(Effect.map((child) => speaking(sessions, child, scope)))
     }
   }
 }

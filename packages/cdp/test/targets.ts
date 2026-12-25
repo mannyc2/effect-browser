@@ -26,10 +26,5 @@ export const lines = Effect.map(
   TestCdp.sent,
   Array.map(({ method, sessionId }) => sessionId === undefined ? method : `${method} @ ${sessionId}`)
 )
-/** Attaching as Chrome does it: it tells of the session first, and answers then. */
-export const attaching = TestCdp.reply(
-  Target.attachToTarget,
-  ({ targetId }, on) => Effect.as(appear(targetId, on === undefined ? {} : { on }), { sessionId: `on ${targetId}` })
-)
 /** By the answer to a command, all is heard that Chrome told before. */
 export const heard = Page.bringToFront()

@@ -15,11 +15,11 @@ import * as Stream from "effect/Stream"
 import * as TestClock from "effect/testing/TestClock"
 import { makeSessions } from "../src/internal/sessions.ts"
 import { speaking } from "../src/internal/speaking.ts"
-import { attaching, heard, lines } from "./targets.ts"
+import { heard, lines } from "./targets.ts"
 
 const never = TestCdp.reply(Runtime.evaluate, () => Effect.never)
 const evaluate = Runtime.evaluate({ expression: "1" })
-const chrome = Effect.provide(TestCdp.layer([never, attaching]))
+const chrome = Effect.provide(TestCdp.layer([never]))
 /** Everything that a program can wait for, on the session at hand. */
 const waiting = Effect.fnUntraced(function*() {
   const loads = yield* Cdp.subscribe(Page.loadEventFired)
@@ -73,7 +73,6 @@ it.effect("takes Chrome's word that a session is unknown for its end", () =>
   }).pipe(
     Effect.scoped,
     Effect.provide(TestCdp.layer([
-      attaching,
       TestCdp.reply(Page.getFrameTree, () =>
         Effect.fail(
           new Cdp.CommandRefused({ method: "", code: -32001, why: "Session with given id not found." })

@@ -196,19 +196,19 @@ const one = async ({ it: [what, file, from, to], source, tests }: typeof breaks[
   if (places !== 1) return `NOT FOUND ${what} (${places} places)`
   writeFileSync(path, text.replace(from, () => to))
   const out = join(copy, "out.json")
-  await $`bun --bun node_modules/.bin/vitest run ${tests} --testTimeout 3000 --reporter=json --outputFile=${out}`.cwd(
-    copy
-  )
-    .quiet().nothrow()
+  // The first test that fails is enough. The cache would be shared with whatever else runs, which may empty it.
+  const options = ["--testTimeout=3000", "--bail=1", "--fsModuleCache=false", "--reporter=json", `--outputFile=${out}`]
+  await $`bun --bun node_modules/.bin/vitest run ${tests} ${options}`.cwd(copy).quiet().nothrow()
   if (!existsSync(out)) return `DIDN'T RUN ${what}`
   const { testResults }: Report = JSON.parse(readFileSync(out, "utf8"))
-  const failed = testResults.flatMap(({ assertionResults, message }) => {
-    const names = assertionResults.filter(({ status }) => status === "failed").map(({ fullName }) => fullName)
-    return names.length > 0 || message === "" ? names : [message.slice(0, 200)]
-  })
   rmSync(copy, { recursive: true })
-  if (failed.some((name) => name.includes("PARSE_ERROR"))) return `NO CODE ANY MORE ${what}`
-  return failed.length === 0 ? `UNNOTICED ${what}` : `noticed   ${what}: ${failed.join(" | ")}`
+  const failed = testResults.flatMap(({ assertionResults }) =>
+    assertionResults.filter(({ status }) => status === "failed").map(({ fullName }) => fullName)
+  )
+  if (failed.length > 0) return `noticed   ${what}: ${failed.join(" | ")}`
+  // A file that couldn't run has noticed nothing: the break left no code, or something else is wrong.
+  const broken = testResults.find(({ assertionResults, message }) => assertionResults.length === 0 && message !== "")
+  return broken === undefined ? `UNNOTICED ${what}` : `DIDN'T RUN ${what}: ${broken.message.slice(0, 200)}`
 }
 
 const chosen = process.argv.slice(2)

@@ -6,10 +6,9 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import * as String from "effect/String"
-import { attaching, heard, lines } from "./targets.ts"
+import { heard, lines } from "./targets.ts"
 
 const chrome = Effect.provide(TestCdp.layer([
-  attaching,
   TestCdp.reply(Profiler.startPreciseCoverage, () => Effect.succeed({ timestamp: 1 }))
 ]))
 /** Runs something in a scope of its own, and gives what closes that. */

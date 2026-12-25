@@ -50,6 +50,10 @@ uses. The rest is small.
   that causes the event has often been sent by then. `yield* Cdp.subscribe(…)` listens when it returns.
 - **Finalizers don't wait.** While a page is on its way, Chrome answers nothing. A finalizer that waited for `Page.disable`
   would hold up the program, so what is switched off is told, not asked. The connection sends it before it closes.
+- **A session is given up only once what was told on it is answered.** Chrome may forget a command that it hasn't come to when
+  the session goes. `Page.crash()`, told as the last thing in `Cdp.onTarget`, was lost in one of twenty runs.
+- **A target's scope closes a turn after its session ends.** Else a fork that reads a queue would be interrupted before it has
+  read what Chrome said last. It gets no more than that turn, as it may be one that never ends.
 - **An answer to a question lives on when its handler is interrupted.** It is sent and can't be taken back. If Chrome refuses it,
   somebody still has to give another.
 - **`Fetch.enable` ends with `Fetch.enable({ patterns: [] })`.** `Fetch.disable` loses the requests that Chrome is just about to

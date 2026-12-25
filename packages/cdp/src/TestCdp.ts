@@ -18,6 +18,7 @@ import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
 import { layer as overSocket } from "./Cdp.ts"
+import * as Target from "./domains/Target.ts"
 import type { Command, Event } from "./internal/definitions.ts"
 import { CommandRefused, type SessionEnded } from "./internal/failures.ts"
 import * as Frames from "./internal/frames.ts"
@@ -46,7 +47,10 @@ export class TestCdp extends /*#__PURE__*/ Context.Service<TestCdp, {
 
 /** What the program sent until now, in order. */
 export const sent: Effect.Effect<ReadonlyArray<Sent>, never, TestCdp> = /*#__PURE__*/ TestCdp.use(({ sent }) => sent)
-/** Has Chrome tell an event, on the first session unless another is named. */
+/**
+ * Has Chrome tell an event. In the reply to a command that is on the session of the command, and else on the first one, unless
+ * another is named. That of a tab is `on` and the tab's id.
+ */
 export const emit = <Method extends string, Params>(
   event: Event<Method, Params>,
   params: Params,
@@ -70,6 +74,24 @@ export const reply = <Params extends ReadonlyArray<unknown>, Answer, Needs, R = 
   command: Command<Params, Answer, Needs>,
   answer: (params: NonNullable<Params[0]>, sessionId: string | undefined) => Effect.Effect<Answer, CommandRefused, R>
 ): Reply<R> => ({ method: command.method, answer: (params, sessionId) => answer(trusted(params), sessionId) })
+
+/** Tabs, as every Chrome has them. The session of one is called `on` and its id. */
+const tabs = (): ReadonlyArray<Reply<TestCdp>> => {
+  let last = 0
+  return [
+    reply(Target.createTarget, () => Effect.sync(() => ({ targetId: `tab ${++last}` }))),
+    reply(Target.attachToTarget, ({ targetId }) => {
+      const sessionId = `on ${targetId}`
+      const targetInfo = { targetId, type: "page", title: "", url: "", attached: true, canAccessOpener: false }
+      const told = { sessionId, waitingForDebugger: false, targetInfo }
+      return Effect.as(emit(Target.attachedToTarget, told), { sessionId })
+    }),
+    reply(
+      Target.closeTarget,
+      ({ targetId }) => Effect.as(emit(Target.detachedFromTarget, { sessionId: `on ${targetId}` }), { success: true })
+    )
+  ]
+}
 
 /** A command as it goes over the connection. */
 interface Asked extends Sent {
@@ -106,8 +128,9 @@ const refuse = ({ id, sessionId }: Asked, message: string, code = -32000) => ({
 })
 
 /**
- * A Chrome that answers as the script says. A command that isn't in the script is answered where Chrome's answer would be empty
- * anyway, such as that to `Page.enable`, and refused where it would say something.
+ * A Chrome that answers as the script says. It opens and closes tabs by itself, so `Cdp.layerTab` works on it. Another command
+ * that isn't in the script is answered where Chrome's answer would be empty anyway, such as that to `Page.enable`, and refused
+ * where it would say something.
  */
 export const layer = <R = never>(
   script: ReadonlyArray<Reply<R>>
@@ -118,7 +141,8 @@ export const layer = <R = never>(
       const scope = yield* Effect.scope
       const services = yield* Effect.context<Exclude<R, TestCdp>>()
       const all: Array<Sent> = []
-      const answers = Record.fromIterableWith(script, ({ answer, method }) => [method, answer])
+      const replies: ReadonlyArray<Reply<R | TestCdp>> = [...tabs(), ...script]
+      const answers = Record.fromIterableWith(replies, ({ answer, method }) => [method, answer])
       const { lose, socketTo, tell } = yield* farEnd
       const socket = socketTo((asked) => {
         const { id, method, params, sessionId } = asked
@@ -134,7 +158,10 @@ export const layer = <R = never>(
           )
         }
         return answer(params, sessionId).pipe(
-          Effect.provideService(TestCdp, test),
+          Effect.provideService(TestCdp, {
+            ...test,
+            emit: (event, params, on = sessionId) => test.emit(event, params, on)
+          }),
           Effect.matchCause({
             onSuccess: (result) => tell({ id, sessionId, result: result ?? {} }),
             onFailure: (cause) => {

@@ -1,6 +1,7 @@
 /** What is known of one session. It changes in the moment that Chrome's word is read, so nobody sees it half done. */
 import type { Protocol } from "devtools-protocol"
 import * as Deferred from "effect/Deferred"
+import type * as Fiber from "effect/Fiber"
 import type { SessionEnded } from "./failures.ts"
 import type { Asked, Follower, Holder } from "./session.ts"
 
@@ -17,6 +18,8 @@ export class State {
   readonly open = new Map<string, Asked>()
   /** What is on, with the parameters that each part of the program gave for it. */
   readonly on = new Map<string, ReadonlyArray<object>>()
+  /** What is told and not done yet. */
+  readonly telling = new Set<Fiber.Fiber<unknown>>()
   /** The targets that `attach` has asked for, and what Chrome tells of them until it is clear which session is whose. */
   attaching: ReadonlyArray<string> = []
   undecided: ReadonlyArray<Told> = []

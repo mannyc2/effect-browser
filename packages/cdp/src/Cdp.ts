@@ -106,18 +106,13 @@ export const ended: Effect.Effect<never, SessionEnded, Session> = /*#__PURE__*/ 
 
 /**
  * Sends commands without waiting for them, in the order they are written. For what a finalizer has to say: Chrome may take its
- * time to answer, or not answer at all while a page is on its way. What goes wrong is logged.
+ * time to answer, or not answer at all while a page is on its way. A session of `onTarget` or `attach` that is done with goes
+ * once Chrome has answered them. What goes wrong is logged.
  */
 export const tell = <A, E, R>(commands: Effect.Effect<A, E, R>): Effect.Effect<void, never, R | Session> =>
   Effect.flatMap(
     Session,
-    ({ scope }) =>
-      commands.pipe(
-        logged,
-        Effect.provideService(IsTold, true),
-        Effect.forkIn(scope, { startImmediately: true }),
-        Effect.asVoid
-      )
+    ({ tell }) => tell(Effect.provideService(logged(commands), IsTold, true))
   )
 
 // Events
@@ -139,7 +134,9 @@ export const anyOf = <const Events extends ReadonlyArray<Event<string, unknown>>
 ): AnyOf<Heard<Events[number]>> => ({ methods: Array.map(events, ({ method }) => method) })
 
 /** What can be subscribed to. An event that Chrome waits on is to be answered: see `answer`, `hold` and `anyOf`. */
-type Followed<A> = (Event<string, A> & { readonly isQuestion?: never }) | AnyOf<A>
+type Followed<A> =
+  | (Event<string, A> & { readonly isQuestion?: "Chrome waits for an answer to this: use Cdp.answer or Cdp.hold" })
+  | AnyOf<A>
 
 /**
  * Hears an event from now on, until the scope closes. Ask before the command that causes it, and nothing is missed. Whatever
@@ -275,8 +272,8 @@ const logged = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
  * Runs an effect on each target below the session at hand, however deep: on the browser's session every tab, popup, frame of
  * another site and worker, and on a tab's those that belong to it. Each target has its own `Session` and `Scope`, which last as
  * long as it does. This is done once the effect is done on those that are there already. A new one waits to run its first line
- * until the effect is done or has failed, so what the effect switches on misses nothing; what is to go on longer belongs in a
- * fork, or in the scope. With `types`, such as `["page"]` for the tabs, the others go on at once.
+ * until the effect is done or has failed, so what the effect switches on misses nothing; what is to go on longer belongs in
+ * `listen`, or in a fork. With `types`, such as `["page"]` for the tabs, the others go on at once.
  *
  * A popup that its opener can't reach answers only once it goes on. A command that gives something lets it go for that, unless
  * it is only told, as `Cdp.tell(Page.addScriptToEvaluateOnNewDocument({ source }))`.
@@ -304,7 +301,8 @@ const below = <R>(
     let first: Array<Effect.Effect<unknown>> | undefined = []
     yield* each(newTarget.method, (asked, letGo) => {
       const { sessionId, targetInfo } = trusted<Protocol.Target.AttachedToTargetEvent>(asked.params)
-      const lives = Effect.andThen(letGo, ended)
+      // Its forks have a turn to hear what it said last, before the scope closes.
+      const lives = Effect.andThen(letGo, Effect.onError(ended, () => Effect.yieldNow))
       return Effect.flatMap(Session, ({ child }) => {
         const session = child(sessionId)
         if (session === undefined) return Effect.void

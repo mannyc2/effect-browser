@@ -2,6 +2,7 @@
 import { Cdp, Inspector, Network, Page, Runtime, Target, TestCdp } from "@effect-browser/cdp"
 import { assert, it } from "@effect/vitest"
 import * as Array from "effect/Array"
+import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -9,12 +10,13 @@ import * as Fiber from "effect/Fiber"
 import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
 import * as Scope from "effect/Scope"
+import * as Stream from "effect/Stream"
 import * as String from "effect/String"
-import { appear, attaching, heard, lines, quiet } from "./targets.ts"
+import { appear, heard, lines, quiet } from "./targets.ts"
 
 const letGo = "Runtime.runIfWaitingForDebugger"
 const evaluating = TestCdp.reply(Runtime.evaluate, () => Effect.succeed({ result: { type: "undefined" } }))
-const chrome = Effect.provide(TestCdp.layer([attaching, evaluating]))
+const chrome = Effect.provide(TestCdp.layer([evaluating]))
 const evaluate = Runtime.evaluate({ expression: "1" })
 /** How Chrome was told to tell of targets. */
 const attachings = Effect.map(TestCdp.sent, Array.filter(({ method }) => method === "Target.setAutoAttach"))
@@ -99,6 +101,43 @@ it.effect("those that aren't wanted go on at once, and nothing is asked of what 
     assert.deepStrictEqual(yield* on("inner"), ["Target.setAutoAttach", letGo])
     assert.deepStrictEqual(seen, ["tab", "other", "inner"])
   }).pipe(Effect.scoped, chrome))
+it.effect("a fork hears what a target said last, and why it ended, before its scope closes", () =>
+  Effect.gen(function*() {
+    const heardOf: Array<unknown> = []
+    const note = (what: unknown) => Effect.sync(() => heardOf.push(what))
+    yield* Cdp.forEachTarget(() =>
+      Effect.gen(function*() {
+        yield* Effect.addFinalizer((exit) => note(Exit.isFailure(exit) && Cause.squash(exit.cause)))
+        const loads = yield* Cdp.subscribe(Page.loadEventFired)
+        yield* Effect.forkScoped(Stream.runForEach(Stream.fromQueue(loads), ({ timestamp }) => note(timestamp)))
+        yield* Effect.forkScoped(Effect.catchTag(Cdp.ended, "SessionEnded", ({ because }) => note(because)))
+      })
+    )
+    yield* appear("tab")
+    yield* quiet
+    yield* TestCdp.emit(Page.loadEventFired, { timestamp: 1 }, "on tab")
+    yield* TestCdp.emit(Page.loadEventFired, { timestamp: 2 }, "on tab")
+    yield* TestCdp.emit(Inspector.targetCrashed, undefined, "on tab")
+    yield* quiet
+    assert.sameDeepMembers(heardOf, [1, 2, "crashed", new Cdp.SessionEnded({ because: "crashed" })])
+  }).pipe(Effect.scoped, chrome))
+it.effect("a session goes only once Chrome has done what was told last, and holds up nobody", () =>
+  Effect.gen(function*() {
+    const done = yield* Deferred.make<void>()
+    const slow = TestCdp.reply(Page.bringToFront, () => Deferred.await(done))
+    yield* Effect.gen(function*() {
+      yield* Cdp.onTarget("tab", Cdp.tell(Page.bringToFront()))
+      yield* quiet
+      assert.notInclude(yield* lines, "Target.detachFromTarget")
+      yield* Deferred.succeed(done, undefined)
+      yield* quiet
+      assert.deepStrictEqual(yield* lines, [
+        "Target.attachToTarget",
+        "Page.bringToFront @ on tab",
+        "Target.detachFromTarget"
+      ])
+    }).pipe(Effect.provide(TestCdp.layer([slow])))
+  }))
 it.effect("the setup of a target that runs already begins in the moment that Chrome tells of it", () =>
   Effect.gen(function*() {
     const loads = yield* Queue.unbounded<number>()

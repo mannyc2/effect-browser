@@ -40,9 +40,9 @@ export interface SessionService {
   readonly id: string | undefined
   /** What it speaks to, as Chrome told of it when the session began. Of the first session that isn't known. */
   readonly target: Protocol.Target.TargetInfo | undefined
-  /** The scope of the whole connection. */
-  readonly scope: Scope.Scope
   readonly ended: Effect.Effect<never, SessionEnded>
+  /** Runs what sends commands without waiting for it. The session goes only once that is done. */
+  readonly tell: <A, R>(commands: Effect.Effect<A, never, R>) => Effect.Effect<void, never, R>
   readonly send: (command: Sendable, params: object | undefined) => Effect.Effect<unknown, Failure>
   /** Sends `on` with what everybody who has it on asked for, and `off` once nobody has. */
   readonly keepOn: (

@@ -158,6 +158,18 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
     "begin(state.parent, { ...state.told, waitingForDebugger: false })",
     ""
   ],
+  [
+    "a fork misses what a target said last",
+    "Cdp.ts",
+    "Effect.onError(ended, () => Effect.yieldNow)",
+    "ended"
+  ],
+  [
+    "a session goes before what was told is done",
+    "internal/speaking.ts",
+    "Fiber.awaitAll(child.telling)",
+    "Fiber.awaitAll([])"
+  ],
   ["one's own session is told of as a new target", "internal/sessions.ts", "state.isOwn = true", ""],
   // 4. Exactly one answer
   [
@@ -245,6 +257,13 @@ export const breaks: ReadonlyArray<readonly [what: string, file: string, from: s
   ],
   // 8. Without a Chrome
   ["a script answers what it doesn't know", "TestCdp.ts", "telling.has(method)", "method === undefined"],
+  ["what a reply tells comes on another session", "TestCdp.ts", "params, on = sessionId) =>", "params, on) =>"],
+  [
+    "a made-up tab never closes",
+    "TestCdp.ts",
+    "Effect.as(emit(Target.detachedFromTarget, { sessionId: `on ${targetId}` }), { success: true })",
+    "Effect.succeed({ success: true })"
+  ],
   ["a recording comes ahead of the program", "TestCdp.ts", "if (isSent && id === undefined) return Effect.void", ""],
   [
     "a recording takes any parameters",

@@ -79,10 +79,12 @@ export const hosted = Layer.unwrap(Effect.gen(function*() {
 })).pipe(Layer.provide(clients))
 ```
 
-With Bun, take the same names from `@effect/platform-bun`.
+`Cdp.layerPipe` adds what Chrome needs for the pipe to the command. With Bun, take `BunServices`, `BunSocket` and `BunRuntime`
+from `@effect/platform-bun`.
 
 At the other end of these is the **browser**, not a page. For a new tab, which closes with the layer, put `Cdp.layerTab` on top:
 `Cdp.layerTab.pipe(Layer.provide(started))`. With a Node program the session is the program's own, so there is no tab to open.
+One started with `--inspect-brk` begins to run only after `Runtime.runIfWaitingForDebugger()`.
 
 Chrome ignores `--remote-debugging-port` and the pipe unless `--user-data-dir` names a folder other than your usual profile.
 
@@ -159,7 +161,7 @@ export const copyAddress = Effect.fnUntraced(function*(from: string, to: string)
 
 ## Events
 
-`Cdp.subscribe(event)` gives a queue that gets the event from that moment on, until the scope closes.
+`Cdp.subscribe(event)` gives a queue of what the event tells, its parameters, from that moment on until the scope closes.
 
 - **Subscribe before the command that causes the event.** Then nothing is missed. What Chrome sends before the answer to a
   command is in the queue when the command returns.
@@ -184,9 +186,9 @@ export const logRequests = Effect.gen(function*() {
 }).pipe(Effect.scoped)
 ```
 
-`Cdp.listen(event, handler)` runs an effect for each event instead, begun in the moment that the event is read. As long as the
-handler waits for nothing, it is done before the answer to any command that Chrome gave later. So a `Ref` that it sets is up to
-date after each command.
+`Cdp.listen(event, handler)` runs an effect on the parameters of each event instead, begun in the moment that the event is
+read. As long as the handler waits for nothing, it is done before the answer to any command that Chrome gave later. So a `Ref`
+that it sets is up to date after each command.
 
 `Cdp.during(event, command)` is a stream of the events that come while a command runs, such as the parts of a heap snapshot. It
 ends with the command.
@@ -228,8 +230,29 @@ warning. Each question has its own fiber, so a slow handler holds up no other.
 Where several parts of a program answer the same kind, the last to come is asked first, and the next only if that one gives no
 answer.
 
-`Cdp.hold(event)` gives the questions in a queue, for a program that goes through them one by one, such as a debugger. Only to
-look on, subscribe to `Cdp.anyOf(event)`.
+`Cdp.subscribe` doesn't take these events, as nobody would answer them. `Cdp.hold(event)` gives them in a queue, for a program
+that goes through them one by one, such as a debugger. Only to look on, subscribe to `Cdp.anyOf(event)`.
+
+```ts
+import { Cdp, Debugger, Runtime } from "@effect-browser/cdp"
+import { Console, Effect, Queue } from "effect"
+
+/** On a program that was started with `node --inspect-brk`: prints what `total` holds at line 3, and lets the program go on. */
+export const inspect = Effect.gen(function*() {
+  const pauses = yield* Cdp.hold(Debugger.paused)
+  yield* Debugger.enable()
+  const { breakpointId } = yield* Debugger.setBreakpointByUrl({ urlRegex: "app\\.js$", lineNumber: 2 }) // counts from 0
+  yield* Runtime.runIfWaitingForDebugger()
+  yield* Queue.take(pauses) // `--inspect-brk` stops at the first line
+  yield* Debugger.resume()
+  const { callFrames: [frame], hitBreakpoints } = yield* Queue.take(pauses)
+  if (frame !== undefined && hitBreakpoints?.includes(breakpointId) === true) {
+    const callFrameId = frame.callFrameId
+    const { result } = yield* Debugger.evaluateOnCallFrame({ callFrameId, expression: "total" })
+    yield* Console.log(result.value)
+  }
+}).pipe(Effect.scoped) // here Chrome gets `Debugger.disable`, and the program runs on
+```
 
 ## Every tab, frame and worker
 
@@ -238,7 +261,7 @@ that is every tab, popup, frame of another site and worker. On a tab's it is the
 
 ```ts
 import { Cdp, Page, Runtime } from "@effect-browser/cdp"
-import { Console, Effect, Stream } from "effect"
+import { Console, Effect } from "effect"
 
 /** On the browser's session. */
 export const watch = Cdp.forEachTarget((target) =>
@@ -247,20 +270,25 @@ export const watch = Cdp.forEachTarget((target) =>
       yield* Page.enable()
       yield* Cdp.tell(Page.addScriptToEvaluateOnNewDocument({ source: "window.isWatched = true" }))
     }
-    const errors = yield* Cdp.subscribe(Runtime.exceptionThrown)
+    yield* Cdp.listen(Runtime.exceptionThrown, ({ exceptionDetails }) =>
+      Console.log(`${target.url}: ${exceptionDetails.text}`))
     yield* Runtime.enable()
     yield* Effect.forkScoped(
-      Stream.runForEach(Stream.fromQueue(errors), ({ exceptionDetails }) =>
-        Console.log(`${target.url}: ${exceptionDetails.text}`))
+      Effect.catchTag(Cdp.ended, "SessionEnded", ({ because }) =>
+        Console.log(`${target.url}: ${because}`))
     )
   })
 )
 ```
 
-- **A new target waits before its first line** until the effect is done, and then goes on, also when the effect failed. So put
-  what goes on for long into a fork.
-- Each target has its own `Session` and its own `Scope`. The scope closes when the target does, or crashes. A crashed tab that
-  is loaded again is a new target.
+- **A new target waits before its first line** until the effect is done, and then goes on, also when the effect failed. So what
+  goes on for long belongs in `Cdp.listen`, or in a fork.
+- Each target has its own `Session` and its own `Scope`. The scope closes when the target does, or crashes, and its finalizers
+  get the `SessionEnded` that says which. A crashed tab that is loaded again is a new target.
+- **A target may end right after its last events.** `Cdp.listen` has run its handler on each by then. A fork that reads them from
+  a queue has one more turn, and is interrupted where it waits for something else. If it has to finish, fork it in a scope
+  outside, together with its `Cdp.subscribe`: it ends by itself, as the queue does.
+- To open a tab that is set up before it loads, use `Target.createTarget({ url })` on the browser's session.
 - When `forEachTarget` returns, the targets that were there already are set up.
 - `{ types: ["page"] }` as a second argument is for tabs only. The others go on at once.
 - A popup that its opener can't reach answers nothing until it goes on. Commands without an answer, such as `Network.enable`,
@@ -272,10 +300,11 @@ export const watch = Cdp.forEachTarget((target) =>
 
 A session ends when its target closes or crashes, when somebody else takes it, or when the connection is lost. Then everything
 that waits on it fails with `SessionEnded`: commands, queues, streams, and the sessions inside it. What is asked later fails at
-once. `Cdp.ended` waits for just that.
+once. `Cdp.ended` waits for just that, and fails with it too.
 
 A command that is interrupted is forgotten. To say something in a finalizer, use `Cdp.tell(command)`, which doesn't wait: Chrome
-gives no answers while a page is on its way. What was told still goes out before the connection closes.
+gives no answers while a page is on its way. What was told still goes out before the connection closes, and a session that you
+are done with goes only once Chrome has answered it, while your program goes on.
 
 To go on with a new browser, provide the layer inside of what is tried again:
 
@@ -297,13 +326,14 @@ export const steady = (browser: Layer.Layer<Cdp.Session, Cdp.SessionEnded>) =>
 ## Tests without Chrome
 
 `TestCdp.layer` is a Chrome that answers by a script. It gives a `Cdp.Session` for the program and `TestCdp` for the test:
-`TestCdp.sent` is what the program sent, `TestCdp.emit` has Chrome tell something, and `TestCdp.lose` cuts the connection. It
-works under the `TestClock`.
+`TestCdp.sent` is what the program sent, each with its `method` and `params`, `TestCdp.emit` has Chrome tell something, and
+`TestCdp.lose` cuts the connection. It works under the `TestClock`. It opens and closes tabs without a script, `tab 1`, `tab 2`
+and so on. What a reply emits is told on the tab that asked; elsewhere, name the tab's session: `on tab 1`.
 
 ```ts
-import { Page, Runtime, TestCdp } from "@effect-browser/cdp"
+import { Cdp, Inspector, Page, Runtime, TestCdp } from "@effect-browser/cdp"
 import { assert, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 
 const chrome = TestCdp.layer([
   // What is emitted here comes before the answer.
@@ -318,6 +348,13 @@ it.effect("asks for the title", () =>
     assert.strictEqual(result.value, "Hello")
     assert.strictEqual((yield* TestCdp.sent).length, 2)
   }).pipe(Effect.provide(chrome)))
+
+it.effect("hears that the tab crashed", () =>
+  Effect.gen(function*() {
+    yield* TestCdp.emit(Inspector.targetCrashed, undefined, "on tab 1")
+    const error = yield* Effect.flip(Page.navigate({ url: "https://a.example" }))
+    assert.strictEqual(error.message, "The target crashed.")
+  }).pipe(Effect.provide(Cdp.layerTab.pipe(Layer.provideMerge(chrome)))))
 ```
 
 A command that isn't in the script gets an empty answer if Chrome's is empty too, as for `Page.enable`. Else it is refused.
@@ -374,6 +411,8 @@ They are in [`examples`](examples), and run against a real Chrome in this packag
 
 - Chrome tells the browser's session of popups, not the tab that opened them.
 - Requests of a worker or of a frame from another site come on their own session. Use `Cdp.forEachTarget`.
+- The main frame of a tab has the id of its target, and no `parentId`.
+- Pictures and bodies come as base64. `Base64.decode` from `effect/encoding` makes bytes of it.
 - In a page that has just begun to load, `Page.navigate` returns when Chrome has begun, not when the page is there. Wait for
   `Page.loadEventFired`.
 - `Page.addScriptToEvaluateOnNewDocument` does nothing unless `Page` is on, though Chrome doesn't say so.

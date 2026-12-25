@@ -1,5 +1,5 @@
-/** Promise 8: what a real Chrome said can be recorded and played back. */
-import { Cdp, Page, Runtime, TestCdp } from "@effect-browser/cdp"
+/** Promise 8: a program is tested without a Chrome, over a script or over what a real one said. */
+import { Cdp, Inspector, Page, Runtime, Target, TestCdp } from "@effect-browser/cdp"
 import { NodeServices } from "@effect/platform-node"
 import { assert, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
@@ -20,6 +20,20 @@ const program = Effect.scoped(Effect.gen(function*() {
   yield* Page.navigate({ url: "https://a.example" })
   return [before, (yield* Queue.take(loads)).timestamp, yield* evaluate("after")]
 }))
+
+it.effect("a program that opens a tab runs over a script, which tells of the tab", () =>
+  Effect.gen(function*() {
+    const inTab = Effect.provide(Cdp.layerTab)
+    // What the reply tells before its answer is told on the tab, where the page was asked for.
+    assert.deepStrictEqual(yield* inTab(program), ["before", 1, "after"])
+    const crash = TestCdp.emit(Inspector.targetCrashed, undefined, "on tab 2")
+    const failure = yield* inTab(Effect.andThen(crash, Effect.flip(program)))
+    assert.deepInclude(failure, { _tag: "SessionEnded", because: "crashed" })
+    const { targetId } = yield* Target.createTarget({ url: "about:blank" })
+    const { ended } = yield* Cdp.attach(targetId)
+    yield* Target.closeTarget({ targetId })
+    assert.strictEqual((yield* Effect.flip(ended)).because, "closed")
+  }).pipe(Effect.scoped, Effect.provide(chrome)))
 
 it.live("a recording gives the program what Chrome gave it, and nothing else", () =>
   Effect.gen(function*() {

@@ -5,7 +5,6 @@ import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Tracer from "effect/Tracer"
-import { attaching } from "./targets.ts"
 
 it.effect("a command is a span with its method, session and target, and with how it ended", () =>
   Effect.gen(function*() {
@@ -35,4 +34,4 @@ it.effect("a command is a span with its method, session and target, and with how
         ["Page.navigate", "client", "on tab", "tab", false]
       ]
     )
-  }).pipe(Effect.provide(TestCdp.layer([attaching]))))
+  }).pipe(Effect.provide(TestCdp.layer([]))))

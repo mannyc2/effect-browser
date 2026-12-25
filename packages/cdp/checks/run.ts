@@ -124,7 +124,7 @@ const checks: Record<string, Effect.Effect<string | undefined, unknown, Cdp.Sess
         ? Effect.andThen(Page.enable(), Cdp.tell(Page.addScriptToEvaluateOnNewDocument({ source: isEarly })))
         : evaluate(isEarly)
     )
-    return is(yield* kinds(9), all.map((who) => `${who} true`))
+    return is(yield* kinds(9), all.map((who) => `${who} true`).sort())
   }).pipe(Effect.scoped),
   "those that aren't wanted go on": Effect.gen(function*() {
     const types: Array<string> = []

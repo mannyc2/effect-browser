@@ -48,14 +48,16 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     Effect.fnUntraced(function*(info: Protocol.Target.TargetInfo) {
       const tab = yield* Tabs.make({ browser, info, gate, answer })
       const open: Open = { ...tab, scope: yield* Effect.scope, isSetUp: false }
-      yield* during(tabs, open)
+      tabs.add(open)
+      // This waits first, so the tab is off the list before anybody else hears that it is gone.
       yield* Effect.flip(Cdp.ended).pipe(
+        Effect.tap(() => Effect.sync(() => tabs.delete(open))),
         Effect.flatMap(({ because }) =>
           because === "closed" || because === "crashed"
             ? tab.tell((on) => PageEvent.cases.Closed.make({ ...on, because }))
             : Effect.void
         ),
-        Effect.forkIn(scope)
+        Effect.forkIn(scope, { startImmediately: true })
       )
       const { id, opener } = tab.page
       // A set's loop also comes to what is added meanwhile.
