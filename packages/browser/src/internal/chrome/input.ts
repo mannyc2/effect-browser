@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
+import { Patience } from "../../Page.ts"
 import { NotFound, NotLoaded, type Reason } from "../../PageError.ts"
 import { Typing } from "../../Presentation.ts"
 import { Act } from "../page/actTypes.ts"
@@ -25,7 +26,7 @@ const isLoad = /*#__PURE__*/ Act.isAnyOf(["Goto", "Back", "Reload"])
 const isPress = /*#__PURE__*/ Act.isAnyOf(["Click", "Drag", "Type", "Press"])
 const isWriting = /*#__PURE__*/ Act.isAnyOf(["Fill", "Type"])
 
-/** How many keys are pressed for a text at most. A longer one is put in a field at once, as each key takes a page a moment. */
+/** For how many letters at most keys are pressed. A longer text is put in a field at once, as each key takes the page time. */
 const mostKeys = 100
 const isKey = (letter: string) => /^[ -~]$/.test(letter)
 /**
@@ -53,7 +54,7 @@ export const make = (
   tell: Tell,
   page: () => Tab
 ): Doing["carryOut"] => {
-  const { drag, goTo, place, press, scroll } = Mouse.make(session, document, tell, page)
+  const { drag, goTo, hover, place, press, scroll } = Mouse.make(session, document, tell, page)
 
   // The keyboard
 
@@ -77,11 +78,13 @@ export const make = (
       // Chrome keeps the order of what it is sent, so no letter waits for the answer to the one before.
       const strikeAll = (strokes: ReadonlyArray<string>) =>
         Effect.forEach(strokes, strike, { concurrency: mostKeys, discard: true })
-      /** The page has to be done with a letter that moves the cursor before it gets another. One shows whether they do. */
+      /** Where a letter moves the cursor, the page has to have done so before the next. The first shows whether it does. */
       const strikeWhole = Effect.fnUntraced(function*(strokes: ReadonlyArray<string>) {
-        for (const [i, stroke] of strokes.entries()) {
+        let left = strokes
+        while (Array.isReadonlyArrayNonEmpty(left)) {
+          const [stroke, ...others] = left
           yield* strike(stroke)
-          const left = Array.drop(strokes, i + 1)
+          left = others
           if (Array.isReadonlyArrayEmpty(left)) return
           const goes = yield* document.ask("rest", Array.join(left, "").length)
           yield* isHere
@@ -129,8 +132,8 @@ export const make = (
       const { at, element } = field
       const text = open(written)
       const isHere = yield* onThisPage(element)
-      yield* goTo(field, "fill")
-      yield* press("left", 1, reached)
+      yield* goTo(field, "fill", reached)
+      yield* press("left", 1)
       const got = yield* document.ask("focus", element.ref, Redacted.isRedacted(written))
       if (got === "gone" || got === "other" && at === undefined) return yield* Mouse.unusable(element, "moving")
       if (got === "value") return yield* document.ask("set", element.ref, text)
@@ -161,6 +164,8 @@ export const make = (
     function*(field: Mouse.Aimed, options: ReadonlyArray<string>, reached: Effect.Effect<void, Reason>) {
       yield* place(field, "select")
       yield* reached
+      // It may have gone while a guard took its time.
+      yield* Effect.provideService(place(field, "select"), Patience, 0)
       const labels = yield* document.ask("choose", field.element.ref, options)
       if (labels === undefined) return
       const target = `the option ${Array.join(Array.map(options, quoted), ", ")}`
@@ -176,10 +181,10 @@ export const make = (
       Reload: () => Effect.andThen(reached, document.begun(session.send(Page.reload()))),
       Click: ({ button, count, element }) =>
         Effect.flatMap(
-          goTo(aimed(element)),
-          (leaves) => press(button, count, reached, leaves ? aimed(element) : undefined)
+          goTo(aimed(element), "click", reached),
+          (leaves) => press(button, count, leaves ? aimed(element) : undefined)
         ),
-      Hover: ({ element }) => Effect.andThen(reached, goTo(aimed(element))),
+      Hover: ({ element }) => Effect.andThen(reached, hover(aimed(element))),
       Drag: ({ element, to }) => drag(aimed(element), { element: to, at: points.to }, reached),
       Fill: ({ element, text }) => fill(aimed(element), text, reached),
       Type: ({ element, text }) => type(element, text, reached),

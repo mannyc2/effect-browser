@@ -2,15 +2,18 @@
 import type { Arrival } from "./documentTypes.ts"
 import type { Parts } from "./parts.ts"
 
-/** The element that a press is for, and what the press will hit there, as that may be right around it. */
+/**
+ * The element that a press is for, and what the press will hit there, as that may be right around it. A press at a point is
+ * for what it hits alone, and not for what the page puts into that.
+ */
 interface Aim {
-  readonly element: Element
+  readonly element?: Element
   readonly hit: Element
   /** Whether what is pressed is let go at once. */
   readonly isShort: boolean
 }
 
-export const hear = ({ canFill, holds, is, isFrame, isRoot, secrets, textIn }: Parts) => {
+export const hear = ({ canFill, fieldsLike, holds, is, isFrame, isRoot, knownBy, secrets }: Parts) => {
   const isElement = (target: EventTarget | undefined): target is Element => target !== undefined && "closest" in target
   let arrival: Arrival = "came"
   /** The next press, what it got `down` on, and whether that `lasted`: it was there still when a field had lost the cursor. */
@@ -22,8 +25,9 @@ export const hear = ({ canFill, holds, is, isFrame, isRoot, secrets, textIn }: P
 
   const come = (event: Event) => {
     if (arrival === "lost") arrival = "came"
+    if (!isSecret || event.type !== "beforeinput") return
     const [got] = event.composedPath()
-    if (isSecret && event.type === "beforeinput" && isElement(got)) secrets.add(got)
+    if (isElement(got)) secrets.add(got)
   }
   /**
    * Waits until the release of a press is there too, so that the page gets both in one go. Or it could draw what is pressed
@@ -45,7 +49,8 @@ export const hear = ({ canFill, holds, is, isFrame, isRoot, secrets, textIn }: P
     else if (isStart && press.isShort) awaitRelease()
     if (!press) return
     const [got] = event.composedPath()
-    const isRight = isElement(got) && (got === press.hit || holds(press.element, got))
+    const { element, hit } = press
+    const isRight = isElement(got) && (got === hit || element !== undefined && holds(element, got))
     if (!press.down && (arrival === "strayed" || !isRight)) {
       arrival = "strayed"
       event.preventDefault()
@@ -75,21 +80,11 @@ export const hear = ({ canFill, holds, is, isFrame, isRoot, secrets, textIn }: P
   }
   listen(window) // before the page's own scripts, which could keep an event from us
 
-  /** What a field has in common with the one that a page puts in its place. An id is often a new one then. */
-  const knownBy = (e: Element): string => {
-    const labels = is(e, "input", "textarea") ? [...e.labels ?? []].map(({ textContent }) => textContent) : []
-    const names = ["type", "name", "placeholder", "aria-label"].map((name) => e.getAttribute(name))
-    return [e.localName, ...names, ...labels].join("\n")
-  }
   /** Whether the page has put another in place of the field that a text went to, and whether that holds anything. */
-  const successor = (): "none" | "empty" | "filled" => {
+  const successor = (): ReturnType<typeof fieldsLike> => {
     if (!field || field.element.isConnected) return "none"
     const { element, known, root } = field
-    const tree = isRoot(root) && root.isConnected ? root : element.ownerDocument
-    const others = [...tree.querySelectorAll("input, textarea, [contenteditable]")]
-      .filter((e) => canFill(e) && knownBy(e) === known)
-    if (others.length === 0) return "none"
-    return others.some((e) => (is(e, "input", "textarea") ? e.value : textIn(e).trim()) !== "") ? "filled" : "empty"
+    return fieldsLike(known, isRoot(root) && root.isConnected ? root : element.ownerDocument)
   }
 
   return {
@@ -105,6 +100,8 @@ export const hear = ({ canFill, holds, is, isFrame, isRoot, secrets, textIn }: P
     successor,
     /** Whether an input that was looked out for hasn't come. */
     isLost: () => arrival === "lost",
+    /** Whether the last press was kept from the page. */
+    isStrayed: () => arrival === "strayed",
     /** Looks out for an input to an element, unless that is a frame, of which the page may hear nothing. */
     expect: (e: Element, aim?: Aim) => {
       arrival = isFrame(e) || is(e, "embed", "object") ? "came" : "lost"

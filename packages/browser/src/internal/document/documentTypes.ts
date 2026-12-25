@@ -66,6 +66,11 @@ export interface World {
   readonly choose: (ref: string, labels: ReadonlyArray<string>) => ReadonlyArray<string> | undefined
   /** The innermost element at a point. Outside of the window there is none. */
   readonly at: (x: number, y: number, last: number) => string | undefined
+  /**
+   * Looks out for a press at a point, and says whether what `at` found there last is there still, as nothing else may get the
+   * press. `isShort` says that it is let go at once.
+   */
+  readonly arm: (x: number, y: number, isShort: boolean) => boolean
   readonly focused: (last: number) => string | undefined
   /** Waits until nothing new has shown for this long, or three times as long where text only changes in place. */
   readonly quiet: (ms: number) => Promise<void>

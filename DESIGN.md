@@ -55,12 +55,20 @@ ours. Every public function that does something is a span.
   is then tried again. Of 30 clicks on a button that swaps places with another every 65 ms, 7 to 11 pressed the wrong one
   before that. Now none does, and all 30 arrive unless the computer is too busy to keep up. What never holds still is pressed
   all the same, after a second. A press can also move what it presses, as where a field complains once it loses the cursor. The
-  pointer then goes after that before it lets go, as a release beside a button is no click.
+  pointer then goes after that before it lets go, as a release beside a button is no click. A press at a point is for what was
+  there when the page was last looked at.
 - **A press and its release come to the page together.** Chrome makes no click of a press if the page draws the button anew
   before the release. So the page's script waits until the release is there too, and only then lets the press through. Of 30
   clicks on a button drawn anew every 60 ms, over a connection that stalled for 30 ms, 7 were clicks before that. Now all are.
   Where a field complains in between, and its form then draws the button anew, the act fails and says so. It isn't done again
   by itself, as the press may have done something.
+- **A text goes to its field, or nowhere.** It is typed in keys, as a list of matches or a row of boxes for one digit each
+  listens for those. Letters that an American keyboard has no key for, line breaks and all that is longer than 100 letters are
+  put there without. After the first letter the page's script looks at what became of the cursor: where that stays, the rest
+  comes at once, and where it moves, one letter at a time. If the page draws the field anew or takes the cursor away before
+  that, the act is tried again. If it puts an empty field in place of a filled one, or goes on to another page, the act fails
+  and says so.
+- **A drag that is given up drops nothing.** The pointer leaves the window before it lets go.
 - **Chrome only takes pictures of the whole window, and the page's script cuts parts out of them.** Chrome can cut them itself,
   but changes the tab's view while it does. Of two parts at once both came out wrong, and so did every picture after them, even
   of a new document. For a part beyond the window it tells the page for a moment that its window is one pixel wide. A picture

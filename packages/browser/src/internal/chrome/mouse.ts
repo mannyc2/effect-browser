@@ -43,12 +43,11 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
 
   /** Waits until the element can take the input, in view, and says where it is. It may be that the pointer is there now. */
   const place = Effect.fnUntraced(function*({ at, element }: Aimed, can: Ability, isThere = false) {
-    if (at !== undefined) return { box: { ...at, width: 0, height: 0 }, leaves: false }
+    if (at !== undefined) return { box: { ...at, width: 0, height: 0 }, came: true, leaves: false }
     // JSON has no number for patience without an end.
     const patience = Math.min(Duration.toMillis(yield* Patience), Number.MAX_SAFE_INTEGER)
     const placed = yield* document.ask("place", element.ref, can, patience, isThere)
-    if (!("box" in placed)) return yield* unusable(element, placed.because, placed.by)
-    return placed.came || !isThere ? placed : yield* swallowed(element)
+    return "box" in placed ? placed : yield* unusable(element, placed.because, placed.by)
   })
 
   const mouse = (type: MouseEvent["type"], more?: Partial<MouseEvent>) =>
@@ -68,13 +67,36 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
           )
         })
       ))
-  /** Goes there, and once there makes sure that it hasn't moved on the way. */
-  const goTo = Effect.fnUntraced(function*(aimed: Aimed, can: Ability = "click") {
-    yield* moveTo((yield* place(aimed, can)).box)
-    const { box, leaves } = yield* place(aimed, can, true)
-    if (aimed.at === undefined && !isIn(pointer, box)) return yield* unusable(aimed.element, "moving")
-    return leaves
+  /**
+   * Goes there, and has `reached` judge the page, which can take a while. So only then it makes sure that nothing has moved,
+   * and the press has to follow at once: the page's script keeps it from anything else, but not for longer than a second.
+   */
+  const goTo = Effect.fnUntraced(function*(aimed: Aimed, can: Ability, reached: Effect.Effect<void, Reason>) {
+    const { at, element } = aimed
+    const { box } = yield* place(aimed, can)
+    // A page may draw anew what the pointer moves over. Moved to the same point again, it would never find that as it was.
+    if (at === undefined || Math.hypot(at.x - pointer.x, at.y - pointer.y) > 0.01) yield* moveTo(box)
+    yield* reached
+    if (at !== undefined) {
+      const isAsFound = yield* document.ask("arm", at.x, at.y, can !== "drag")
+      return isAsFound ? false : yield* unusable(element, "moving")
+    }
+    const look = place(aimed, can, true)
+    const glance = Effect.provideService(look, Patience, 0)
+    const now = yield* glance.pipe(
+      // With the pointer there, something may cover it for a moment. After such a wait the page has to be judged again.
+      Effect.catchTag("NotUsable", () =>
+        Effect.flatMap(look, ({ came }) =>
+          Effect.andThen(reached, Effect.map(glance, (now) => ({ ...now, came })))))
+    )
+    if (!now.came) return yield* swallowed(element)
+    return isIn(pointer, now.box) ? now.leaves : yield* unusable(element, "moving")
   })
+  /** Goes there and presses nothing. At a point it doesn't matter what is there by then. */
+  const hover = (aimed: Aimed) =>
+    aimed.at === undefined
+      ? Effect.asVoid(goTo(aimed, "click", Effect.void))
+      : Effect.flatMap(place(aimed, "click"), ({ box }) => moveTo(box))
   /** Goes after what it has pressed, where the page has moved that since. */
   const follow = (aimed: Aimed) =>
     place(aimed, "show").pipe(
@@ -87,24 +109,20 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
    * the page can change between them. But a field that loses the cursor by it may complain, and so move what is pressed. Then
    * the pointer goes `after` that, to let go there.
    */
-  const press = (button: keyof typeof pressed, count: number, reached: Effect.Effect<void, Reason>, after?: Aimed) => {
+  const press = (button: keyof typeof pressed, count: number, after?: Aimed) => {
     const clicks = Array.map(Array.range(1, count), (clickCount) => ({
       down: mouse("mousePressed", { button, buttons: pressed[button], clickCount }),
       up: mouse("mouseReleased", { button, buttons: 0, clickCount })
     }))
-    const all = after === undefined
+    return after === undefined
       ? Effect.all(Array.flatMap(clicks, ({ down, up }) => [down, up]), { concurrency: 2 * count, discard: true })
       : Effect.forEach(clicks, ({ down, up }) => Effect.acquireUseRelease(down, () => follow(after), () => up), {
         concurrency: 1,
         discard: true
       })
-    return Effect.andThen(reached, all)
   }
   const drag = Effect.fnUntraced(function*(from: Aimed, to: Aimed, reached: Effect.Effect<void, Reason>) {
-    yield* goTo(from, "drag")
-    yield* reached
     yield* Effect.addFinalizer(() => session.tell(Input.setInterceptDrags({ enabled: false })))
-    yield* session.send(Input.setInterceptDrags({ enabled: true }))
     const caught = yield* Effect.forkScoped(Stream.runHead(session.on(Input.dragIntercepted)), {
       startImmediately: true
     })
@@ -134,15 +152,13 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
       pointer = { x: -1, y: -1 }
       return Effect.andThen(mouse("mouseMoved", left), end(["dragCancel"]))
     })
-    // Chrome takes no other input while a drag goes on, so it has to end, whatever becomes of this.
+    const letGo = mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 })
+    yield* goTo(from, "drag", Effect.andThen(reached, session.send(Input.setInterceptDrags({ enabled: true }))))
+    // The page takes no other input while something is dragged, so that has to end, whatever becomes of this.
     yield* Effect.acquireUseRelease(
       mouse("mousePressed", { ...left, clickCount: 1 }),
       () => carry,
-      (_, exit) =>
-        Effect.andThen(
-          Exit.isSuccess(exit) ? Effect.void : Effect.ignore(takeOut),
-          mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 })
-        )
+      (_, exit) => Exit.isSuccess(exit) ? letGo : Effect.ignore(Effect.andThen(Effect.ignore(takeOut), letGo))
     )
   }, Effect.scoped)
   const scroll = Effect.fnUntraced(function*(by: Point, over: Aimed | undefined, reached: Effect.Effect<void, Reason>) {
@@ -158,5 +174,5 @@ export const make = (session: Session, document: Document, tell: Tell, page: () 
     )
   })
 
-  return { place, goTo, press, drag, scroll }
+  return { place, goTo, hover, press, drag, scroll }
 }

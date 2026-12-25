@@ -56,15 +56,15 @@ export interface Document {
   readonly focused: Effect.Effect<string | undefined, Failure>
   readonly settled: Effect.Effect<void, Failure>
   /**
-   * Waits until the page has shown what an input did, and if that leads elsewhere, until the new document has begun. Says
-   * what became of the input. One that closed the tab came.
-   */
-  readonly shown: Effect.Effect<Arrival, Failure>
-  /**
    * Gives what says, each time that it is asked, whether the tab still shows the document that it shows now. Once the page
    * has asked for another one, the answer waits for that.
    */
   readonly stays: Effect.Effect<Effect.Effect<boolean, Failure>>
+  /**
+   * Waits until the page has shown what an input did, and if that leads elsewhere, until the new document has begun. Says
+   * what became of the input. One that closed the tab came.
+   */
+  readonly shown: Effect.Effect<Arrival, Failure>
   /** Goes to another document, and waits until that has begun. */
   readonly begun: (go: Effect.Effect<unknown, Failure>) => Effect.Effect<void, Failure>
 }
@@ -194,6 +194,11 @@ export const follow: (
       ask,
       read,
       settled,
+      stays: Effect.map(SubscriptionRef.get(state), (before) =>
+        until((now) => {
+          if (now.documents !== before.documents) return false
+          return now.leaving && !before.leaving ? undefined : true
+        }).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }))),
       run: (expression) => evaluate({ expression }),
       seen: SubscriptionRef.changes(state).pipe(
         Stream.map(({ changed }) => changed),
@@ -212,11 +217,6 @@ export const follow: (
         Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed<Arrival>("came") }),
         Effect.catchIf(isClosed, () => Effect.succeed<Arrival>("came"))
       ),
-      stays: Effect.map(SubscriptionRef.get(state), (before) =>
-        until((now) => {
-          if (now.documents !== before.documents) return false
-          return now.leaving && !before.leaving ? undefined : true
-        }).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }))),
       begun: Effect.fnUntraced(function*(go) {
         const { navigations } = yield* SubscriptionRef.get(state)
         yield* go

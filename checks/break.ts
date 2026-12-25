@@ -231,6 +231,24 @@ const inBrowser: ReadonlyArray<Break> = [
     "if (isMiss(act, reason)) reachedPage = false",
     ""
   ],
+  [
+    "a guard doesn't look once more before a press",
+    "internal/chrome/mouse.ts",
+    "    yield* reached\n    if (at !== undefined) {",
+    "    if (at !== undefined) {"
+  ],
+  ["a press at a point goes to whatever is there", "internal/chrome/mouse.ts", "isAsFound ? false :", "true ? false :"],
+  ["shown typing waits for Chrome", "internal/chrome/input.ts", "  concurrency: mostKeys\n", "  concurrency: 1\n"],
+  ["a text goes on to the next page", "internal/chrome/input.ts", "isSo ? Effect.void :", "true ? Effect.void :"],
+  ["a text goes on where its field has gone", "internal/chrome/input.ts", `if (goes === "gone")`, `if (goes === "never")`],
+  ["a line break in a field sends the form", "internal/chrome/input.ts", "isField && !isKey(stroke)", "false"],
+  [
+    "a drag that is given up holds the button",
+    "internal/chrome/mouse.ts",
+    "Effect.ignore(Effect.andThen(Effect.ignore(takeOut), letGo))",
+    "Effect.void"
+  ],
+  ["a drag that is given up drops what it holds", "internal/chrome/mouse.ts", "pointer = { x: -1, y: -1 }", ""],
   ["rules answer for Chrome's own extensions", "internal/chrome/requests.ts", `"chrome-extension:"`, `"nothing"`],
   // Changes and presentation
   ["changes don't name their act", "internal/page/changes.ts", "lastAct(), unrest", "undefined, unrest"],

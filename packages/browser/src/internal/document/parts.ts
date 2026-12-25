@@ -35,6 +35,20 @@ export const parts = () => {
   }
   const textIn = (e: Element): string => "innerText" in e && typeof e.innerText === "string" ? e.innerText : ""
 
+  /** What a field has in common with one that a page puts in its place. An id is often a new one then. */
+  const knownBy = (e: Element): string => {
+    const labels = is(e, "input", "textarea") ? [...e.labels ?? []].map(({ textContent }) => textContent) : []
+    const names = ["type", "name", "placeholder", "aria-label"].map((name) => e.getAttribute(name))
+    return [e.localName, ...names, ...labels].join("\n")
+  }
+  /** Whether there are fields known by the same words in a tree, and if so, whether one of them holds anything. */
+  const fieldsLike = (known: string, root: Document | ShadowRoot): "none" | "empty" | "filled" => {
+    const all = [...root.querySelectorAll("input, textarea, [contenteditable]")]
+    const alike = all.filter((e) => canFill(e) && knownBy(e) === known)
+    if (alike.length === 0) return "none"
+    return alike.some((e) => (is(e, "input", "textarea") ? e.value : textIn(e).trim()) !== "") ? "filled" : "empty"
+  }
+
   const styleOf = (e: Element, part?: string) => (e.ownerDocument.defaultView ?? window).getComputedStyle(e, part)
   /** Of a control drawn by its label, such as a hidden checkbox, the label. */
   const drawnBy = (e: Element): Element => {
@@ -85,6 +99,8 @@ export const parts = () => {
     parentOf,
     holds,
     textIn,
+    knownBy,
+    fieldsLike,
     styleOf,
     drawnBy,
     boxOf,

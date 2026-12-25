@@ -34,27 +34,41 @@ const on =
   <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.andThen(Page.goto(start), program).pipe(pages({ "start.example/": html(title, body), ...more }))
 const evaluate = <A>(run: () => A) => Page.evaluate(Schema.Any, run) as Effect.Effect<Awaited<A>, unknown, Page.Page>
-/** A connection that stalls for 30 ms before each press and each release. */
-const stalling = Layer.effect(
+/** A connection that stalls before a message, for as many milliseconds as `waits` says. */
+const stalling = (waits: (message: string) => number) =>
+  Layer.effect(
+    Socket.Socket,
+    Effect.gen(function*() {
+      const { reader, writer } = yield* Socket.Socket
+      return Socket.make({
+        reader,
+        writer: Effect.map(writer, (near) => {
+          const write: Socket.Writer["write"] = (chunk) => Effect.delay(near.write(chunk), waits(String(chunk)))
+          return { write, writeAll: (chunks) => Effect.forEach(chunks, write, { concurrency: 1, discard: true }) }
+        })
+      })
+    })
+  )
+/** A connection over which everything that Chrome says comes 100 ms late. */
+const faraway = Layer.effect(
   Socket.Socket,
   Effect.gen(function*() {
     const { reader, writer } = yield* Socket.Socket
-    const turn = yield* Semaphore.make(1)
     return Socket.make({
-      reader,
-      writer: Effect.map(writer, ({ write, writeAll }) => ({
-        writeAll,
-        write: (chunk) =>
-          turn.withPermit(Effect.delay(write(chunk), /mouse(Pressed|Released)/.test(String(chunk)) ? 30 : 0))
-      }))
+      reader: Effect.map(reader, ({ pull, upgrade }) => ({
+        pull: Effect.tap(pull, () => Effect.sleep("100 millis")),
+        upgrade
+      })),
+      writer
     })
   })
 )
-const stalled = Browser.layer.pipe(
-  Layer.provide(stalling),
-  Layer.provide(Layer.unwrap(Effect.map(Chromium.headless, Chromium.socket))),
-  Layer.provide(NodeServices.layer)
-)
+const over = (line: ReturnType<typeof stalling>) =>
+  Browser.layer.pipe(
+    Layer.provide(line),
+    Layer.provide(Layer.unwrap(Effect.map(Chromium.headless, Chromium.socket))),
+    Layer.provide(NodeServices.layer)
+  )
 
 const checks: Record<string, Check> = {
   "keys held, chords, two clicks": Effect.gen(function*() {
@@ -539,8 +553,232 @@ const checks: Record<string, Check> = {
     const draw = () => { i.innerHTML = "<button onclick='got++'>Again</button>" }; draw(); port1.onmessage = draw; i.onpointerdown = () => port2.postMessage(0)
     const form = () => { p.innerHTML = "<button>Send</button>"; p.firstChild.onclick = () => { document.title = "Sent" } }; form(); field.onblur = form</script>`
     ),
-    Effect.provide(stalled)
+    Effect.provide(over(stalling((message) => /mouse(Pressed|Released)/.test(message) ? 30 : 0)))
   ),
+  "a guard whose last look takes long": Effect.suspend(() => {
+    let wait = 0
+    // That look ends with a question for the page's address.
+    const slow = stalling((message) => {
+      if (!message.includes(`"location.href"`)) return 0
+      const now = wait
+      wait = 0
+      return now
+    })
+    const passes = Act.guard(() =>
+      Effect.sync(() => {
+        wait = 1200
+      })
+    )
+    return Effect.gen(function*() {
+      yield* Page.click(Locator.text("Here")).pipe(passes)
+      return is(yield* evaluate(() => (globalThis as any).got), ["Here"])
+    }).pipe(
+      on(
+        "",
+        `<style>button{position:absolute;top:20px;left:0;width:120px;height:30px}</style><button>Here</button><button style="left:300px">Delete</button>
+    <script>got = []; onclick = (e) => got.push(e.target.textContent); const [here, other] = document.getElementsByTagName("button")
+    here.addEventListener("mouseenter", () => setTimeout(() => { here.style.left = "300px"; other.style.left = "0" }, 300), { once: true })</script>`
+      ),
+      Effect.provide(over(slow))
+    )
+  }),
+  "what comes to a point right before the press": Effect.gen(function*() {
+    const why = (x: number) =>
+      Page.click({ x, y: 35 }).pipe(
+        Act.guard(() => Effect.void),
+        Effect.flip,
+        Effect.map(({ message }) => message.replace(/ at https:\/\/start\.example\//g, "").replace(/^.* changed/, "changed"))
+      )
+    const said = [yield* why(60), yield* why(360)]
+    yield* Page.click({ x: 600, y: 300 })
+    const changed = `changed after a guard judged it, to button "Delete".`
+    return is([said, yield* evaluate(() => (globalThis as any).got)], [[changed, changed], ["html"]])
+  }).pipe(
+    on( // it comes in place of a button, and where there was nothing
+      "",
+      `<style>div{position:absolute;top:20px;left:0;width:120px;height:30px} button{width:100%;height:100%}</style><div><button>Keep</button></div><div style="left:300px"></div>
+    <script>got = []; onclick = (e) => got.push(e.target.localName)
+    for (const div of document.querySelectorAll("div")) div.addEventListener("mouseenter", () => setTimeout(() => { div.innerHTML = "<button>Delete</button>" }, 100), { once: true })</script>`
+    ),
+    Effect.provide(over(stalling((message) => message.includes("mousePressed") ? 500 : 0)))
+  ),
+  "a text comes in keys, and a long one or a line break without": Effect.gen(function*() {
+    yield* Page.fill(Locator.label("City"), "Os (é)")
+    yield* Page.fill(Locator.label("City"), "Os")
+    yield* Page.fill(Locator.label("Notes"), "a\nb")
+    yield* Page.fill(Locator.label("Long"), "word ".repeat(40))
+    const [heard, matches, ...values] = yield* evaluate(() => [
+      (globalThis as any).heard.join(", "),
+      document.querySelector("ul")!.textContent,
+      ...Array.from(document.querySelectorAll<HTMLInputElement>("input, textarea"), ({ value }) => value)
+    ])
+    return is([heard, matches, values], [
+      "KeyO 79, KeyS 83, Space 32, Digit9 57, Digit0 48, KeyO 79, KeyS 83, KeyA 65, KeyB 66",
+      "Oslo Osaka ",
+      ["Os", "a\nb", "word ".repeat(40)]
+    ])
+  }).pipe(on(
+    "",
+    `<label>City <input id="city"></label><ul id="list"></ul><form><label>Notes <textarea></textarea></label></form><label>Long <input></label>
+    <script>heard = []; onkeydown = (e) => { heard.push(e.code + " " + e.keyCode) }
+    city.onkeyup = () => { list.innerHTML = ["Oslo", "Bergen", "Osaka"].filter((name) => name.startsWith(city.value)).map((name) => "<li>" + name + " ").join("") }</script>`
+  )),
+  "a code in a row of boxes for one digit each": Effect.gen(function*() {
+    yield* Page.fill(Locator.label("Now 1"), Redacted.make("123456"))
+    yield* Page.fill(Locator.label("Later 1"), "123456")
+    yield* Page.fill(Locator.label("Anew 1"), "123456")
+    yield* Page.fill(Locator.label("Shown 1"), Redacted.make("123456")).pipe(steadyTyping)
+    const rows = yield* evaluate(() =>
+      Array.from(document.querySelectorAll("p"), (row) =>
+        Array.from(row.querySelectorAll("input"), ({ value }) => value).join(" "))
+    )
+    const leaked = Outline.format(yield* Page.outline).match(/"(Now|Shown) \d" = "\d/)
+    return is([rows, leaked], [Array(4).fill("1 2 3 4 5 6"), null])
+  }).pipe(on( // the cursor goes on at once, a little later, as all boxes are drawn anew, and at once again
+    "",
+    `<p></p><p></p><p></p><p></p><script>const held = ["", "", "", "", "", ""]
+    for (const [row, name] of ["Now", "Later", "Anew", "Shown"].entries()) { const p = document.querySelectorAll("p")[row]
+      const draw = () => { p.innerHTML = held.map((digit, i) => '<input maxlength="1" size="1" aria-label="' + name + " " + (i + 1) + '" value="' + (name === "Anew" ? digit : "") + '">').join("") }; draw()
+      p.oninput = ({ target }) => { const i = [...p.children].indexOf(target); if (name === "Anew") { held[i] = target.value; draw() }
+        const next = () => p.children[i + 1]?.focus(); if (name === "Later") setTimeout(next, 60); else next() } }</script>`
+  )),
+  "a text goes to its field, or nowhere": Effect.gen(function*() {
+    yield* Page.fill(Locator.label("Anew"), "Ada")
+    const why = (field: string, text: string | Redacted.Redacted) =>
+      Page.fill(Locator.label(field), text).pipe(
+        Effect.flip,
+        Effect.map(({ isRetryable, message }) => [message.replace(/^.*?: /, ""), isRetryable])
+      )
+    const said = [yield* why("Away", "Ada"), yield* why("Away", Redacted.make("hunter2")), yield* why("Taken", "Ada")]
+    const values = yield* evaluate(() => Array.from(document.querySelectorAll("input"), ({ value }) => value))
+    return is([said, values], [[
+      [`textbox "Away" is moving.`, true],
+      [`textbox "Away" is moving.`, true],
+      [`nothing matches label "Taken".`, true]
+    ], ["", "", "Ada", ""]])
+  }).pipe(
+    Effect.provideService(Page.Patience, "400 millis"),
+    on( // as a field gets the cursor, the page gives that to another, draws it anew once, or puts another in its place
+      "",
+      `<label>Else <input></label><p><label>Away <input></label></p><p></p><p></p><script>const [other] = document.getElementsByTagName("input"), [away, anew, taken] = document.getElementsByTagName("p")
+    const draw = (p, name) => { p.innerHTML = "<label>" + name + " <input></label>" }; draw(anew, "Anew"); draw(taken, "Taken")
+    away.addEventListener("focusin", () => other.focus()); anew.addEventListener("focusin", () => draw(anew, "Anew"), { once: true })
+    taken.addEventListener("focusin", () => { draw(taken, "Zip"); taken.querySelector("input").focus() }, { once: true })</script>`
+    )
+  ),
+  "a field that is drawn anew while it is filled": Effect.gen(function*() {
+    yield* Page.fill(Locator.label("Once"), "Ada")
+    const { isRetryable, message } = yield* Effect.flip(Page.fill(Locator.label("At last"), "Ada Lovelace"))
+    return is([yield* Page.textOf(Locator.label("Once")), message, isRetryable], [
+      "Ada",
+      `Couldn't fill "At last" with "Ada Lovelace": the page put another in place of textbox "At last" meanwhile, so this may have done nothing.`,
+      false
+    ])
+  }).pipe(on(
+    "",
+    `<p></p><p></p><script>const [once, last] = document.getElementsByTagName("p"); const draw = (p, name) => { p.innerHTML = "<label>" + name + " <input></label>" }
+    draw(once, "Once"); draw(last, "At last"); once.addEventListener("input", () => requestAnimationFrame(() => draw(once, "Once")), { once: true })
+    last.oninput = ({ target }) => { if (target.value === "Ada Lovelace") requestAnimationFrame(() => draw(last, "At last")) }</script>`
+  )),
+  "a page that goes on while a text is typed": Effect.gen(function*() {
+    const goesOn = Effect.fnUntraced(function*(fill: Effect.Effect<void, PageError.PageError, Page.Page>) {
+      yield* Page.goto(start)
+      const { message } = yield* Effect.flip(fill)
+      yield* Page.waitFor(Locator.text("Buy"))
+      return [message.replace(/^.*?: /, ""), yield* evaluate(() => [document.title, (globalThis as any).heard])]
+    })
+    const said = (name: string) =>
+      `the page put another in place of textbox "${name}" meanwhile, so this may have done nothing.`
+    return is([
+      yield* goesOn(Page.fill(Locator.label("First"), "one two")),
+      yield* goesOn(Page.fill(Locator.label("Third"), "one two three").pipe(steadyTyping))
+    ], [[said("First"), ["Next", []]], [said("Third"), ["Next", []]]])
+  }).pipe(on(
+    "",
+    `<label>First <input></label><label>Third <input></label><script>const [first, third] = document.getElementsByTagName("input"); const go = () => { location.href = "/next" }
+    first.oninput = go; third.oninput = () => { if (third.value.length === 3) go() }</script>`,
+    {
+      "start.example/next": html(
+        "Next",
+        `<script>heard = []; for (const type of ["keydown", "click"]) addEventListener(type, (e) => heard.push(type + " " + e.key))</script><button autofocus>Buy</button>`
+      )
+    }
+  )),
+  "typing keeps its pace, however far away Chrome is": Effect.gen(function*() {
+    yield* Page.fill(Locator.label("Name"), "ten letter").pipe(steadyTyping)
+    const [value, took] = yield* evaluate(() => {
+      const heard: Array<number> = (globalThis as any).heard
+      return [document.querySelector("input")!.value, heard.at(-1)! - heard[0]!] as const
+    })
+    return value === "ten letter" && took > 400 && took < 1500 ? undefined : `${value} took ${took} ms`
+  }).pipe(
+    on(
+      "",
+      `<label>Name <input></label><script>heard = []; onkeydown = () => { heard.push(performance.now()) }</script>`
+    ),
+    Effect.provide(over(faraway))
+  ),
+  "a drag that is given up": Effect.gen(function*() {
+    /** Drags something over the bin, and gives up there. */
+    const givenUp = Effect.fnUntraced(function*(name: string) {
+      const there = yield* Deferred.make<void>()
+      let ways = 0
+      const way: Presentation.Way = (_, { height, width, x, y }) => {
+        const middle = Stream.succeed({ x: x + width / 2, y: y + height / 2 })
+        const stays = Stream.fromEffect(Effect.andThen(Deferred.succeed(there, undefined), Effect.never))
+        return ++ways === 1 ? middle : Stream.concat(middle, stays)
+      }
+      const dragging = yield* Page.drag(Locator.text(name), Locator.text("Bin")).pipe(
+        Effect.provideService(Presentation.Path, way),
+        Effect.forkChild
+      )
+      yield* Deferred.await(there)
+      yield* Fiber.interrupt(dragging)
+      yield* Page.click(Locator.text("Go"))
+    })
+    yield* givenUp("Card")
+    yield* givenUp("Knob")
+    const { message } = yield* Effect.flip(Page.drag(Locator.text("Last"), Locator.text("Gone")))
+    yield* Page.click(Locator.text("Go"))
+    return is([yield* evaluate(() => (globalThis as any).got.join(", ")), message], [
+      "dragstart Card, dragend Card, click Go, mousedown Knob, mouseup, click Go, dragstart Last, dragend Last, click Go",
+      `Couldn't drag "Last" to "Gone": paragraph "Gone" is hidden.`
+    ])
+  }).pipe(on(
+    "",
+    `<p draggable="true">Card</p><p id="knob" style="user-select:none">Knob</p><p draggable="true" id="last">Last</p><p id="bin">Bin</p><p id="gone">Gone</p><button>Go</button><script>got = []; const say = (e) => got.push((e.type + " " + (e.target.textContent ?? "")).trim())
+    for (const type of ["dragstart", "dragend", "drop"]) addEventListener(type, say); bin.ondragover = (e) => e.preventDefault(); last.ondragstart = () => gone.remove(); document.querySelector("button").onclick = say
+    let isHeld = false; knob.onmousedown = (e) => { isHeld = true; say(e) }; addEventListener("mouseup", (e) => { if (isHeld) got.push(e.target === bin ? "dropped" : "mouseup"); isHeld = false })</script>`
+  )),
+  "a point outside of the window": Effect.gen(function*() {
+    const knob = Locator.text("Knob")
+    const said = yield* Effect.forEach(
+      [
+        Page.click({ x: 5000, y: 10 }),
+        Page.hover({ x: 10, y: -5 }),
+        Page.fill({ x: -1, y: 10 }, "x"),
+        Page.scroll({ y: 100, over: { x: 10, y: 5000 } }),
+        Page.drag(knob, { x: 5000, y: 10 }),
+        Page.drag({ x: 10, y: 5000 }, knob)
+      ],
+      (act) => Effect.map(Effect.flip(act), (error) => `${error.message} ${error.reachedPage}`),
+      { concurrency: 1 }
+    )
+    return is([said, yield* evaluate(() => (globalThis as any).got)], [
+      [
+        "Couldn't click the point 5000, 10: the point 5000, 10 is hidden. false",
+        "Couldn't hover the point 10, -5: the point 10, -5 is hidden. false",
+        "Couldn't fill the point -1, 10: the point -1, 10 is hidden. false",
+        "Couldn't scroll the point 10, 5000: the point 10, 5000 is hidden. false",
+        `Couldn't drag text "Knob" to the point 5000, 10: the point 5000, 10 is hidden. false`,
+        `Couldn't drag the point 10, 5000 to text "Knob": the point 10, 5000 is hidden. false`
+      ],
+      []
+    ])
+  }).pipe(on(
+    "",
+    `<p>Knob</p><div style="height:9000px"></div><script>got = []; for (const type of ["mousemove", "mousedown", "wheel", "keydown"]) addEventListener(type, () => got.push(type))</script>`
+  )),
   "a walk, by points of a picture that has another size": Effect.gen(function*() {
     const draw = Effect.gen(function*() {
       yield* Page.click({ x: 60, y: 45 })

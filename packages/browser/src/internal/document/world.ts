@@ -61,8 +61,8 @@ export const makeWorld = (
 
   const mirrored = makeMirror(own, makeFacts(own), watch)
   const hearing = makeHearing(own)
-  const { arrival, conceal, expect, follow, followed, successor } = hearing
-  const { cursor, deepest, frame, place, unfit } = makeReach(own, hearing)
+  const { arrival, conceal, expect, follow, followed, isStrayed, successor } = hearing
+  const { arm, at, cursor, frame, place, unfit } = makeReach(own, hearing)
   const entered = (e: Element) => {
     e.dispatchEvent(new Event("input", { bubbles: true, composed: true }))
     e.dispatchEvent(new Event("change", { bubbles: true }))
@@ -84,6 +84,8 @@ export const makeWorld = (
       const e = element(ref)
       if (!e?.isConnected) return "gone"
       const isField = canFill(e)
+      // What isn't a field may have one in it, which has the cursor by the press alone.
+      if (!isField && isStrayed()) return "gone"
       if (isField) follow(e)
       if (secret) conceal()
       if (isInput(e, /^(date|time|datetime-local|month|week|color|range)$/)) return "value"
@@ -126,7 +128,7 @@ export const makeWorld = (
     },
     choose: (ref, labels) => {
       const e = element(ref)
-      if (!is(e, "select")) return []
+      if (!is(e, "select") || !e.isConnected) return []
       const options = [...e.options].filter(({ disabled }) => !disabled)
       if (!labels.every((label) => options.some((option) => labelOf(option) === label))) return options.map(labelOf)
       for (const option of options) option.selected = labels.includes(labelOf(option))
@@ -135,11 +137,10 @@ export const makeWorld = (
     },
     at: (x, y, last) => {
       lastRef(last)
-      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return undefined
-      const e = deepest(x, y)
-      if (e) expect(e)
-      return refOf(e ?? document.documentElement) // over a scroll bar there is nothing
+      const e = at(x, y)
+      return e && refOf(e)
     },
+    arm,
     focused: (last) => {
       lastRef(last)
       const e = cursor()
