@@ -45,15 +45,21 @@ const words = (said: Omit<Said, "name">, ...more: ReadonlyArray<string>) => {
 }
 const capital = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
 
-/** What ends what a command began, if it takes nothing and tells nothing, so that a closing scope can send it. */
+/** What is switched off by asking for none. `Fetch.disable` would lose a request that is about to be told of. */
+const lists: Readonly<Record<string, string>> = {
+  "Fetch.enable": "patterns",
+  "PerformanceTimeline.enable": "eventTypes"
+}
+/**
+ * What ends what a command began, if it takes nothing, so that a closing scope can send it. Where the program has ended it by
+ * then, for what that gives, Chrome refuses this one, and nobody hears of it.
+ */
 const endOf = ({ commands = [], domain }: Domain, { name }: Command): string | undefined => {
-  // `Fetch.disable` loses a request that is about to be told of: it never goes on. With no patterns nothing is lost.
-  if (domain === "Fetch" && name === "enable") return `{ method: "Fetch.enable", params: { patterns: [] } }`
-  const end = name === "enable" ? "disable" : name.startsWith("start") ? name.replace("start", "stop") : undefined
-  const ends = commands.find((other) => other.name === end)
-  return ends !== undefined && ends.parameters === undefined && ends.returns === undefined
-    ? `{ method: "${domain}.${end}", params: {} }`
-    : undefined
+  const method = `${domain}.${name}`
+  if (lists[method] !== undefined) return `{ method: "${method}", params: { ${lists[method]}: [] } }`
+  const end = name === "enable" ? "disable" : method === "Tracing.start" ? "end" : name.replace(/^start/, "stop")
+  const ends = commands.find((other) => other.name === end && end !== name)
+  return ends !== undefined && ends.parameters === undefined ? `{ method: "${domain}.${end}", params: {} }` : undefined
 }
 
 const written = (domain: Domain) => {

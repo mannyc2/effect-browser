@@ -6,14 +6,17 @@
  * @experimental
  */
 import type { Protocol } from "devtools-protocol"
-import { command, event } from "../internal/definitions.ts"
+import { event, keptOn } from "../internal/definitions.ts"
 
 /**
  * Previously buffered events would be reported before method returns.
  * See also: timelineEventAdded
+ *
+ * It stays on until the scope closes, or longer if another part of the program has it on too.
  */
-export const enable = /*#__PURE__*/ command<[params: Protocol.PerformanceTimeline.EnableRequest], void>(
+export const enable = /*#__PURE__*/ keptOn<[params: Protocol.PerformanceTimeline.EnableRequest], void>(
   "PerformanceTimeline.enable",
+  { method: "PerformanceTimeline.enable", params: { eventTypes: [] } },
   true
 )
 

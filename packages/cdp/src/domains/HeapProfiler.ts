@@ -38,8 +38,10 @@ export const getSamplingProfile = /*#__PURE__*/ command<[], Protocol.HeapProfile
   "HeapProfiler.getSamplingProfile"
 )
 
-export const startSampling = /*#__PURE__*/ command<[params?: Protocol.HeapProfiler.StartSamplingRequest], void>(
+/** It stays on until the scope closes, or longer if another part of the program has it on too. */
+export const startSampling = /*#__PURE__*/ keptOn<[params?: Protocol.HeapProfiler.StartSamplingRequest], void>(
   "HeapProfiler.startSampling",
+  { method: "HeapProfiler.stopSampling", params: {} },
   true
 )
 

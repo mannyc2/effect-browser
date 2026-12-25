@@ -1,6 +1,6 @@
 /** Written by scripts/generate.ts from devtools-protocol 0.0.1781925. Don't edit it. */
 import type { Protocol } from "devtools-protocol"
-import { command, event } from "../internal/definitions.ts"
+import { command, event, keptOn } from "../internal/definitions.ts"
 
 /**
  * Returns a snapshot of the trace data recorded so far by the active tracing
@@ -54,8 +54,15 @@ export const requestMemoryDump = /*#__PURE__*/ command<
   Protocol.Tracing.RequestMemoryDumpResponse
 >("Tracing.requestMemoryDump")
 
-/** Start trace events collection. */
-export const start = /*#__PURE__*/ command<[params?: Protocol.Tracing.StartRequest], void>("Tracing.start", true)
+/**
+ * Start trace events collection.
+ *
+ * It stays on until the scope closes, or longer if another part of the program has it on too.
+ */
+export const start = /*#__PURE__*/ keptOn<[params?: Protocol.Tracing.StartRequest], void>("Tracing.start", {
+  method: "Tracing.end",
+  params: {}
+}, true)
 
 /** @experimental */
 export const bufferUsage = /*#__PURE__*/ event<"Tracing.bufferUsage", Protocol.Tracing.BufferUsageEvent>(

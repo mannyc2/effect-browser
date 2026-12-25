@@ -1,1 +1,5 @@
-{ "extends": "../../tsconfig.build.json" }
+{
+  "extends": "../../tsconfig.build.json",
+  // What a session does for `Cdp` is no part of its type for others.
+  "compilerOptions": { "stripInternal": true }
+}
