@@ -4,6 +4,7 @@ import * as Browser from "effect-browser/Browser"
 import * as Locator from "effect-browser/Locator"
 import * as Outline from "effect-browser/Outline"
 import * as Page from "effect-browser/Page"
+import type * as PageError from "effect-browser/PageError"
 import * as TestBrowser from "effect-browser/TestBrowser"
 import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
@@ -102,6 +103,79 @@ it.effect("posts again when it loads a page anew, and asks without the fragment"
     const [first, sent] = ["GET https://form.example/ ", "POST https://form.example/sent do=pay"]
     assert.deepStrictEqual(asked, [first, sent, sent, first])
   }).pipe(Effect.provide(site)))
+
+it.effect("answers what a script asks for by the rules or the site, and never by a network", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://a.example")
+    const asking = Page.evaluate(Schema.Array(Schema.String), async () => {
+      const ask = (url: string, method: string, body?: string) =>
+        fetch(url, { method, ...(body !== undefined && { body }) }).then((answer) => answer.text(), String)
+      return [await ask("/api", "POST", "Ada"), await ask("/b", "GET"), await ask("/blocked", "GET"), await ask("/", "GET")]
+    })
+    const [made, page, blocked] = yield* asking.pipe(
+      Browser.onRequest("*/blocked", Browser.block),
+      Browser.onRequest("*/api", (request) =>
+        Effect.map(request.text, (body) => HttpServerResponse.text(`${request.method} ${body}`)))
+    )
+    assert.deepStrictEqual([made, page], ["POST Ada", "<title>B</title><p>Two</p>"])
+    assert.include(blocked, "https://a.example/blocked didn't load: a rule blocks it.")
+  }).pipe(Effect.provide(site)))
+
+it.effect("reads the last of several visits at once on one page, as Chrome does, and each on a page of its own", () =>
+  Effect.gen(function*() {
+    const visits = <E, R>(on: (visit: Effect.Effect<string, PageError.PageError, Page.Page>) => Effect.Effect<string, E, R>) =>
+      Effect.forEach(
+        ["https://a.example", "https://a.example/b"],
+        (url) => on(Effect.andThen(Page.goto(url), Page.title)),
+        { concurrency: 2 }
+      )
+    assert.deepStrictEqual(yield* visits((visit) => visit), ["B", "B"])
+    assert.deepStrictEqual(yield* visits(Effect.provide(Page.layer)), ["A", "B"])
+  }).pipe(Effect.provide(site)))
+
+it.effect("fails at once where something isn't there, though the clock stands still", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://a.example")
+    const none = Locator.label("Nam")
+    const nothing = Page.title.pipe(Effect.provide(Page.layerOpenedBy(Page.click(Locator.label("Name")))))
+    const seen = yield* messages<unknown, PageError.PageError, Page.Page | Browser.Browser>([
+      Page.textOf(none),
+      Page.check(none),
+      Page.screenshotOf(none),
+      nothing
+    ])
+    const missing = `nothing matches label "Nam". The nearest: textbox "Name".`
+    assert.deepStrictEqual(seen, [
+      `Couldn't read it: ${missing}`,
+      `Couldn't find it: ${missing}`,
+      `Couldn't picture it: ${missing}`,
+      "Couldn't follow it to a new tab: nothing matches a new tab."
+    ])
+  }).pipe(Effect.provide(site)))
+
+it.effect("reads again only what has changed, so that a stream of an address can be given up", () =>
+  Effect.gen(function*() {
+    yield* Page.goto("https://a.example")
+    let reads = 0
+    const title = Effect.tap(Page.title, () => ++reads > 100 ? Effect.die("It goes round in circles.") : Effect.void)
+    const waiting = yield* Page.follow(title).pipe(
+      Stream.takeUntil((title) => title === "B"),
+      Stream.runCollect,
+      Effect.forkChild({ startImmediately: true })
+    )
+    yield* Effect.repeat(Effect.yieldNow, { times: 100 })
+    yield* Page.goto("https://a.example/b")
+    assert.deepStrictEqual(yield* Fiber.join(waiting), ["A", "B"])
+  }).pipe(Effect.provide(site)))
+
+it.effect("says that it can't follow a redirect", () =>
+  Effect.gen(function*() {
+    const { message } = yield* Effect.flip(Page.goto("https://a.example/old"))
+    assert.strictEqual(
+      message,
+      "Couldn't go to https://a.example/old: https://a.example/old didn't load: a test browser can't follow a redirect."
+    )
+  }).pipe(Browser.onRequest("*/old", HttpServerResponse.redirect("/b")), Effect.provide(site)))
 
 it.effect("ends what follows a tab once that is closed, which it may be already", () =>
   Effect.gen(function*() {

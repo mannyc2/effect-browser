@@ -1,6 +1,8 @@
 /** Addresses as others may see them: without the passwords, tokens and codes that some of them carry. */
 import * as Array from "effect/Array"
 import { identity } from "effect/Function"
+import * as Url from "effect/http/Url"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as String from "effect/String"
@@ -37,6 +39,10 @@ export const withoutSecrets = (address: string): string => {
   // An address may hold another, such as where to go on to after signing in.
   return withhold(own, /([?&#;]|%(?:3f|26|23))/i, /^((.*?)%3d)(.*)$/is)
 }
+
+/** An address as a browser writes it. What is none stays as it is. */
+export const normal = (address: string): string =>
+  Result.match(Url.fromString(address), { onFailure: () => address, onSuccess: ({ href }) => href })
 
 /** An address, which a program has whole. Encoded, as for a file or a model, it goes without what is secret in it. */
 export const Address: Schema.Codec<string> = /*#__PURE__*/ Schema.String.pipe(

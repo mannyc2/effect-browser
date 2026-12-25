@@ -104,7 +104,8 @@ export interface Tab {
 export class Page extends /*#__PURE__*/ Context.Service<Page, Tab>()("effect-browser/Page/Page") {}
 
 /**
- * Which requests: by address, where `*` stands for any text, or in Chrome's own terms, such as `{ resourceType: "Image" }`.
+ * Which requests: by the whole address, where `*` stands for any text, or in Chrome's own terms, such as
+ * `{ resourceType: "Image" }`. A path alone, as `"/api/*"`, is one at any site.
  */
 export type RequestPattern = string | Pick<Protocol.Fetch.RequestPattern, "urlPattern" | "resourceType">
 

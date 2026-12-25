@@ -1,7 +1,9 @@
 /** One tab of a test's browser, as a `Page`: made-up documents, with no picture and no network. */
+import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
 import * as Base64 from "effect/encoding/Base64"
 import * as Exit from "effect/Exit"
+import * as FiberSet from "effect/FiberSet"
 import * as Formatter from "effect/Formatter"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
@@ -30,6 +32,7 @@ import { trusted } from "../page/trusted.ts"
 import { type Gate, owning } from "../page/turns.ts"
 import * as Document from "./document.ts"
 import * as Input from "./input.ts"
+import * as Network from "./network.ts"
 import * as Visits from "./visits.ts"
 
 /** What the tabs of one test browser share. */
@@ -64,6 +67,7 @@ const blank = /*#__PURE__*/ Result.getOrElse(
 const readJson = /*#__PURE__*/ Schema.decodeUnknownOption(/*#__PURE__*/ Schema.fromJsonString(Schema.Unknown))
 /** A value as it comes out of a real browser: only what JSON can say of it. */
 const plain = (value: unknown) => Option.getOrUndefined(readJson(Formatter.formatJson(value)))
+const isSame = (one: Outline, other: Outline) => Formatter.formatJson(one) === Formatter.formatJson(other)
 /** What a tab shows, unless it is closed. */
 const whileOpen = (shown: Outline | PageGone) => "_tag" in shown ? Effect.fail(shown) : Effect.succeed(shown)
 export const cannot = (method: string) =>
@@ -79,7 +83,10 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
     const outline = Effect.flatMap(SubscriptionRef.get(shown), whileOpen)
     const running = Effect.asVoid(outline)
     const scripts: Array<string> = []
-    const open = Document.opening(shared.Window, scripts)
+    const answering = Network.make(rules, site)
+    const run = yield* Scope.provide(FiberSet.makeRuntimePromise(), scope)
+    const fetching = Network.fetching(answering)
+    const open = Document.opening(shared.Window, scripts, (request, window) => run(fetching(request, window)))
     const turns = gate.page()
     let lastAct: Changes.Done | undefined
 
@@ -88,14 +95,19 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
     const look = Effect.suspend(() => {
       const seen = ask("read", last.ref)
       last.ref = seen.last
-      return SubscriptionRef.update(shown, (now) => "_tag" in now ? now : Tree.make(seen))
+      const next = Tree.make(seen)
+      // A read may look too. Were that a change, whoever reads after each change would do so for ever.
+      const isNews = (now: Outline) => !isSame(now, next) || Array.isReadonlyArrayNonEmpty(Tree.glimpsed(now, next))
+      return SubscriptionRef.updateSome(
+        shown,
+        (now) => "_tag" in now || !isNews(now) ? Option.none() : Option.some(next)
+      )
     })
 
     // Going places
 
     const visits: Visits.Visits = Visits.make({
-      rules,
-      site,
+      answering,
       running,
       open,
       blank: open("about:blank", ""),
