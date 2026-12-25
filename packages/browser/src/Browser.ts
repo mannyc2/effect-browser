@@ -206,19 +206,29 @@ const isNoRoute = (cause: Cause.Cause<unknown>) => {
 }
 /**
  * Answers requests of the pages in place of the network. `Browser.pass` lets a request go on to the network, and a route
- * that an `HttpRouter` doesn't have does so too. Any other failure blocks it. Only the requests that match wait for an
- * answer. If several rules match, the innermost answers first, and `pass` asks the next.
+ * that an `HttpRouter` doesn't have does so too. Any other failure blocks it, and so does the end of the program where there is
+ * no answer yet. Only the requests that match wait for an answer. If several rules match, the innermost answers first, and
+ * `pass` asks the next.
+ *
+ * It is asked about what the tabs, frames and workers that are open already send from now on, too. Where the browser can't
+ * hold requests back, this fails before the program begins.
+ *
+ * Before some requests to another site, a browser asks that site with an `OPTIONS` whether it allows them, and the rule is
+ * asked about that as well. A response to it means yes, unless it has an `access-control-allow-origin` of its own. Chrome
+ * doesn't tell what is in a picked file, so to read a body with one in it fails.
  */
 export const onRequest: {
   <E1 = never, R1 = never>(
     which: RequestPattern,
     answer: Answer<E1, R1>
-  ): <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R | Browser | Exclude<R1, OwnRequest>>
+  ): <A, E, R>(
+    program: Effect.Effect<A, E, R>
+  ) => Effect.Effect<A, E | PageError, R | Browser | Exclude<R1, OwnRequest>>
   <A, E, R, E1 = never, R1 = never>(
     program: Effect.Effect<A, E, R>,
     which: RequestPattern,
     answer: Answer<E1, R1>
-  ): Effect.Effect<A, E, R | Browser | Exclude<R1, OwnRequest>>
+  ): Effect.Effect<A, E | PageError, R | Browser | Exclude<R1, OwnRequest>>
 } = /*#__PURE__*/ dual(3, <A, E, R, E1, R1>(
   program: Effect.Effect<A, E, R>,
   which: RequestPattern,
@@ -238,16 +248,13 @@ export const onRequest: {
         const given = yield* Fiber.await(run(Effect.provideContext(answerTo(request), at)))
         return yield* Exit.match(given, {
           onSuccess: Effect.succeed,
-          onFailure: (cause) =>
-            Cause.hasInterruptsOnly(cause) || isNoRoute(cause)
-              ? pass
-              : Effect.andThen(
-                Effect.logWarning(
-                  `Blocked ${request.method} ${withoutSecrets(request.url)}, as its rule failed.`,
-                  cause
-                ),
-                block
-              )
+          onFailure: (cause) => {
+            if (isNoRoute(cause)) return pass
+            // The program is over, so nobody decides any more.
+            if (Cause.hasInterruptsOnly(cause)) return block
+            const why = `Blocked ${request.method} ${withoutSecrets(request.url)}, as its rule failed.`
+            return Effect.andThen(Effect.logWarning(why, cause), block)
+          }
         })
       })
     )

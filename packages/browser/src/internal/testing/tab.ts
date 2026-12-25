@@ -116,7 +116,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
         Effect.mapError(() => notLoaded("this is no address"))
       )
       const asked = { request: { url: href, method: "GET", headers: {} }, resourceType: "Document" } as const
-      const read = (answer: HttpServerResponse.HttpServerResponse): Effect.Effect<string | undefined, NotLoaded> => {
+      const read = (answer = pass): Effect.Effect<string | undefined, NotLoaded> => {
         if (answer === block) return Effect.fail(notLoaded("a rule blocks it"))
         if (answer === pass) return Effect.succeed(site.get(String.replace(href, /[?#].*/s, "")))
         return Effect.promise(() => HttpServerResponse.toWeb(answer).text())

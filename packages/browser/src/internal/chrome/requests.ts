@@ -25,35 +25,33 @@ type Paused = Protocol.Fetch.RequestPausedEvent
 
 // What is open already
 
-/** A request that the page has given up, or whose browser is gone, waits for no answer. */
-const isGivenUp = (error: Cdp.Failure) => error._tag === "SessionEnded" || error.why === "Invalid InterceptionId."
 /** No request goes there. */
 const nowhere = { urlPattern: "nowhere:" }
-/** A tab, frame or worker that closed before its turn sends nothing any more. */
+/** A tab, frame or worker that closed meanwhile sends nothing any more. */
 const isGone = (error: Cdp.Failure) =>
   error._tag === "SessionEnded" ? error.because !== "lost" : error.why === "No target with given id found"
+const reach = /*#__PURE__*/ Effect.fnUntraced(function*({ targetId, type, url }: Protocol.Target.TargetInfo) {
+  if (type === "shared_worker") {
+    const which = `the shared worker ${withoutSecrets(url)} was there before this program`
+    const message = `${which}, and Chrome can't hold back what it sends. Close the tabs that use it, and connect again.`
+    return yield* new CommandFailed({ method: "Fetch.enable", message })
+  }
+  if (type !== "page" && type !== "iframe" && type !== "service_worker") return
+  const { send } = yield* here
+  const again = Cdp.onTarget(targetId, Fetch.enable({ patterns: [] }))
+  yield* send(Effect.catchIf(again, isGone, () => Effect.void))
+})
 /**
- * Has Chrome able to hold back whatever is open, now and later. Chrome decides that for a page, a frame or a worker as it opens:
- * what opens while nothing is to be held back is out of reach from then on. So it is asked from the start, for an address that
- * nobody goes to. What was open before gets another way to the network when it is asked on a session of its own.
+ * Has Chrome able to hold back what is open, now and later. It sees to that as it opens a page, a frame or a worker, and only
+ * while there is something to hold back: whatever opens before that is out of reach. So it is asked from the start, for an
+ * address where nobody goes. What was open even before that gets a new way to the network when it is asked on its own session.
  */
 const reachAll = /*#__PURE__*/ Effect.gen(function*() {
   const { send } = yield* here
-  // Together, so that what the program opens is not among those that were there before.
-  const [, { targetInfos }] = yield* Effect.all(
-    [send(Fetch.enable({ patterns: [nowhere] })), send(Target.getTargets())],
-    { concurrency: 2 }
-  )
-  yield* Effect.forEach(targetInfos, ({ targetId, type, url }) => {
-    if (type === "page" || type === "iframe" || type === "service_worker") {
-      const again = Cdp.onTarget(targetId, Fetch.enable({ patterns: [] }))
-      return send(Effect.catchIf(again, isGone, () => Effect.void))
-    }
-    if (type !== "shared_worker") return Effect.void
-    const why = `the shared worker ${withoutSecrets(url)} was there first, and Chrome can't hold back what that sends. ` +
-      "Close the tabs that use it before you connect."
-    return Effect.fail(new CommandFailed({ method: "Fetch.enable", message: why }))
-  }, { concurrency: 8, discard: true })
+  // Chrome hears both before anything that the program does, so whatever is not among these is in reach.
+  const asking = [send(Fetch.enable({ patterns: [nowhere] })), send(Target.getTargets())] as const
+  const [, { targetInfos }] = yield* Effect.all(asking, { concurrency: 2 })
+  yield* Effect.forEach(targetInfos, reach, { concurrency: 8, discard: true })
 })
 
 // Between two sites
@@ -99,6 +97,9 @@ const permission = ({ request }: Paused, method: string) =>
 
 // The rules
 
+/** The page has given the request up, or the browser is gone, so nobody waits for an answer. */
+const isGivenUp = (error: Cdp.Failure) => error._tag === "SessionEnded" || error.why === "Invalid InterceptionId."
+
 /** The rules of a running Chrome, on its own session. */
 export const make = /*#__PURE__*/ Effect.gen(function*() {
   const { send, tell } = yield* here
@@ -112,19 +113,17 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     // Chrome answers in turn. So when it answers this, it has heard before that the rule is over.
     (effect) => tell(Effect.andThen(Effect.exit(CdpBrowser.getVersion()), effect))
   )
-  /** The requests that a rule said another site allows, where that site wasn't asked. */
+  /** The requests that a rule said another site allows, while that site wasn't asked. */
   const allowed = new Set<string>()
 
-  /** Chrome takes this unless the page has given the request up. */
   const refuse = ({ requestId, resourceType }: Paused) => {
     // "Aborted" leaves a page where it is. Any other reason takes it to an error page of Chrome's.
     const errorReason = resourceType === "Document" ? "Aborted" : "BlockedByClient"
+    // Chrome refuses this only for a request that the page has given up.
     return Effect.ignore(Fetch.failRequest({ requestId, errorReason }))
   }
-  const refuseAs = (why: string, event: Paused, ...cause: ReadonlyArray<Cause.Cause<unknown>>) => {
-    const { method, url } = event.request
-    return Effect.andThen(Effect.logWarning(`Blocked ${method} ${withoutSecrets(url)}, as ${why}.`, ...cause), refuse(event))
-  }
+  const warn = ({ request }: Paused, why: string, ...cause: ReadonlyArray<Cause.Cause<unknown>>) =>
+    Effect.logWarning(`Blocked ${request.method} ${withoutSecrets(request.url)}, as ${why}.`, ...cause)
   const fulfill = Effect.fnUntraced(function*(event: Paused, response: HttpServerResponse.HttpServerResponse) {
     const web = HttpServerResponse.toWeb(allowing(response, event))
     const body = yield* Effect.promise(() => web.arrayBuffer())
@@ -144,25 +143,25 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
     if (answer === undefined || answer === block) return yield* refuse(event)
     const wanted = wantedMethod(event)
     const key = keyOf(event)
-    if (Option.isSome(wanted)) {
-      allowed.delete(key)
-      if (answer === pass) return
-      if (Headers.has(answer.headers, "access-control-allow-origin")) return yield* fulfill(event, answer)
-      allowed.add(key)
-      return yield* fulfill(event, permission(event, wanted.value))
+    if (answer === pass) {
+      if (Option.isSome(wanted)) allowed.delete(key)
+      if (!allowed.has(key)) return
+      yield* warn(event, "a rule let it go on that had answered in place of its site whether that allows it")
+      return yield* refuse(event)
     }
-    if (answer !== pass) {
+    if (Option.isNone(wanted) || Headers.has(answer.headers, "access-control-allow-origin")) {
       allowed.delete(key)
       return yield* fulfill(event, answer)
     }
-    if (allowed.has(key)) return yield* refuseAs("a rule answered whether its site allows it, and then let it go on", event)
+    allowed.add(key)
+    return yield* fulfill(event, permission(event, wanted.value))
   })
   // The scope of an answer ends once the page has it, as its body may still be read from what is open there.
   // Where there is no answer in the end, the request is blocked, as it would go on to the network otherwise.
   yield* Cdp.answer(Fetch.requestPaused, (event) =>
     decide(event).pipe(
       Effect.catchIf(isGivenUp, () => Effect.void),
-      Effect.catchCause((cause) => refuseAs("its answer can't be given", event, cause)),
+      Effect.catchCause((cause) => Effect.andThen(warn(event, "its answer can't be given", cause), refuse(event))),
       Effect.onInterrupt(() => tell(refuse(event)))
     ))
   return rules.add
