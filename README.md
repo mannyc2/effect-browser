@@ -238,10 +238,17 @@ const hotelsIn = Effect.fn("hotelsIn")(function*(city: string) {
 }, Effect.catchTag("WalkStopped", ({ message }) => Effect.andThen(Effect.logWarning(message), learn)))
 ```
 
-Each act waits for its element, which has to have the same role, name and surroundings as before. If the page, the site or the
-cursor isn't as it was, the walk stops before it does something else. `WalkStopped` has what is `left`, for `Walk.replay` or a
-model to go on with, and the `page` where it stopped. `Walk.Likeness` makes the comparison looser, such as for a price in a
-row. Only acts are in a walk: give the replay the same `Browser.onDialog` and the like.
+Each act waits for its element, which has to have the same role, name and surroundings as before, such as the row it is in or
+the heading over it. If the page, the site or the cursor isn't as it was, the walk stops before it does something else, and so
+it does where the last act leads to another site. `Walk.Likeness` makes the comparison looser, such as for a price in a row.
+
+`WalkStopped` has what is `left`, for `Walk.replay` or a model to go on with, and the `page` where it stopped. An act that was
+under way when the tab crashed may be done all the same, as an order that was sent. Then the first step of `left` has
+`mayBeDone`, and `Walk.replay` refuses it: take that off to do it again, or leave the step out with `left.slice(1)`.
+
+One name in the texts stands for one text. Where a walk writes several under it, as for two people, change its acts instead.
+Tabs that open on the way are closed in the end, but for the one it gives you. Only acts are in a walk: give the replay the same
+`Browser.onDialog` and the like.
 
 ## Follow it, show it, keep it going
 

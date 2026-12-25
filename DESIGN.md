@@ -103,8 +103,9 @@ is a span.
   where text only changes in place, like a clock.
 - **A locator has to mean one element.** If several match, nothing is done and the error lists them.
 - **A secret shows nowhere in words:** not in outlines, acts, errors, logs or a test's list of acts. That holds for a `Redacted`,
-  for what is written in a field for a password, a card or a code, and for the tokens in an address. A program still has every
-  address whole; `Address` leaves the secrets out when it is encoded.
+  for what is written in a field for a password, a card or a code, for a letter that is pressed there, and for the
+  password and the tokens in an address. A program still has every address whole; `Address` leaves the secrets out when it is
+  encoded.
 - **What a guard let pass is what is done.** Right before the press, with the pointer there already, the page is read once more,
   and the act fails if its page, name, place or link has changed. A number in a row may move, as prices do, and a row may show
   buttons of its own under the pointer. That guards against accidents, not against a page that means harm, which can do anything
@@ -117,7 +118,15 @@ is a span.
   button or link around it, or on the field of a label, with the address where that leads or sends its form.
 - **A walk stops rather than guesses.** An act is done again only to an element of the same role, name and surroundings, on the
   same site, and a secret goes only into a field for one. A number in a row counts as well, since it may be all that tells that
-  row from the others. A caller who knows better says so with `Walk.Likeness`, or lets a model go on from there.
+  row from the others. So does what is cut from a long text, by a short mark of the whole. A caller who knows better says so with
+  `Walk.Likeness`, or lets a model go on from there.
+- **A heading is part of what stands under it,** as often nothing else tells one product's button from the next one's. That of the
+  whole page isn't, as it names what the page is about this time. A form without a name has none: all that it says would change
+  with each field.
+- **What may be done isn't done again by itself.** An act that failed after the page got it, as in a crash, is marked in what a
+  walk leaves. A replay refuses it until the program has decided.
+- **A tab of a walk is known by the act that opened it,** and by nothing that other pages open meanwhile. If more tabs open by
+  that act than did before, such as an advert, the walk stops where it needs one of them.
 - **A model goes to web addresses only.** `Page.goto` opens files too, as a program knows what it asks for.
 - **Every tab believes that it is in front.** An installed Chrome hardly gives input to a tab that another one covers.
 - **Effect's locators are marked experimental.** Using them means one vocabulary for browsers and for Effect's own UI tests, at

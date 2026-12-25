@@ -143,7 +143,7 @@ interface Known {
   /** The tabs that were open before it all began. */
   readonly before: ReadonlySet<Id>
 }
-/** By the acts that such a replay left, which are its own copies, so that another one can go on with them. */
+/** By the acts that such a replay left, which are no other walk's, so that the next one can go on with them. */
 const knownOf = /*#__PURE__*/ new WeakMap<Act.Act, Known>()
 
 const writes = /*#__PURE__*/ Act.Act.isAnyOf(["Fill", "Type"])
@@ -343,8 +343,9 @@ export const replay = /*#__PURE__*/ Effect.fn("effect-browser/Walk/replay")(
     ])
     const stopped = (reason: PageError) => {
       const own = Array.map(left, (step): Step => ({ ...step, act: { ...step.act } }))
-      for (const { act } of own) knownOf.set(act, { names, tabs, before })
-      return new WalkStopped({ reason, left: own, page: page.id })
+      const error = new WalkStopped({ reason, left: own, page: page.id })
+      for (const { act } of error.left) knownOf.set(act, { names, tabs, before })
+      return error
     }
     left = yield* Effect.mapError(Effect.fromResult(withTexts(walk, names, texts)), stopped)
     const go = Effect.fnUntraced(function*(step: Step) {

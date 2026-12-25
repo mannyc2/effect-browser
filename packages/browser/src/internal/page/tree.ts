@@ -160,7 +160,7 @@ const isHeading = (node: Node | Text): node is Node => node.tag !== undefined &&
 const headings = /*#__PURE__*/ new WeakMap<Node, ReadonlyArray<Node>>()
 const headingsIn = (node: Node | Text): ReadonlyArray<Node> => {
   if (node.tag === undefined || apart.has(node.role)) return []
-  if (isHeading(node)) return [node]
+  if (node.role === "heading") return [node]
   const found = headings.get(node) ?? Array.flatMap(node.children, headingsIn)
   headings.set(node, found)
   return found
@@ -172,7 +172,7 @@ const headingsIn = (node: Node | Text): ReadonlyArray<Node> => {
  */
 const headed = (path: Path): readonly [heading: Node, part: Node] | undefined => {
   const [inner, ...around] = path
-  if (isHeading(inner) || !Array.isReadonlyArrayNonEmpty(around)) return undefined
+  if (inner.role === "heading" || !Array.isReadonlyArrayNonEmpty(around)) return undefined
   const [part] = around
   const others = Array.flatMap(part.children, (child) => child === inner ? [] : headingsIn(child))
   const highest = Number.ReducerMin.combineAll(Array.map(others, level))
@@ -193,7 +193,7 @@ const partsAround = (path: Path): ReadonlyArray<readonly [role: string, words: s
   ])
   const all = Array.map(
     Array.take(parts, 3),
-    (outer) => [isHeading(outer) ? "section" : outer.role, saidBy(outer)] as const
+    (outer) => [outer.role === "heading" ? "section" : outer.role, saidBy(outer)] as const
   )
   // A row or a dialog that begins with the heading says it already.
   const isSaid = (words: string, i: number) => String.startsWith(all[i + 1]?.[1] ?? "", words)
