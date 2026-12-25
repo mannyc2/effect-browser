@@ -1,6 +1,5 @@
 /** One tab of a test's browser, as a `Page`: made-up documents, with no picture and no network. */
 import * as Array from "effect/Array"
-import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as Base64 from "effect/encoding/Base64"
 import * as Formatter from "effect/Formatter"
@@ -34,6 +33,7 @@ import * as Performing from "../page/performing.ts"
 import { block, pass, type Rules } from "../page/requests.ts"
 import { call } from "../page/source.ts"
 import { quoted, titled } from "../page/text.ts"
+import * as Time from "../page/time.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
 import { type Gate, owning } from "../page/turns.ts"
@@ -95,7 +95,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
     let lastAct: Changes.Done | undefined
 
     const tell: Performing.Tell = (event) =>
-      Effect.flatMap(DateTime.now, (at) => PubSub.publish(events, event({ at, page: id })))
+      Effect.flatMap(Time.now, (at) => PubSub.publish(events, event({ at, page: id })))
     const ask = <K extends keyof World>(method: K, ...args: Parameters<World[K]>) =>
       trusted<ReturnType<World[K]>>(window.eval(Script.ask(method, ...args)))
     const does = <K extends keyof Pretend>(method: K, ...args: Parameters<Pretend[K]>) => {
@@ -214,7 +214,7 @@ export const make: (shared: Shared, opener?: Id) => Effect.Effect<Open> = /*#__P
         }
       }).pipe(Effect.map(plain), Effect.tap(look))
     const pictured = (box: Box) =>
-      Effect.map(DateTime.now, (shownAt) => new Screenshot({ mediaType: "image/jpeg", data: blank, box, shownAt }))
+      Effect.map(Time.now, (shownAt) => new Screenshot({ mediaType: "image/jpeg", data: blank, box, shownAt }))
     /** Nothing has a size here, so an element's picture is as large as the window. */
     const screenshot = (part: Ref | Box = viewport) => {
       if (!Predicate.isString(part)) return pictured(part)

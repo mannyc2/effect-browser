@@ -1,7 +1,6 @@
 /** Does acts one at a time, each inside the guards around it, and tells what became of it. */
 import * as Array from "effect/Array"
-import * as Clock from "effect/Clock"
-import * as DateTime from "effect/DateTime"
+import type * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Predicate from "effect/Predicate"
@@ -21,6 +20,7 @@ import { inWords, isPoint } from "./find.ts"
 import * as Keys from "./keys.ts"
 import type { Element, Point } from "./outlineTypes.ts"
 import { type Id, PageEvent, type Tab } from "./pageTypes.ts"
+import * as Time from "./time.ts"
 import { Held, Hooks, type Turns } from "./turns.ts"
 
 /** Tells an event of a page, on the page's clock. */
@@ -130,12 +130,12 @@ export const make = ({ aim, carryOut, did, page, ready, tell, turns, url }: Doin
 
   const whole = Effect.fnUntraced(function*(request: Request) {
     yield* ready
-    const startedAt = yield* DateTime.now
+    const startedAt = yield* Time.now
     const act = yield* plan(request).pipe(
       Effect.mapError(couldnt(tried(request)))
     )
     let reachedPage = false
-    const reached = Effect.map(Clock.currentTimeMillis, (at) => {
+    const reached = Effect.map(Time.millis, (at) => {
       reachedPage = true
       did({ act, at })
     })

@@ -286,8 +286,16 @@ export const screenshot: Effect.Effect<Screenshot, PageError, Page> = /*#__PURE_
  */
 export const screenshotOf = /*#__PURE__*/ Effect.fn("effect-browser/Page/screenshotOf")(function*(part: Target | Box) {
   const page = yield* Page
-  const isBox = !Predicate.isString(part) && "width" in part
-  return yield* page.screenshot(isBox ? part : (yield* located(part, "picture")).ref, 1)
+  if (Predicate.isString(part) || !("width" in part)) {
+    return yield* page.screenshot((yield* located(part, "picture")).ref, 1)
+  }
+  const { height, width, x, y } = part
+  // JSON has no word for what is infinite, so Chrome would take a picture of another part.
+  const isSomewhere = Array.every([x, y, x + width, y + height], (edge) => Math.abs(edge) < Infinity)
+  if (width > 0 && height > 0 && isSomewhere) return yield* page.screenshot(part, 1)
+  return yield* couldnt("take a screenshot")(
+    new NotUsable({ target: `the part at ${x}, ${y}`, because: "hidden" })
+  )
 })
 /**
  * The page live: a picture at once, and one each time it paints. A slow reader skips to the newest, unless `Stream.buffer`

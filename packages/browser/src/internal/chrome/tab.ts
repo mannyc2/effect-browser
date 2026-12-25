@@ -3,7 +3,6 @@ import * as Cdp from "@effect-browser/cdp/Cdp"
 import * as Emulation from "@effect-browser/cdp/Emulation"
 import * as Targets from "@effect-browser/cdp/Target"
 import type { Protocol } from "devtools-protocol"
-import * as DateTime from "effect/DateTime"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as PubSub from "effect/PubSub"
@@ -17,6 +16,7 @@ import { couldnt } from "../page/couldnt.ts"
 import { isLocator, isPoint, one } from "../page/find.ts"
 import { type Dialog, type Events as Told, Id, type PageEvent, type Tab } from "../page/pageTypes.ts"
 import * as Performing from "../page/performing.ts"
+import * as Time from "../page/time.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
 import type { Gate } from "../page/turns.ts"
@@ -52,7 +52,7 @@ export const make: (
     const id = Id.make(targetId)
     const events = yield* PubSub.unbounded<PageEvent>()
     const tell: Performing.Tell = (event) =>
-      Effect.flatMap(DateTime.now, (at) => PubSub.publish(events, event({ at, page: id })))
+      Effect.flatMap(Time.now, (at) => PubSub.publish(events, event({ at, page: id })))
     yield* Events.follow(targetId, tell, answer)
     // A tab that another one covers draws nothing and hardly takes input, unless it seems to be in front.
     yield* Cdp.tell(Emulation.setFocusEmulationEnabled({ enabled: true }))

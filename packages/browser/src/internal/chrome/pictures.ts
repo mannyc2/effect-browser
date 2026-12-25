@@ -1,7 +1,6 @@
 /** What a tab looks like, once or live. */
 import * as Cdp from "@effect-browser/cdp/Cdp"
 import * as Page from "@effect-browser/cdp/Page"
-import * as Clock from "effect/Clock"
 import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as Base64 from "effect/encoding/Base64"
@@ -14,7 +13,7 @@ import * as Stream from "effect/Stream"
 import { NotFound, NotUsable } from "../../PageError.ts"
 import type { Box, Ref } from "../page/outlineTypes.ts"
 import { Screenshot } from "../page/pageTypes.ts"
-import { next } from "../page/streams.ts"
+import * as Time from "../page/time.ts"
 import type { Document } from "./document.ts"
 import { type Failure, here } from "./session.ts"
 
@@ -66,23 +65,28 @@ export const make: (
       const { box, ratio } = view
       const isAsShown = part === undefined && scale === ratio
       const whole = yield* taken(isAsShown ? jpeg.quality : 90)
-      const shownAt = yield* DateTime.now
+      const shownAt = yield* Time.now
       return yield* picture(isAsShown ? whole : yield* document.ask("cut", whole, box, scale), box, shownAt)
     })
 
     /** The shortest time that a live picture took to get here, by both clocks. Chrome's may be another computer's. */
     let shortest = Infinity
+    /** When the last live picture was shown, by Chrome's clock and by ours. */
+    let last = { shown: 0, at: 0 }
     const frames = Stream.callback<Screenshot, Failure>(Effect.fnUntraced(function*(queue) {
       yield* running
       // Chrome makes the next picture once this is done with one.
       yield* send(Cdp.answer(
         Page.screencastFrame,
         Effect.fnUntraced(function*({ data, metadata }) {
-          const now = yield* Clock.currentTimeMillis
+          const now = yield* Time.millis
           const shown = metadata.timestamp === undefined ? now : metadata.timestamp * 1000
+          // Chrome's clock was set back, so what was known of it holds no more.
+          if (shown < last.shown) shortest = Infinity
           shortest = Math.min(shortest, now - shown)
+          last = { shown, at: Math.max(last.at, shown + shortest) }
           const box = { x: 0, y: 0, width: metadata.deviceWidth, height: metadata.deviceHeight }
-          yield* Queue.offer(queue, yield* picture(data, box, DateTime.makeUnsafe(shown + shortest)))
+          yield* Queue.offer(queue, yield* picture(data, box, DateTime.makeUnsafe(last.at)))
         })
       ))
       yield* send(Page.startScreencast({ ...jpeg, everyNthFrame: 1 }))
@@ -94,12 +98,26 @@ export const make: (
     return {
       screenshot,
       screencast,
-      still: screencast.pipe(
-        Stream.changesWith((before, after) => Equal.equals(before.data, after.data)),
-        Stream.debounce("500 millis"),
-        next,
-        Effect.asVoid
-      )
+      still: Effect.suspend(() => {
+        let shown: Uint8Array | undefined
+        let changes = 0
+        const isStill = Effect.gen(function*() {
+          const before = [yield* taken(jpeg.quality), changes]
+          yield* Effect.sleep("500 millis")
+          return Equal.equals(before, [yield* taken(jpeg.quality), changes])
+        })
+        return screencast.pipe(
+          Stream.runForEach(({ data }) =>
+            Effect.sync(() => {
+              if (shown !== undefined && !Equal.equals(shown, data)) changes++
+              shown = data
+            })
+          ),
+          Effect.andThen(Effect.never),
+          Effect.raceFirst(Effect.repeat(isStill, { until: (is) => is })),
+          Effect.asVoid
+        )
+      })
     }
   }
 )

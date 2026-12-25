@@ -1,6 +1,5 @@
 /** What visibly changed on a page, element by element. */
 import * as Array from "effect/Array"
-import * as DateTime from "effect/DateTime"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
@@ -15,6 +14,7 @@ import type { Element, Outline, Ref } from "./internal/page/outlineTypes.ts"
 import { Page } from "./internal/page/pageTypes.ts"
 import { next } from "./internal/page/streams.ts"
 import { cut, quoted } from "./internal/page/text.ts"
+import * as Time from "./internal/page/time.ts"
 import type { PageError } from "./PageError.ts"
 
 export { Change } from "./internal/page/changeTypes.ts"
@@ -60,7 +60,7 @@ export const during: <A, E, R>(
   const changes: Array<Change> = []
   let seen = Option.none<Outline>()
   const look = (outline: Outline) =>
-    Effect.map(DateTime.now, (at) => {
+    Effect.map(Time.now, (at) => {
       if (Option.isSome(seen)) changes.push(...between(seen.value, outline, at))
       seen = Option.some(outline)
     })
