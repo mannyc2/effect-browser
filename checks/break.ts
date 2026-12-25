@@ -5,7 +5,7 @@
 import { $ } from "bun"
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 type Break = readonly [what: string, file: string, from: string, to: string]
 const breaks: ReadonlyArray<Break> = [
@@ -171,7 +171,9 @@ const root = mkdtempSync(join(tmpdir(), "broken-"))
 const one = async ([what, file, from, to]: Break, i: number) => {
   const copy = join(root, `${i}`)
   for (const part of ["packages", "checks", "vitest.config.ts", "package.json"]) {
-    cpSync(join(here, part), join(copy, part), { recursive: true, verbatimSymlinks: true })
+    // Another check may be building `dist`, and nothing here reads it.
+    const filter = (path: string) => basename(path) !== "dist"
+    cpSync(join(here, part), join(copy, part), { recursive: true, verbatimSymlinks: true, filter })
   }
   symlinkSync(join(here, "node_modules"), join(copy, "node_modules"))
   const path = join(copy, "packages/browser/src", file)

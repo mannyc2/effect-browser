@@ -25,7 +25,8 @@ program never names it, and one that needs another puts it in its place.
 | `internal/testing`               | One tab over happy-dom, with the same script                                                             |
 | `internal/tools`                 | The tools for a model, and how they follow it from tab to tab                                            |
 
-`bun run size` says how large each is.
+`bun run size` says how large each is. `packages/chromium` starts a Chrome on this machine. `release` has npm publish the
+packages.
 
 ## What Effect does inside
 

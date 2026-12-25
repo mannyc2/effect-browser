@@ -2,6 +2,9 @@
 import { Clock, Deferred, Duration, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect"
 import { Act, Browser, Change, Locator, Outline, Page, PageEvent, Presentation } from "effect-browser"
 import { HttpServerResponse } from "effect/http"
+import { once } from "node:events"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { another, type Check, html, is, pages, runAll } from "./harness.ts"
 import {
   approved,
@@ -505,22 +508,19 @@ const checks: Record<string, Check> = {
   })),
   "a window of Chrome's own over the page": Effect.gen(function*() {
     // A real server, as Chrome asks for a password only where the network itself says that one is needed.
-    const server = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        Bun.serve({
-          port: 0,
-          fetch: ({ url }) =>
-            url.endsWith("/private")
-              ? new Response("Who are you?", { status: 401, headers: { "www-authenticate": `Basic realm="x"` } })
-              : new Response(
-                `<title>Start</title><button onclick="document.title = 'gone'">Go</button><iframe src="/private"></iframe>`,
-                { headers: { "content-type": "text/html" } }
-              )
-        })
-      ),
-      (server) => Effect.promise(() => server.stop(true))
+    const server = createServer(({ url }, answer) =>
+      url === "/private"
+        ? answer.writeHead(401, { "www-authenticate": `Basic realm="x"` }).end("Who are you?")
+        : answer.writeHead(200, { "content-type": "text/html" }).end(
+          `<title>Start</title><button onclick="document.title = 'gone'">Go</button><iframe src="/private"></iframe>`
+        )
     )
-    yield* Page.goto(server.url.href)
+    yield* Effect.acquireRelease(
+      Effect.promise(() => once(server.listen(0, "127.0.0.1"), "listening")),
+      () => Effect.sync(() => server.close().closeAllConnections())
+    )
+    const { port } = server.address() as AddressInfo
+    yield* Page.goto(`http://127.0.0.1:${port}/`)
     const said = yield* Page.click(Locator.text("Go")).pipe(
       Effect.as("clicked"),
       Effect.catch(({ message }) => Effect.succeed(message))

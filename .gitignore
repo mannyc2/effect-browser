@@ -1,6 +1,11 @@
 node_modules/
 dist/
 *.tgz
+# Copied into the packages when they are packed.
+packages/*/LICENSE
+packages/browser/README.md
+# What `bun run release` has done already, on the machine that did it.
+.alchemy/
 *.log
 .DS_Store
 # Written by the checks: the README's code, and programs on trial.

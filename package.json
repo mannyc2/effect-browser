@@ -4,12 +4,13 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "checks"
+    "checks",
+    "release"
   ],
   "scripts": {
     "prepare": "effect-tsgo patch",
     "fmt": "dprint fmt",
-    "types": "tsc -p packages/browser && tsc -p packages/browser/test && tsc -p packages/chromium && tsc -p checks",
+    "types": "tsc -p packages/browser && tsc -p packages/browser/test && tsc -p packages/chromium && tsc -p checks && tsc -p release",
     "lint": "dprint check && effect-tsgo oxlint --type-aware --deny-warnings packages",
     "test": "vitest run",
     "breaks": "bun checks/break.ts",
@@ -18,8 +19,10 @@
     "chrome:page": "cd checks && bun acts.ts && bun tools.ts",
     "chrome:browser": "cd checks && bun run.ts && bun rules.ts && bun lost.ts",
     "chrome": "bun run --parallel chrome:page chrome:browser",
+    "packed": "bun checks/packed.ts",
     "quick": "bun run types && bun run lint && bun run test && bun run readme",
-    "ready": "bun run quick && bun run --parallel breaks chrome:page chrome:browser"
+    "ready": "bun run quick && bun run --parallel breaks packed chrome:page chrome:browser",
+    "release": "bun run --cwd release release"
   },
   "devDependencies": {
     "@effect/platform-node": "4.2.2",
