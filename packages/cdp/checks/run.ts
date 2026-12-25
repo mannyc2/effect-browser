@@ -112,7 +112,9 @@ const checks: Record<string, Effect.Effect<string | undefined, unknown, Cdp.Sess
   }).pipe(onTab),
   "a trace": Effect.gen(function*() {
     // One that nobody ends does so by itself. Chrome makes no second at the same time.
+    const ends = yield* Cdp.subscribe(Tracing.tracingComplete)
     yield* Effect.scoped(Tracing.start())
+    yield* Queue.take(ends)
     const fs = yield* FileSystem.FileSystem
     const path = yield* temporary
     const tab = yield* Cdp.attach((yield* Target.createTarget({ url: "about:blank" })).targetId)
@@ -169,13 +171,17 @@ const checks: Record<string, Effect.Effect<string | undefined, unknown, Cdp.Sess
     yield* Cdp.onTarget(targetId, Cdp.tell(Page.crash()))
     const { because } = yield* Effect.flip(held.ended)
     // On another session, while the first one still has them on.
-    return yield* Effect.gen(function*() {
-      yield* Page.enable()
-      const loads = yield* Cdp.subscribe(Page.loadEventFired)
-      yield* Cdp.tell(Page.navigate({ url: here }))
-      yield* Queue.take(loads)
-      return is([because, yield* evaluate("document.title")], ["crashed", "Home"])
-    }).pipe(Effect.scoped, (program) => Cdp.onTarget(targetId, program))
+    const again = Effect.andThen(
+      Page.navigate({ url: here }),
+      evaluate(
+        `new Promise((done) => {
+          const tell = () => done(document.title)
+          if (document.readyState === "complete") tell()
+          else addEventListener("load", tell)
+        })`
+      )
+    )
+    return is([because, yield* Cdp.onTarget(targetId, again)], ["crashed", "Home"])
   }).pipe(Effect.scoped),
   "a dialog is for whoever answers it, not for all who look on": Effect.gen(function*() {
     yield* Cdp.forEachTarget(() => Page.enable(), { types: ["page"] })
