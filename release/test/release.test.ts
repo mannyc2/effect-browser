@@ -54,8 +54,8 @@ const outside = (world: World) => {
     if (path === "/-/stage") {
       const item = staged.get(query.get("package")!)
       if (item === undefined) return [200, { items: [], total: 0 }]
-      const status = item.looksLeft-- > 0 ? "validating" : "staged"
-      return [200, { items: [{ id: `of ${query.get("package")}`, version: item.version, status }], total: 1 }]
+      const status = item.looksLeft-- > 0 ? { status: "validating" } : {}
+      return [200, { items: [{ id: `of ${query.get("package")}`, version: item.version, ...status }], total: 1 }]
     }
 
     if (headers["npm-otp"] !== undefined && headers["npm-otp"] !== "npm_confirm") {
@@ -69,7 +69,8 @@ const outside = (world: World) => {
     if (trusting !== undefined && method === "POST") {
       happened.push(`npm trusts release.yml for ${decodeURIComponent(trusting)}`)
       const claims = { repository: "mannyc2/effect-browser", environment: "npm", workflow_ref: { file: "release.yml" } }
-      return [200, [{ id: "1", type: "github", claims, permissions: ["createStagedPackage"] }]]
+      const added = { id: "1", type: "github", claims, permissions: ["createStagedPackage"] }
+      return [200, trusting === browser?.name ? [added] : added]
     }
     const [, approved] = /^\/-\/stage\/of%20([^/]+)\/approve$/.exec(path) ?? []
     if (approved !== undefined && method === "POST") {

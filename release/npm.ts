@@ -9,6 +9,7 @@ import * as Trust from "@distilled.cloud/npm/trust"
 import * as Interaction from "alchemy/Interaction"
 import * as Provider from "alchemy/Provider"
 import { Resource } from "alchemy/Resource"
+import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as HttpClient from "effect/http/HttpClient"
@@ -129,7 +130,8 @@ export const trustedPublisherProvider = Provider.succeed(TrustedPublisher, {
       // Somebody added it before, and this folder knows nothing of it.
       Effect.catchTag("Conflict", () => confirmed((npmOtp) => Trust.getTrustedPublishers({ package: name, npmOtp })))
     )
-    const ours = added.find(({ claims, type }) =>
+    // npm gives the list, or just the one that it added.
+    const ours = Array.ensure(added).find(({ claims, type }) =>
       type === "github" && claims.repository === repository && claims.environment === environment
     )
     return ours ?? (yield* new NpmRefused({ message: `npm lists no trusted publisher of ${repository} for ${name}.` }))
@@ -149,10 +151,10 @@ const isPublished = Effect.fnUntraced(function*(name: string, version: string) {
 export const publish = Effect.fn("publish")(function*(name: string, version: string) {
   if (yield* isPublished(name, version)) return
   const stage_id = yield* Staged.getStageItems({ package: name }).pipe(
-    Effect.map(({ items = [] }) => items.find((item) => item.version === version && item.status === "staged")?.id),
+    Effect.map(({ items = [] }) => items.find((item) => item.version === version && item.status !== "validating")?.id),
     Effect.repeat({ while: (id) => id === undefined, schedule: often }),
     Effect.flatMap(Effect.fromNullishOr)
   )
   yield* confirmed((npmOtp) => Staged.approveStagePackageVersion({ stage_id, npmOtp }))
   yield* isPublished(name, version).pipe(Effect.repeat({ until: (published) => published, schedule: often }))
-}, Effect.timeout("10 minutes"))
+}, Effect.timeout("30 minutes"))
