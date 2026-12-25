@@ -97,6 +97,33 @@ const checks: Record<string, Check> = {
     }).pipe(Effect.provide(BrowserTools.layer))
     return is(outer, ["1. One (https://start.example/)\n2. Two (https://start.example/two), where you are", "One", 1])
   }).pipe(pages({ "start.example/": html("One", ""), "start.example/two": html("Two", "") })),
+  "a window that closes itself": Effect.gen(function*() {
+    yield* Page.goto(start)
+    const seen = answers(
+      yield* played([
+        { tool: "click", params: () => ({ on: { x: 20, y: 20 } }) },
+        { tool: "click", params: (last) => ({ on: ref(last, /button "Allow"/) }) },
+        { tool: "look", params: () => ({}) }
+      ]).pipe(Effect.provide(BrowserTools.layer))
+    )
+    const refs = seen.map((text) => /\[(e\d+) button/.exec(text)?.[1])
+    const isSame = [refs[0] === refs[1], refs[1] === refs[2]]
+    return is([...seen.map((text) => text.replace(/\[e\d+ /, "[ref ")), isSame], [
+      "This opened tab 2, where you are now.\nWindow (https://start.example/window)\n[ref button \"Allow\"]",
+      "This closed the tab. You are in tab 1 now.\nOne (https://start.example/)\n[ref button \"Sign in\"]\nHello Ada",
+      "One (https://start.example/)\n[ref button \"Sign in\"]\nHello Ada",
+      [false, true]
+    ])
+  }).pipe(pages({
+    "start.example/": html(
+      "One",
+      `<button onclick="window.open('/window')" style="position:absolute;left:0;top:0;width:80px;height:40px">Sign in</button><p></p>`
+    ),
+    "start.example/window": html(
+      "Window",
+      `<button onclick="opener.document.querySelector('p').textContent = 'Hello Ada'; window.close()">Allow</button>`
+    )
+  })),
   "every tool answers": Effect.gen(function*() {
     yield* Page.goto(start)
     const seen = answers(

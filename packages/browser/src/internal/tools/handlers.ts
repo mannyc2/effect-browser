@@ -80,10 +80,14 @@ export const make = /*#__PURE__*/ Effect.gen(function*() {
       )
       const changes = yield* during(doing)
       const [other] = opened
-      if (other !== undefined) {
-        yield* SubscriptionRef.set(tab, other)
-        yield* other.settled
-        return `This opened tab ${yield* numberOf(other.id)}, where you are now.\n${format(yield* outline)}`
+      yield* other === undefined ? keepOpen : SubscriptionRef.set(tab, other)
+      if (page.id !== from.id) {
+        yield* page.settled
+        const number = yield* numberOf(page.id)
+        const did = other === undefined
+          ? `This closed the tab. You are in tab ${number} now.`
+          : `This opened tab ${number}, where you are now.`
+        return `${did}\n${format(yield* outline)}`
       }
       const brief = Array.map(
         Array.filter(changes, ({ kind }) => kind === "came and went"),

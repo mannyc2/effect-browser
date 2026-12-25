@@ -33,6 +33,7 @@ export interface Options {
   readonly info: Protocol.Target.TargetInfo
   readonly isHeld: boolean
   readonly gate: Gate
+  readonly last: Document.Last
   readonly answer: (dialog: Dialog) => Effect.Effect<boolean | string>
 }
 export interface Open {
@@ -43,7 +44,7 @@ export interface Open {
 }
 
 export const make: (options: Options) => Effect.Effect<Open, never, Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
-  function*({ answer, browser, gate, info, isHeld, session }) {
+  function*({ answer, browser, gate, info, isHeld, last, session }) {
     const { openerId, targetId } = info
     const id = Id.make(targetId)
     const events = yield* PubSub.unbounded<PageEvent>()
@@ -52,7 +53,7 @@ export const make: (options: Options) => Effect.Effect<Open, never, Scope.Scope>
     yield* Events.follow(session, targetId, tell, answer)
     // A tab that another one covers draws nothing and hardly takes input, unless it seems to be in front.
     yield* session.tell("Emulation.setFocusEmulationEnabled", { enabled: true })
-    const document = yield* Document.follow(session, targetId)
+    const document = yield* Document.follow(session, targetId, last)
     const { addInitScript, running, send, start } = Waiting.make(session, info, isHeld)
     const pictures = yield* Pictures.make(session, running)
     const turns = makeTurns(gate)

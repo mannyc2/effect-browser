@@ -11,6 +11,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef"
 import { ScriptThrew } from "../../PageError.ts"
 import type { Arrival, World } from "../document/documentTypes.ts"
 import * as Script from "../document/script.ts"
+import { isClosed } from "../page/closed.ts"
 import type { Outline, Point } from "../page/outlineTypes.ts"
 import { next } from "../page/streams.ts"
 import * as Tree from "../page/tree.ts"
@@ -26,6 +27,11 @@ interface State {
   readonly loading: boolean
   readonly navigations: number
   readonly changed: number
+}
+
+/** The number of the last element named in the whole browser, so that a ref of one tab means nothing in another. */
+export interface Last {
+  ref: number
 }
 
 export interface Document {
@@ -45,7 +51,7 @@ export interface Document {
   readonly settled: Effect.Effect<void, Failure>
   /**
    * Waits until the page has shown what an input did, and if that leads elsewhere, until the new document has begun. Says
-   * what became of the input.
+   * what became of the input. One that closed the tab came.
    */
   readonly shown: Effect.Effect<Arrival, Failure>
   /** Goes to another document, and waits until that has begun. */
@@ -61,8 +67,9 @@ const patience = 2000
 /** Follows the document of a tab. A new tab may answer nothing yet, so this doesn't wait for answers. */
 export const follow: (
   session: Session,
-  targetId: string
-) => Effect.Effect<Document, never, Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(function*(session, targetId) {
+  targetId: string,
+  last: Last
+) => Effect.Effect<Document, never, Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(function*(session, targetId, last) {
   const state = yield* SubscriptionRef.make<State>({
     world: undefined,
     leaving: false,
@@ -71,7 +78,6 @@ export const follow: (
     changed: 0
   })
   const underWay = new Map<string, number>()
-  let lastRef = 0
 
   const update = (change: (now: State) => Partial<State>) =>
     SubscriptionRef.update(state, (now) => ({ ...now, ...change(now) }))
@@ -155,8 +161,8 @@ export const follow: (
       Effect.catchTag("ScriptThrew", Effect.die),
       Effect.map(trusted<Awaited<ReturnType<World[typeof method]>>>)
     )
-  const read = Effect.map(Effect.suspend(() => ask("read", lastRef)), (seen) => {
-    lastRef = seen.last
+  const read = Effect.map(Effect.suspend(() => ask("read", last.ref)), (seen) => {
+    last.ref = Math.max(last.ref, seen.last)
     return Tree.make(seen)
   })
 
@@ -188,13 +194,16 @@ export const follow: (
       Stream.mapEffect(() => read),
       Stream.interruptWhen(session.ended)
     ),
-    at: ({ x, y }) => ask("at", x, y, lastRef),
-    focused: Effect.suspend(() => ask("focused", lastRef)),
+    at: ({ x, y }) => ask("at", x, y, last.ref),
+    focused: Effect.suspend(() => ask("focused", last.ref)),
     shown: Effect.gen(function*() {
       const arrival = yield* ask("painted")
       yield* until(({ leaving }) => leaving ? undefined : true)
       return arrival
-    }).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed<Arrival>("came") })),
+    }).pipe(
+      Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed<Arrival>("came") }),
+      Effect.catchIf(isClosed, () => Effect.succeed<Arrival>("came"))
+    ),
     begun: Effect.fnUntraced(function*(go) {
       const { navigations } = yield* SubscriptionRef.get(state)
       yield* go

@@ -2,7 +2,7 @@
 import { Chromium } from "@effect-browser/chromium"
 import { NodeServices } from "@effect/platform-node"
 import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Redacted, Schema, Semaphore, Stream } from "effect"
-import { Act, Browser, Change, Locator, Outline, Page, PageEvent, Presentation } from "effect-browser"
+import { Act, Browser, Change, Locator, Outline, Page, PageError, PageEvent, Presentation } from "effect-browser"
 import { HttpServerResponse } from "effect/http"
 import { Socket } from "effect/socket"
 import { once } from "node:events"
@@ -554,6 +554,25 @@ const checks: Record<string, Check> = {
       )
     }
   )),
+  "an act that closes its window": Effect.gen(function*() {
+    const inWindow = (act: Effect.Effect<unknown, PageError.PageError, Page.Page>) =>
+      act.pipe(
+        Effect.match({ onFailure: ({ message }) => message, onSuccess: () => "done" }),
+        Effect.provide(Page.layerOpenedBy(Page.click(Locator.text("Open"))))
+      )
+    return is([
+      yield* inWindow(Page.click(Locator.text("Allow"))),
+      yield* inWindow(Page.fill(Locator.label("Code"), "ab")),
+      yield* inWindow(Effect.andThen(Page.click(Locator.label("Code")), Page.press("Enter"))),
+      yield* inWindow(Page.fill(Locator.label("Shy"), "ab"))
+    ], ["done", "done", "done", `Couldn't fill "Shy" with "ab": the tab was closed.`])
+  }).pipe(on("", `<button onclick="window.open('/window')">Open</button>`, {
+    "start.example/window": html(
+      "Window",
+      `<form onsubmit="window.close()"><label>Code <input oninput="if (this.value === 'ab') window.close()"></label></form>
+      <button onclick="window.close()">Allow</button><label>Shy <input onfocus="window.close()"></label>`
+    )
+  })),
   "what a frame shows before it has loaded": Effect.gen(function*() {
     yield* Page.waitFor(Locator.text("Shown")).pipe(Effect.timeout("3 seconds"))
     return is(true, true)
