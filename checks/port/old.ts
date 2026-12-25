@@ -21,6 +21,7 @@ const lib = {
   ...await load("packages/browser/dist/presentation/index.mjs"),
   ...await load("packages/browser/dist/supervisor/index.mjs"),
   ...await load("packages/browser/dist/ai/index.mjs"),
+  ...await load("packages/browser/dist/walk/index.mjs"),
   testing: await load("packages/browser/dist/testing/index.mjs"),
   Chromium: await load("packages/chromium/dist/Chromium.mjs"),
   ai: existsSync(join(root, "node_modules/effect/dist/ai/index.js"))
@@ -62,6 +63,14 @@ const failureOf = (cause: any): Failure => {
   return new Failure("other", false, Cause.pretty(cause), error)
 }
 const kinds: Record<string, Driver.Asked["kind"]> = { Act: "script" }
+const stops: Record<string, Driver.Reason> = {
+  Missing: "not found",
+  Ambiguous: "ambiguous",
+  Drifted: "refused",
+  Uncertain: "refused"
+}
+/** A field's name as the old library names the text for it. */
+const slotOf = (field: string) => field.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join("-") ?? "input"
 
 export const driver = (chrome: string): Driver.Driver => ({
   name: "old",
@@ -235,6 +244,33 @@ export const driver = (chrome: string): Driver.Driver => ({
           ),
         newPage: (url) => run(Effect.map(browser.newPage(url), page)),
         lost: run(browser.disconnected).then(() => {}),
+        record: (use) =>
+          run(Effect.gen(function*() {
+            const tab = yield* browser.newPage()
+            yield* Effect.tryPromise({ try: () => use(page(tab)), catch: (error: unknown) => error })
+            const plan = yield* Schema.encodeEffect(lib.Walk.Walk)(lib.Walk.fromEvents(yield* tab.recentEvents))
+            return JSON.stringify({ plan, from: { step: 0, input: "unsent" } })
+          })),
+        replay: (on, kept, { address, old = {}, texts = {} } = {}) =>
+          run(Effect.gen(function*() {
+            const { from, plan } = JSON.parse(kept)
+            const isWhole = from.step === 0 && from.input === "unsent"
+            yield* lib.Walk.replay(on.raw, yield* Schema.decodeUnknownEffect(lib.Walk.Walk)(plan), {
+              inputs: {
+                ...Object.fromEntries(Object.entries(texts).map(([field, text]) => [slotOf(field), text])),
+                ...(address !== undefined && { address })
+              },
+              ...(!isWhole && { from: new lib.Walk.Stopped(from) }),
+              ...old
+            }).pipe(Effect.catchTag("ReplayError", (error: any) => {
+              const { input, reason, step } = error
+              const why = reason._tag === "BrowserError" ? failureOf(Cause.fail(reason)).reason : stops[reason._tag]
+              const failure = new Failure(why ?? "other", input === "unknown", error.message, error)
+              failure.left = JSON.stringify({ plan, from: { step, input } })
+              return Effect.fail(failure)
+            }))
+            return on
+          })),
         suspended: (use) =>
           run(Effect.scoped(Effect.andThen(
             browser.suspend(),

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const folder = join(tmpdir(), "effect-browser-port-slots")
-const slots = Number(process.env["PORT_CHROMES"] ?? 4)
+const slots = Number(process.env["AT_ONCE"] ?? process.env["PORT_CHROMES"] ?? 4)
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const isAlive = (pid: number) => {
   try {

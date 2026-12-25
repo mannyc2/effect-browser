@@ -61,6 +61,8 @@ export class Failure extends Error {
   readonly sent: boolean
   /** The library's own error, whole. */
   readonly raw: unknown
+  /** What is left of a walk that stopped, to go on with. */
+  left: string | undefined
   constructor(reason: Reason, sent: boolean, message: string, raw: unknown) {
     super(message)
     this.name = "Failure"
@@ -174,6 +176,22 @@ export interface Browser {
   readonly newPage: (url?: string) => Task<Page>
   /** Ends once the browser is lost. */
   readonly lost: Promise<void>
+  /** Does `use` on a new tab, and gives what it did as a text to keep, to be done again without the program. */
+  readonly record: (use: (page: Page) => Promise<unknown>) => Task<string>
+  /**
+   * Does it again from where the page is on, and gives the page where that ends. `texts` are what goes into each field, by its
+   * name, and `address` is the one that went without its secret. A `Failure` has in `left` what wasn't done, for `replay` too.
+   */
+  readonly replay: (
+    page: Page,
+    kept: string,
+    options?: {
+      readonly texts?: Readonly<Record<string, string>>
+      readonly address?: string
+      /** What the old library is told besides. */
+      readonly old?: Record<string, unknown>
+    }
+  ) => Task<Page>
   /** Runs `use` while no act of the program reaches any page, as when a person takes over. */
   readonly suspended: <A>(use: () => Promise<A>) => Task<A>
   /** The library's own browser, its modules by name, and a way to run its effects: on a page, if one is given. */

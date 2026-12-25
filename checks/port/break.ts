@@ -100,7 +100,7 @@ for (const file of groups) {
   jobs.push(...breaks.filter(({ name }) => word === undefined || name.includes(word)))
 }
 let isBad = false
-await Promise.all(Array.from({ length: 3 }, async () => {
+await Promise.all(Array.from({ length: Number(process.env["AT_ONCE"] ?? 3) }, async () => {
   for (let one = jobs.shift(); one !== undefined; one = jobs.shift()) {
     try {
       const failed = await attempt(one)

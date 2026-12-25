@@ -3,7 +3,7 @@
 import { Chromium } from "@effect-browser/chromium"
 import { NodeServices } from "@effect/platform-node"
 import * as lib from "effect-browser"
-import { Act, Browser, Locator, Outline, Page, PageError, Presentation } from "effect-browser"
+import { Act, Browser, Locator, Outline, Page, PageError, Presentation, Walk } from "effect-browser"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -32,10 +32,18 @@ const reasons: Record<PageError.Reason["_tag"], Driver.Reason> = {
   CommandFailed: "other",
   BrowserLost: "browser lost"
 }
+/** As the README keeps a walk in a file. */
+const Kept = Schema.fromJsonString(Walk.Walk)
 const failureOf = (cause: Cause.Cause<unknown>): Failure => {
   if (Cause.hasInterruptsOnly(cause)) return new Failure("canceled", true, "canceled", cause)
   const error: any = Cause.squash(cause)
   if (error instanceof Failure) return error
+  if (error?._tag === "WalkStopped") {
+    const { left, reason } = error as Walk.WalkStopped
+    const failure = failureOf(Cause.fail(reason))
+    failure.left = Schema.encodeSync(Kept)(left)
+    return failure
+  }
   if (error?._tag === "PageError") {
     const { reachedPage, reason } = error as PageError.PageError
     const why = reason._tag === "PageGone" && reason.because === "crashed" ? "crashed" : reasons[reason._tag]
@@ -103,18 +111,21 @@ export const driver = (chrome: string): Driver.Driver => ({
   open: (options, use) => {
     process.env["CHROMIUM_PATH"] = chrome
     const program = Effect.scoped(Effect.gen(function*() {
-      const context = yield* Effect.context<Browser.Browser | Page.Page | Scope.Scope>()
-      const run = <A>(effect: Effect.Effect<A, unknown, any> | unknown, on?: Driver.Page): Driver.Task<A> => {
-        const at = on === undefined ? context : Context.add(context, Page.Page, on.raw)
-        const fiber = Effect.runForkWith(at as Context.Context<any>)(effect as Effect.Effect<A, unknown, any>)
-        const done = Effect.runPromise(Fiber.await(fiber)).then((exit) => {
-          if (Exit.isSuccess(exit)) return exit.value
-          throw failureOf(exit.cause)
-        })
-        done.catch(() => {}) // a canceled one that nobody awaits
-        return Object.assign(done, { cancel: () => Effect.runPromise(Fiber.interrupt(fiber)).then(() => {}) })
-      }
-      const page = (raw: Page.Tab): Driver.Page => {
+      type Whole = Context.Context<Browser.Browser | Page.Page | Scope.Scope>
+      const runIn =
+        (context: Whole) => <A>(effect: Effect.Effect<A, unknown, any> | unknown, on?: Driver.Page): Driver.Task<A> => {
+          const at = on === undefined ? context : Context.add(context, Page.Page, on.raw)
+          const fiber = Effect.runForkWith(at as Context.Context<any>)(effect as Effect.Effect<A, unknown, any>)
+          const done = Effect.runPromise(Fiber.await(fiber)).then((exit) => {
+            if (Exit.isSuccess(exit)) return exit.value
+            throw failureOf(exit.cause)
+          })
+          done.catch(() => {}) // a canceled one that nobody awaits
+          return Object.assign(done, { cancel: () => Effect.runPromise(Fiber.interrupt(fiber)).then(() => {}) })
+        }
+      const all = runIn(yield* Effect.context<Browser.Browser | Page.Page | Scope.Scope>())
+      const run = all
+      const page = (raw: Page.Tab, run = all): Driver.Page => {
         const self: Driver.Page = {
           id: raw.id,
           goto: (url) => run(Page.goto(url), self),
@@ -178,6 +189,31 @@ export const driver = (chrome: string): Driver.Driver => ({
             return tab
           })),
         lost: run(Browser.lost).then(() => {}),
+        record: (use) =>
+          run(Effect.gen(function*() {
+            const tab = yield* browser.newPage
+            const program = Effect.gen(function*() {
+              const inside = runIn(yield* Effect.context<Browser.Browser | Page.Page | Scope.Scope>())
+              yield* Effect.tryPromise({ try: () => use(page(tab, inside)), catch: (error) => error })
+            })
+            const [, walk] = yield* Effect.provideService(Walk.record(program), Page.Page, tab)
+            return yield* Schema.encodeEffect(Kept)(walk)
+          })),
+        replay: (on, kept, { address, texts } = {}) =>
+          run(
+            Effect.gen(function*() {
+              const walk = yield* Schema.decodeEffect(Kept)(kept)
+              const whole = address === undefined ?
+                walk :
+                walk.map((step) =>
+                  step.act._tag === "Goto" && step.act.to.includes("<redacted>")
+                    ? { ...step, act: { ...step.act, to: address } }
+                    : step
+                )
+              return page(yield* Walk.replay(whole, texts))
+            }),
+            on
+          ),
         suspended: (use) => run(Act.pauseUntil(Effect.tryPromise({ try: use, catch: (error) => error }))),
         raw: browser,
         lib: { ...lib, Chromium, Effect, Stream, Schema, Option, Scope, Layer, Context, Cause, Exit, Fiber, Redacted },

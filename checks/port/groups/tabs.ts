@@ -62,7 +62,7 @@ const protocol = async (t: Test, endpoint: string) => {
     }
   }
 }
-const running = async (t: Test, ...args: ReadonlyArray<string>) => {
+export const running = async (t: Test, ...args: ReadonlyArray<string>) => {
   const chrome = await startChrome(t.chrome, args)
   t.after(chrome.close)
   return chrome
@@ -557,7 +557,7 @@ const stick = (page: Page, ms: number) =>
     }, 50)
   }, ms)
 /** Gets ready to crash the tab with this in its address, as one does that runs out of memory. */
-const crasher = async (t: Test, endpoint: string, part: string) => {
+export const crasher = async (t: Test, endpoint: string, part: string) => {
   const own = await protocol(t, endpoint)
   const session = await own.on(part)
   return () => void own.send("Page.crash", {}, session).catch(() => {})

@@ -5,11 +5,12 @@
  *     bun checks/port/run.ts input frames         # those whose id has one of these words
  *     bun checks/port/run.ts --old input          # on the library before, at PORT_OLD
  *     bun checks/port/run.ts --times 5 --list     # five times each; or only list them
+ *     bun checks/port/run.ts --out r.json --go-on # keeps what came out, and leaves out what is in there already
  *
- * `CHROMIUM_PATH` names the Chrome, and `PORT_CHROMES` how many run at once on this computer, 4 unless given.
+ * `CHROMIUM_PATH` names the Chrome, and `AT_ONCE` or `PORT_CHROMES` how many run at once on this computer, 4 unless given.
  */
 import { spawnSync } from "node:child_process"
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { attempt, type Behaviour } from "./harness.ts"
@@ -31,8 +32,9 @@ const isQuiet = flag("--quiet")
 /** The words are whole ids. */
 const isExact = flag("--exact")
 const times = Number(value("--times") ?? 1)
-const at = Number(value("--at") ?? process.env["PORT_CHROMES"] ?? 4)
+const at = Number(value("--at") ?? process.env["AT_ONCE"] ?? process.env["PORT_CHROMES"] ?? 4)
 const out = value("--out")
+const isGoingOn = flag("--go-on")
 
 // The old library drives Chrome with Playwright, whose transport is made for Node.
 if (isOld && "Bun" in globalThis && !isList) {
@@ -66,8 +68,17 @@ if (isList) {
 
 const chrome = process.env["CHROMIUM_PATH"] ?? "/usr/bin/google-chrome"
 const { driver } = isOld ? await import("./old.ts") : await import("./new.ts")
-const jobs = chosen.filter(({ run }) => run !== undefined).flatMap((one) => Array.from({ length: times }, () => one))
-const results = new Map<string, Array<{ took: number; wrong: string | undefined }>>()
+const results = new Map<string, Array<{ took: number; wrong: string | undefined }>>(
+  isGoingOn && out !== undefined && existsSync(out) ? Object.entries(JSON.parse(readFileSync(out, "utf8"))) : []
+)
+const keep = () => {
+  if (out === undefined) return
+  mkdirSync(dirname(out), { recursive: true })
+  writeFileSync(out, JSON.stringify(Object.fromEntries(results), undefined, 1))
+}
+const jobs = chosen.filter(({ id, run }) => run !== undefined && !results.has(id)).flatMap((one) =>
+  Array.from({ length: times }, () => one)
+)
 const work = async () => {
   for (let one = jobs.shift(); one !== undefined; one = jobs.shift()) {
     const { id, says } = one
@@ -77,6 +88,7 @@ const work = async () => {
       return { took: Date.now() - began, wrong }
     })
     results.set(id, [...results.get(id) ?? [], { took, wrong }])
+    keep()
     if (wrong !== undefined || !isQuiet) {
       console.log(
         `${wrong === undefined ? "ok  " : "FAIL"} ${id} (${took} ms)${
@@ -89,8 +101,5 @@ const work = async () => {
 await Promise.all(Array.from({ length: at }, work))
 const passed = [...results.values()].filter((tries) => tries.every(({ wrong }) => wrong === undefined)).length
 console.log(`${passed} of ${results.size} pass on the ${isOld ? "old" : "new"} library`)
-if (out !== undefined) {
-  mkdirSync(dirname(out), { recursive: true })
-  writeFileSync(out, JSON.stringify(Object.fromEntries(results), undefined, 1))
-}
+keep()
 process.exit(passed === results.size ? 0 : 1)
