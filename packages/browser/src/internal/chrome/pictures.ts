@@ -44,29 +44,29 @@ export const make: (
 ) => Effect.Effect<Pictures, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
   function*(document, running) {
     const { ended, send } = yield* here
-    /** The whole window. Chrome never answers for a document that goes away meanwhile, so it is asked again in the next. */
+    /** Chrome never answers for a document that goes away meanwhile, so all of this begins again in the next. */
+    const inOne = <A, E>(looks: Effect.Effect<A, E>): Effect.Effect<A, E | Failure> =>
+      document.begun.pipe(Effect.andThen(Effect.suspend(() => inOne(looks))), Effect.raceFirst(looks))
+    /** The whole window. */
     const taken = (quality: number): Effect.Effect<string, Failure> =>
-      document.begun.pipe(
-        Effect.andThen(Effect.suspend(() => taken(quality))),
-        Effect.raceFirst(
-          send(Page.captureScreenshot({ ...jpeg, quality })).pipe(
-            Effect.retry({ while: isBlank, schedule: Schedule.spaced("20 millis"), times: 100 }),
-            Effect.map(({ data }) => data)
-          )
-        )
+      send(Page.captureScreenshot({ ...jpeg, quality })).pipe(
+        Effect.retry({ while: isBlank, schedule: Schedule.spaced("20 millis"), times: 100 }),
+        Effect.map(({ data }) => data)
       )
-    const screenshot = Effect.fnUntraced(function*(part: Ref | Box | undefined, scale: number) {
-      yield* running
+    /** A part of the window and a picture of it all. Another page has no such element, or has it elsewhere. */
+    const found = Effect.fnUntraced(function*(part: Ref | Box | undefined, scale: number) {
       const view = yield* document.ask("view", part)
       if (Predicate.isString(view)) {
         const target = Predicate.isString(part) ? part : `the part at ${part?.x}, ${part?.y}`
         if (view === "gone") return yield* new NotFound({ target, closest: [] })
         return yield* new NotUsable({ target, because: view })
       }
-      const { box, ratio } = view
-      const isAsShown = part === undefined && scale === ratio
-      const whole = yield* taken(isAsShown ? jpeg.quality : 90)
-      const shownAt = yield* Time.now
+      const isAsShown = part === undefined && scale === view.ratio
+      return { box: view.box, isAsShown, whole: yield* taken(isAsShown ? jpeg.quality : 90), shownAt: yield* Time.now }
+    })
+    const screenshot = Effect.fnUntraced(function*(part: Ref | Box | undefined, scale: number) {
+      yield* running
+      const { box, isAsShown, shownAt, whole } = yield* inOne(found(part, scale))
       return yield* picture(isAsShown ? whole : yield* document.ask("cut", whole, box, scale), box, shownAt)
     })
 
@@ -104,7 +104,7 @@ export const make: (
       still: Effect.suspend(() => {
         let live: Uint8Array | undefined
         let changedAt = 0
-        const asked = Effect.zip(Time.millis, taken(jpeg.quality))
+        const asked = Effect.zip(Time.millis, inOne(taken(jpeg.quality)))
         // A tab that is covered may draw only what it is asked for, so this waits for no live picture.
         const compared = Effect.gen(function*() {
           let before = yield* asked

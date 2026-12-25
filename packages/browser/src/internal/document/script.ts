@@ -13,7 +13,7 @@ import { reach } from "./reach.ts"
 import { see } from "./see.ts"
 import { makeWorld } from "./world.ts"
 
-/** The name of the script in a document, and of the world that it has there. */
+/** The name of the script in a document. That of the world that it has there begins so. */
 export const name = "effectBrowser"
 
 /** The script. It calls the function of the page named `notice` after each change, where there is one. */

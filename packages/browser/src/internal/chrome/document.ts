@@ -9,19 +9,22 @@ import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Schedule from "effect/Schedule"
+import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import * as String from "effect/String"
 import * as SubscriptionRef from "effect/SubscriptionRef"
 import { ScriptThrew } from "../../PageError.ts"
-import type { Arrival, World } from "../document/documentTypes.ts"
+import type { Arrival, Seen, World } from "../document/documentTypes.ts"
 import * as Script from "../document/script.ts"
 import { isClosed } from "../page/closed.ts"
 import type { Outline, Point } from "../page/outlineTypes.ts"
+import type { Dialog } from "../page/pageTypes.ts"
 import { next } from "../page/streams.ts"
 import * as Tree from "../page/tree.ts"
 import { trusted } from "../page/trusted.ts"
 import * as Leaving from "./leaving.ts"
-import { type Failure, here } from "./session.ts"
+import { type Failure, here, type Session } from "./session.ts"
 
 interface State {
   /** Where our script runs in the document of the moment, once there is one. */
@@ -40,6 +43,8 @@ interface State {
   readonly asks: boolean
   /** How many documents have begun here, without the places in one that a page went to. */
   readonly documents: number
+  /** Why Chrome shows a page of its own in place of the one that was asked for, if it does. */
+  readonly failed: string | undefined
   readonly changed: number
 }
 
@@ -76,14 +81,16 @@ export interface Document extends Leaving.Leaving {
   /** Waits until another document begins. */
   readonly begun: Effect.Effect<void, Failure>
   /**
-   * Goes back or loads anew, and waits until the other document has begun, unless only a frame went elsewhere. Says whether
-   * the tab left: a page may refuse to be left.
+   * Goes back or loads anew, and waits until the other document has begun, unless only a frame went elsewhere. Says why the
+   * tab didn't get there, if so: a page may refuse to be left, and a server may be gone.
    */
-  readonly left: (go: Effect.Effect<unknown, Failure>) => Effect.Effect<boolean, Failure>
+  readonly left: (go: Effect.Effect<unknown, Failure>) => Effect.Effect<string | undefined, Failure>
   /** Runs what answers a dialog of the page, which does nothing else meanwhile. */
-  readonly asking: <A>(answer: Effect.Effect<A>) => Effect.Effect<A>
+  readonly asking: <A extends boolean | string>(kind: Dialog["kind"], answer: Effect.Effect<A>) => Effect.Effect<A>
 }
 
+/** What is so once a page that was to be left stays, or has come in. */
+const stayed = { leaving: undefined, loading: false }
 /** The function of the page that our script calls after each change. */
 const notice = "effectBrowserChanged"
 /** What a page's content may still be waiting for, and for how long at most that keeps it from being settled. */
@@ -95,6 +102,20 @@ const patience = 2000
  */
 const patienceToLeave = "30 seconds"
 
+const parsed = /*#__PURE__*/ Schema.decodeUnknownEffect(/*#__PURE__*/ Schema.fromJsonString(Schema.Unknown))
+/** Runs an expression. What JSON has no word for, as `NaN` or `-0`, comes as a word of its own, and a `BigInt` with an `n`. */
+const evaluating = (send: Session["send"]) =>
+  Effect.fnUntraced(function*(request: Protocol.Runtime.EvaluateRequest) {
+    const { exceptionDetails, result: { unserializableValue: word, value } } = yield* send(
+      Runtime.evaluate({ awaitPromise: true, returnByValue: true, userGesture: true, ...request })
+    )
+    if (exceptionDetails !== undefined) {
+      return yield* new ScriptThrew({ message: exceptionDetails.exception?.description ?? exceptionDetails.text })
+    }
+    if (word === undefined) return trusted<unknown>(value)
+    return String.endsWith("n")(word) ? BigInt(String.slice(word, 0, -1)) : Number(word)
+  })
+
 /** Follows the document of a tab. A new tab may answer nothing yet, so this doesn't wait for answers. */
 export const follow: (
   targetId: string,
@@ -103,6 +124,9 @@ export const follow: (
 ) => Effect.Effect<Document, never, Cdp.Session | Scope.Scope> = /*#__PURE__*/ Effect.fnUntraced(
   function*(targetId, url, last) {
     const { ended, send, tell } = yield* here
+    // Another program at this Chrome has its script in the same tab, with refs of its own, and Chrome tells of that one too.
+    const { id = "" } = yield* Cdp.Session
+    const worldName = `${Script.name}-${id}`
     const state = yield* SubscriptionRef.make<State>({
       world: undefined,
       leaving: undefined,
@@ -112,10 +136,13 @@ export const follow: (
       url,
       asks: false,
       documents: 0,
+      failed: undefined,
       changed: 0
     })
     const underWay = new Map<string, number>()
     let asked = 0
+    /** Why the last document that couldn't be loaded wasn't. */
+    let why = "net::ERR_FAILED"
 
     const update = (change: (now: State) => Partial<State>) =>
       SubscriptionRef.update(state, (now) => ({ ...now, ...change(now) }))
@@ -141,7 +168,7 @@ export const follow: (
     yield* Cdp.listen(
       Runtime.executionContextCreated,
       ({ context }) =>
-        context.name === Script.name
+        context.name === worldName
           ? updateFor(context.auxData?.frameId, (now) => ({ ...moved(now), world: context.uniqueId }))
           : Effect.void
     )
@@ -164,19 +191,28 @@ export const follow: (
     )
     yield* Cdp.listen(
       Page.frameStartedNavigating,
-      ({ frameId }) => updateFor(frameId, ({ departures }) => ({ departures: departures + 1 }))
+      ({ frameId, navigationType }) =>
+        updateFor(frameId, ({ departures, leaving }) => ({
+          departures: departures + 1,
+          // Where a page goes back by a button of its own, Chrome says no more than this.
+          leaving: leaving ?? (navigationType === "historyDifferentDocument" ? ++asked : undefined)
+        }))
     )
     yield* Cdp.listen(Page.frameStartedLoading, ({ frameId }) => updateFor(frameId, () => ({ loading: true })))
     yield* Cdp.listen(
       Page.frameStoppedLoading,
-      ({ frameId }) => updateFor(frameId, () => ({ leaving: undefined, loading: false }))
+      ({ frameId }) => updateFor(frameId, () => stayed)
     )
     yield* Cdp.listen(
       Page.frameNavigated,
-      ({ frame: { id, url, urlFragment = "" } }) =>
+      ({ frame: { id, unreachableUrl, url, urlFragment = "" } }) =>
         update((now) =>
           id === targetId
-            ? { ...navigated(`${url}${urlFragment}`)(now), documents: now.documents + 1 }
+            ? {
+              ...navigated(`${url}${urlFragment}`)(now),
+              documents: now.documents + 1,
+              failed: unreachableUrl ? why : undefined
+            }
             : moved(now)
         )
     )
@@ -190,36 +226,39 @@ export const follow: (
     )
     const over = ({ requestId }: { readonly requestId: string }) => Effect.sync(() => underWay.delete(requestId))
     yield* Cdp.listen(Network.loadingFinished, over)
-    yield* Cdp.listen(Network.loadingFailed, over)
+    yield* Cdp.listen(Network.loadingFailed, (failed) => {
+      if (failed.type === "Document") why = failed.errorText
+      return over(failed)
+    })
 
     yield* Cdp.tell(Page.enable())
-    yield* Cdp.tell(Runtime.addBinding({ name: notice, executionContextName: Script.name }))
+    yield* Cdp.tell(Runtime.addBinding({ name: notice, executionContextName: worldName }))
     yield* Cdp.tell(Runtime.enable())
     yield* Cdp.tell(Network.enable())
-    const script = { source: Script.source(notice), worldName: Script.name, runImmediately: true }
+    const script = { source: Script.source(notice), worldName, runImmediately: true }
     yield* Cdp.tell(Page.addScriptToEvaluateOnNewDocument(script))
 
-    const evaluate = Effect.fnUntraced(function*(request: Protocol.Runtime.EvaluateRequest) {
-      const { exceptionDetails, result } = yield* send(
-        Runtime.evaluate({ awaitPromise: true, returnByValue: true, userGesture: true, ...request })
-      )
-      if (exceptionDetails === undefined) return trusted<unknown>(result.value)
-      return yield* new ScriptThrew({ message: exceptionDetails.exception?.description ?? exceptionDetails.text })
-    })
-    const ask: Document["ask"] = (method, ...args) =>
+    const evaluate = evaluating(send)
+    const askFor = (expression: string) =>
       until(({ world }) => world).pipe(
-        Effect.flatMap((world) => evaluate({ expression: Script.ask(method, ...args), uniqueContextId: world })),
+        Effect.flatMap((world) => evaluate({ expression, uniqueContextId: world })),
         Effect.retry({
           while: (error) => error._tag === "CommandFailed" && /context|navigated/i.test(error.message),
           schedule: Schedule.spaced("20 millis")
         }),
-        Effect.catchTag("ScriptThrew", Effect.die),
-        Effect.map(trusted<Awaited<ReturnType<World[typeof method]>>>)
+        Effect.catchTag("ScriptThrew", Effect.die)
       )
-    const read = Effect.map(Effect.suspend(() => ask("read", last.ref)), (seen) => {
-      last.ref = Math.max(last.ref, seen.last)
-      return Tree.make(seen)
-    })
+    const ask: Document["ask"] = (method, ...args) =>
+      Effect.map(askFor(Script.ask(method, ...args)), trusted<Awaited<ReturnType<World[typeof method]>>>)
+    // As a text, since Chrome gives no data that is nested as deep as some pages are.
+    const read = Effect.suspend(() => askFor(`JSON.stringify(${Script.ask("read", last.ref)})`)).pipe(
+      Effect.flatMap((text) => Effect.orDie(parsed(text))),
+      Effect.map((json) => {
+        const seen = trusted<Seen>(json)
+        last.ref = Math.max(last.ref, seen.last)
+        return Tree.make(seen)
+      })
+    )
 
     const leaving = Leaving.make({
       asked: Effect.map(evaluate({ expression: "location.href" }), trusted<string>),
@@ -249,8 +288,12 @@ export const follow: (
       read,
       settled,
       ...leaving,
-      asking: (answer) =>
-        Effect.andThen(update(() => ({ asks: true })), answer).pipe(Effect.ensuring(update(() => ({ asks: false })))),
+      asking: (kind, answer) =>
+        Effect.andThen(update(() => ({ asks: true })), answer).pipe(
+          // Of a page that isn't let go Chrome says no more, and waiting on would end in stopping what it loads itself.
+          Effect.tap((given) => kind === "beforeunload" && given === false ? update(() => stayed) : Effect.void),
+          Effect.ensuring(update(() => ({ asks: false })))
+        ),
       stays: Effect.map(SubscriptionRef.get(state), (before) =>
         until((now) => {
           if (now.documents !== before.documents) return false
@@ -280,18 +323,18 @@ export const follow: (
       ),
       begun: Effect.flatMap(
         SubscriptionRef.get(state),
-        ({ navigations }) => Effect.asVoid(until((now) => now.navigations > navigations ? true : undefined))
+        ({ documents }) => Effect.asVoid(until((now) => now.documents > documents ? true : undefined))
       ),
       left: Effect.fnUntraced(function*(go) {
         const before = yield* SubscriptionRef.get(state)
         const isOver = (now: State) => now.navigations > before.navigations || now.departures === before.departures
         yield* go
-        const hasLeft = yield* until((now) => isOver(now) || (now.loading ? undefined : false))
-        if (hasLeft) return true
-        // A page that Chrome has kept shows again without loading, and may say so a little later.
-        return yield* until((now) => isOver(now) || undefined).pipe(
-          Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.succeed(false) })
-        )
+        const hasLeft = (yield* until((now) => isOver(now) || (now.loading ? undefined : false))) ||
+          // A page that Chrome has kept shows again without loading, and may say so a little later.
+          (yield* until((now) => isOver(now) || undefined).pipe(
+            Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.succeed(false) })
+          ))
+        return hasLeft ? (yield* SubscriptionRef.get(state)).failed : "net::ERR_ABORTED"
       }, Effect.onInterrupt(() => stop))
     }
   }

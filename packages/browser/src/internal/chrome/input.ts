@@ -150,21 +150,23 @@ export const make = (
 
   const goto = Effect.fnUntraced(function*(url: string, reached: Effect.Effect<void, Reason>) {
     yield* document.freed
-    const { errorText = "" } = yield* session.send(Page.navigate({ url })).pipe(
-      Effect.catchTag("CommandFailed", ({ message }) => Effect.succeed({ errorText: message })),
+    const { errorText = "", isDownload = false } = yield* session.send(Page.navigate({ url })).pipe(
+      Effect.catchTag("CommandFailed", ({ message }) => Effect.succeed({ errorText: message, isDownload: false })),
       // Without an answer from Chrome, the server may have got the request all the same.
       Effect.tapError(() => reached),
       // The tab would go there still, and until then Chrome asks the page that shows nothing.
       Effect.onInterrupt(() => session.tell(Page.stopLoading()))
     )
-    if (errorText !== "") return yield* new NotLoaded({ url: withoutSecrets(url), why: errorText })
-    yield* reached
+    // This one comes once the server has answered, with a file or with nothing to show, or where the page isn't let go.
+    if (errorText === "" || errorText === "net::ERR_ABORTED") yield* reached
+    if (errorText === "") return
+    return yield* new NotLoaded({ url: withoutSecrets(url), why: isDownload ? "it is a download" : errorText })
   })
   /** Leaves the page for another one that Chrome knows. The page may ask whether to, and a rule for dialogs refuse. */
   const leave = Effect.fnUntraced(function*(url: string, go: Effect.Effect<void, Failure>) {
     yield* document.freed
-    if (yield* document.left(go)) return
-    return yield* new NotLoaded({ url: withoutSecrets(url), why: "net::ERR_ABORTED" })
+    const why = yield* document.left(go)
+    if (why !== undefined) return yield* new NotLoaded({ url: withoutSecrets(url), why })
   })
   const back = Effect.fnUntraced(function*(reached: Effect.Effect<void, Reason>) {
     const { currentIndex, entries } = yield* session.send(Page.getNavigationHistory())

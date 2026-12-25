@@ -58,7 +58,7 @@ export const make: (
     const events = yield* PubSub.unbounded<Take.Take<PageEvent>>()
     const tell: Performing.Tell = (event) =>
       Effect.flatMap(Time.now, (at) => PubSub.publish(events, [event({ at, page: id })]))
-    yield* Events.follow(targetId, tell, (dialog) => document.asking(answer(dialog)))
+    yield* Events.follow(targetId, tell, (dialog) => document.asking(dialog.kind, answer(dialog)))
     // A tab that another one covers draws nothing and hardly takes input, unless it seems to be in front.
     yield* Cdp.tell(Emulation.setFocusEmulationEnabled({ enabled: true }))
     const document = yield* Document.follow(targetId, info.url, last)
@@ -109,7 +109,11 @@ export const make: (
       ),
       settled: reading("wait until the page has settled", document.settled),
       still: reading("wait until the picture is still", pictures.still),
-      evaluate: (expression) => reading("run a function in the page", document.run(expression)),
+      evaluate: (expression) =>
+        Effect.andThen(
+          reading(running_, Effect.void),
+          Effect.mapError(document.run(expression), couldnt(running_, true))
+        ),
       screenshot: (part, scale) => Effect.mapError(pictures.screenshot(part, scale), couldnt("take a screenshot")),
       screencast: Stream.mapError(pictures.screencast, couldnt("follow the picture")),
       changes: Stream.mapError(Changes.follow(document.seen, () => lastAct), couldnt("follow the changes")),
@@ -124,7 +128,7 @@ export const make: (
         Effect.asVoid
       ),
       addInitScript: (source) => Effect.mapError(addInitScript(source), couldnt("add an init script")),
-      send: (method, ...params) => send(named(method)(...params)).pipe(Effect.mapError(couldnt(`send ${method}`))),
+      send: (method, ...params) => send(named(method)(...params)).pipe(Effect.mapError(couldnt(`send ${method}`, true))),
       on: <K extends keyof Told>(event: K) =>
         Stream.mapError(session.on(Cdp.event<K, Told[K][0]>(event)), couldnt(`follow ${event}`))
     }

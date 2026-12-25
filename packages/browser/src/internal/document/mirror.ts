@@ -5,12 +5,15 @@ import type { Parts } from "./parts.ts"
 
 export const mirror = (
   { boxOf, drawnBy, is, isDotted, isElement, isFrame, isSecret, isText, labelOf, refOf, styleOf }: Parts,
-  { attrsOf, begin, isClosed, isControl, isEditor, propsOf }: Facts,
+  { attrsOf, begin, idsOf, isClosed, isControl, isEditor, propsOf }: Facts,
   watch: (root: Node) => void
 ) => {
   type Child = Mirrored["children"][number]
   /** The elements that showed something when the page was last read, or when one was looked at by itself since. */
   let known = new WeakSet<Element>()
+  /** What a page can change without a word to our script, each with how it was when it was last read. */
+  let silent: Array<readonly [look: () => unknown, was: unknown]> = []
+  const note = (look: () => unknown) => silent.push([look, look()])
 
   /** What is inside an element as it is drawn: shadow roots, what fills their slots, and the documents of frames. */
   const inside = (e: Element): Iterable<Node> => {
@@ -26,6 +29,8 @@ export const mirror = (
     if (is(e, "textarea")) return []
     if (is(e, "details") && !e.open) return [...e.children].filter((child) => is(child, "summary")).slice(0, 1)
     if (e.shadowRoot) watch(e.shadowRoot)
+    // A component may draw itself later, once its script is there.
+    else if (e.localName.includes("-")) note(() => e.shadowRoot)
     return (e.shadowRoot ?? e).childNodes
   }
   /** What a style writes before or after an element, but for the signs of icon fonts. */
@@ -67,11 +72,12 @@ export const mirror = (
   }
   const self = (e: Element, { isAlone, isOff }: Around, children: ReadonlyArray<Child>): Mirrored => {
     if (children.some((child) => child.tag !== undefined || child.text.trim() !== "")) known.add(e)
+    if (is(e, "input", "select", "textarea")) note(() => `${is(e, "input") && e.checked} ${e.value}`)
     const box = boxOf(drawnBy(e))
     const inView = box.width > 0 && box.height > 0 && box.x < innerWidth && box.y < innerHeight &&
       box.x + box.width > 0 && box.y + box.height > 0
     const ref = isAlone ? "e0" : refOf(e)
-    return { tag: e.localName, ref, attrs: attrsOf(e, isOff), props: propsOf(e), box, inView, children }
+    return { tag: e.localName, ref, attrs: attrsOf(e, isOff), ids: idsOf(e), props: propsOf(e), box, inView, children }
   }
   const childrenOf = (e: Element, style: CSSStyleDeclaration, around: Around): ReadonlyArray<Child> => {
     if (style.contentVisibility === "hidden" || isEditor(e) && isSecret(e)) return []
@@ -85,8 +91,12 @@ export const mirror = (
     const style = styleOf(node)
     const isDrawn = drawnBy(node) !== node
     if (style.display === "none" && !isDrawn) return []
+    // What is in a frame doesn't know that the frame is hidden.
+    if (isFrame(node) && style.visibility === "hidden") return []
     // Nobody sees what is transparent. But a control there takes a press, as one that shows only under the pointer.
     const isClear = !isControl(node) && (around.isClear || style.opacity === "0" && !isAhead(node))
+    // A script may fade it in with no more said of it than of how it looks.
+    if (isClear && !around.isClear) note(() => styleOf(node).opacity === "0")
     const isOff = around.isOff || node.hasAttribute("inert") || node.getAttribute("aria-disabled") === "true"
     const within: Around = { isClear, isOff, isAlone: around.isAlone }
     // Of a closed list only the choice shows. The options are there by name, to be chosen.
@@ -106,6 +116,7 @@ export const mirror = (
     page: (): Mirrored | undefined => {
       begin()
       known = new WeakSet()
+      silent = []
       return document.body ? first(document.body, false) : undefined
     },
     /** One element, if a person sees it. It gets no ref, as only a reading knows which ones the other tabs have used. */
@@ -114,7 +125,9 @@ export const mirror = (
       begin()
       return first(e, true)
     },
-    isKnown: (e: Element): boolean => known.has(e)
+    isKnown: (e: Element): boolean => known.has(e),
+    /** Whether something is other than it was read, of which the page says nothing. */
+    isStale: (): boolean => silent.some(([look, was]) => look() !== was)
   }
 }
 export type Mirror = ReturnType<typeof mirror>

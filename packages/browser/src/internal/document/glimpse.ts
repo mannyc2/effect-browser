@@ -17,7 +17,10 @@ interface Kept {
   readonly told?: Glimpse<Mirrored, string>
 }
 
-export const glimpse = ({ is, isElement, isText, parentOf, refOf }: Parts, { alone, isKnown }: Mirror) => {
+export const glimpse = (
+  { is, isEditable, isElement, isFrame, isSecret, isText, parentOf, refOf }: Parts,
+  { alone, isKnown }: Mirror
+) => {
   /** The most places looked at between two readings, and the most elements in one. Where more comes, a page fills in. */
   const few = 50
   /** How long something is kept for whoever reads the page more slowly than others do, in milliseconds. */
@@ -33,6 +36,10 @@ export const glimpse = ({ is, isElement, isText, parentOf, refOf }: Parts, { alo
     for (let node = parentOf(e); node && !is(node, "html"); node = parentOf(node)) if (isElement(node)) all.push(node)
     return all
   }
+  /** Whether nobody may read, or sees, what is in an element: a secret is written there, or it is a frame that doesn't show. */
+  const hides = (e: Element) =>
+    isEditable(e) && isSecret(e) ||
+    isFrame(e) && !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })
   /**
    * Looks at an element that may have come to show, while it is there. What was read or looked at already is no news, and
    * before the first reading nobody misses anything.
@@ -41,9 +48,11 @@ export const glimpse = ({ is, isElement, isText, parentOf, refOf }: Parts, { alo
     if (readings === 0 || looks >= few || isKnown(element)) return
     if (element.getElementsByTagName("*")[few] || !isSomething(element)) return
     looks++
+    const around = aroundOf(element)
+    if (around.some(hides)) return
     const node = alone(element)
     if (!node || !isKnown(element)) return
-    kept = [...kept, { element, node, around: aroundOf(element), at: performance.now(), came: readings }]
+    kept = [...kept, { element, node, around, at: performance.now(), came: readings }]
   }
   return {
     /** Looks at where something happened, as what was still coming into view may show by now. */
